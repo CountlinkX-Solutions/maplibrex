@@ -438,6 +438,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documented: the uniforms it carries are merged over the current ones,
   where they replaced them, and kept until the `uniforms` attribute
   changes.
+- A `<.custom_layer>` ended up under the basemap after a style change
+  ([#27]). A custom layer is not part of the style document, so MapLibre's
+  style diff (a new `style`, `set_style/2` or `map:set_style`) neither
+  removed nor moved it, and added the new style's layers above it: the
+  layer was drawn under the whole new basemap, and nothing moved it back.
+  Now it goes back to its place once the new style is in place: on top, or
+  under its `before_id` (on top, with a warning, while the new style lacks
+  that layer, and under it again once a style has it), and among the layer
+  components in the order they were first added in, so a layer component
+  added before it goes back under it, where it went above it before. While
+  a style URL is fetched the layer stays where it is. A style rebuilt from
+  scratch (as with terrain on) drops it, and it is added again, deleting
+  the WebGL program and buffer of its earlier add. Only the style changes
+  MaplibreX makes are followed: after a `map.setStyle` called by
+  application code, the layer stays where MapLibre leaves it.
 
 ## [0.2.1] - 2026-11-26
 
@@ -863,6 +878,7 @@ First public release.
 [#23]: https://github.com/CountlinkX-Solutions/maplibrex/issues/23
 [#25]: https://github.com/CountlinkX-Solutions/maplibrex/issues/25
 [#26]: https://github.com/CountlinkX-Solutions/maplibrex/issues/26
+[#27]: https://github.com/CountlinkX-Solutions/maplibrex/issues/27
 [#28]: https://github.com/CountlinkX-Solutions/maplibrex/issues/28
 [#34]: https://github.com/CountlinkX-Solutions/maplibrex/issues/34
 [#35]: https://github.com/CountlinkX-Solutions/maplibrex/issues/35

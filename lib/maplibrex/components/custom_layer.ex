@@ -64,6 +64,12 @@ defmodule MaplibreX.Components.CustomLayer do
   `before_id` layer, or on top of the map's layers. A `before_id` that is
   not on the map puts the layer on top, with a warning in the browser
   console, until that layer appears.
+
+  After a style change (a new `style` on the map,
+  `MaplibreX.Components.Map.set_style/2` or the `map:set_style` event) the
+  layer goes back to that place once the new style is in place, with the
+  layer components around it in the order they were added in. A style
+  change made with `map.setStyle` in your own JavaScript is not followed.
   """
 
   use Phoenix.Component

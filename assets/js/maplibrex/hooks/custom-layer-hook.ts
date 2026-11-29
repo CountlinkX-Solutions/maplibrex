@@ -7,9 +7,11 @@
  * layers of the style layer components: it is added once the map is
  * registered and its style accepts layers, in any template order (#17,
  * #12); it goes under its `beforeId` layer, or on top, and on top until a
- * missing `beforeId` layer appears; `destroyed()` removes it, once a style
- * change in progress has settled (#51), and leaves a map removed before it
- * as it is.
+ * missing `beforeId` layer appears; it goes back to that place after each
+ * style change the map hook makes, which a style diff would leave it under
+ * the new basemap for (#27); `destroyed()` removes it, once a style change
+ * in progress has settled (#51), and leaves a map removed before it as it
+ * is.
  *
  * It follows its `data-config` after mount (#34):
  * - new `uniforms` are drawn from the next frame; the layer stays as it is;
