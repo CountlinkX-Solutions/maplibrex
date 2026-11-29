@@ -11,6 +11,11 @@ defmodule MaplibreX.Components.Terrain do
   `exaggeration`, is turned back on after the map style changes, and is turned
   off when the component is removed.
 
+  While a `MaplibreX.Components.TerrainControl` is on the same map, the
+  control decides the map's terrain and this component stands by: its
+  terrain goes off, and comes back when the last terrain control leaves the
+  map. Its events are not pushed again for that.
+
   ## Examples
 
   Basic terrain setup with Mapbox terrain tiles:
