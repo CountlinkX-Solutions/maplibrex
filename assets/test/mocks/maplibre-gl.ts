@@ -935,6 +935,8 @@ export class FakeMap extends Emitter {
 
   setTerrain = vi.fn((options: any) => {
     this.logStyleCall(`setTerrain ${options ? options.source : null}`);
+    // MapLibre's `this.style._checkLoaded()`, on a map whose style `remove()` deleted.
+    if (this.removed) throw new TypeError(REMOVED_STYLE);
     this.checkLoaded();
     if (options && !this.sources.has(options.source)) {
       throw new Error(`cannot load terrain, because there exists no source with ID: ${options.source}`);
@@ -1041,7 +1043,9 @@ export class FakeMap extends Emitter {
    * drops a style URL still being fetched) and `remove` fires last. Unlike
    * MapLibre, whose style methods then throw for want of a style, the mock
    * keeps answering with an empty style; tests that need the throw stub it.
-   * The canvas container stays.
+   * Except for the terrain, as in MapLibre: the map keeps it
+   * (`getTerrain()` still answers with it) and `setTerrain` throws
+   * `REMOVED_STYLE`, also while `remove` fires. The canvas container stays.
    */
   remove = vi.fn(() => {
     for (const control of this.controls) control.onRemove(this);
@@ -1051,9 +1055,11 @@ export class FakeMap extends Emitter {
     this.sources.clear();
     this.layers.clear();
     this.layerOrder = [];
-    this.terrain = null;
+    this.removed = true;
     this.emit('remove', { type: 'remove' });
   });
+  /** `remove()` was called. */
+  removed = false;
 
   // As in MapLibre (`Map.addControl`, `removeControl`, `hasControl`): the
   // element returned by `onAdd` goes into the corner for `position` (the
@@ -1767,6 +1773,13 @@ export class Marker extends Emitter {
  * before it gets this.
  */
 export const REMOVED_TWICE = "Cannot read properties of undefined (reading 'off')";
+
+/**
+ * What MapLibre's `setTerrain` throws on a removed map: `Map.remove()`
+ * deletes the style, and `setTerrain` starts with `this.style._checkLoaded()`
+ * (maplibre-gl 5.24 and 6.5).
+ */
+export const REMOVED_STYLE = "Cannot read properties of undefined (reading '_checkLoaded')";
 
 /**
  * A MapLibre built-in control, as maplibre-gl 5 and 6 (`ui/control/*.ts`)

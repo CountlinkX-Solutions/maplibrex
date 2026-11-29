@@ -11,10 +11,13 @@
  * - the terrain comes back after a basemap switch;
  * - with a `<.terrain>` on the same map, the control decides while it is
  *   there: `<.terrain>` stands by, and its terrain comes back when the
- *   control goes.
+ *   control goes;
+ * - a map removed before the control, as a live navigation removes it, is
+ *   left alone: its style is gone, and MapLibre's `setTerrain` throws.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';
+import { MapManager } from '../js/maplibrex/core/map-manager';
 import { changeStyle } from '../js/maplibrex/core/style-change';
 import { TerrainControlHook, TerrainHook } from '../js/maplibrex/hooks';
 import type { FakeMap } from './mocks/maplibre-gl';
@@ -203,5 +206,63 @@ describe('terrain_control and <.terrain> on one map (#19)', () => {
     mountHook(TerrainHook, terrainConfig);
 
     expect(map.getTerrain()).toBeNull();
+  });
+});
+
+describe('terrain_control on a map removed before it, as a live navigation does', () => {
+  const terrainConfig = { id: 'terrain', mapId: 'map', sourceId: 'dem', exaggeration: 1 };
+
+  /** What MapHook.destroyed() does: remove the map, which fires `remove`, then unregister it. */
+  function removeMap(map: FakeMap): void {
+    map.setTerrain.mockClear();
+    map.remove();
+    MapManager.unregister('map');
+  }
+
+  it('leaves the removed map alone: no setTerrain, no warning, no event', () => {
+    const map = registerMap('map');
+    map.addSource('dem', DEM);
+    const m = mountControl({ enabled: true });
+    expect(map.getTerrain()).not.toBeNull();
+
+    removeMap(map);
+    m.destroy();
+
+    expect(map.setTerrain).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    expect(pushes(m)).toEqual([]);
+  });
+
+  it('with a <.terrain> standing by on the same map, neither touches the removed map', () => {
+    const map = registerMap('map');
+    map.addSource('dem', DEM);
+    const terrain = mountHook(TerrainHook, terrainConfig);
+    const control = mountControl({ enabled: true });
+    expect(map.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
+
+    removeMap(map);
+    control.destroy();
+    terrain.destroy();
+
+    expect(map.setTerrain).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    expect(pushes(terrain)).toEqual([['terrain:enabled', { source_id: 'dem', exaggeration: 1 }]]);
+  });
+
+  it('comes back on the next map rendered with the same id, with its terrain', () => {
+    const first = registerMap('map');
+    first.addSource('dem', DEM);
+    mountControl({ enabled: true });
+
+    removeMap(first);
+    const next = registerMap('map');
+    next.addSource('dem', DEM);
+
+    expect(next.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
+    expect(button(next).getAttribute('aria-pressed')).toBe('true');
+    // The source not being on the new map yet is worth its warning.
+    expect(vi.mocked(console.warn).mock.calls.map(([message]) => message)).not.toContain('[MaplibreX] Could not disable terrain:');
   });
 });
