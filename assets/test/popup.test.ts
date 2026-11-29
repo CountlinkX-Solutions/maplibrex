@@ -305,3 +305,99 @@ describe('server commands', () => {
     expect(popup.isOpen()).toBe(false);
   });
 });
+
+describe('JS commands, in the browser (#22)', () => {
+  const dispatch = (el: Element, event: string, detail: Record<string, unknown> = {}) =>
+    el.dispatchEvent(new CustomEvent(event, { detail, bubbles: true }));
+
+  it('open, close, toggle and set_location act on the popup, pushing only its own events', () => {
+    const m = mount({ ...base, open: false });
+    const popup = Popup.instances[0];
+
+    dispatch(m.el, 'maplibrex:popup_open', { popup_id: 'tip', lng_lat: [5, 6] });
+    expect(popup.isOpen()).toBe(true);
+    expect(popup.lngLat).toEqual([5, 6]);
+
+    dispatch(m.el, 'maplibrex:popup_toggle', { popup_id: 'tip' });
+    expect(popup.isOpen()).toBe(false);
+    dispatch(m.el, 'maplibrex:popup_toggle', { popup_id: 'tip' });
+    expect(popup.isOpen()).toBe(true);
+
+    dispatch(m.el, 'maplibrex:popup_set_location', { popup_id: 'tip', lng_lat: [7, 8] });
+    expect(popup.lngLat).toEqual([7, 8]);
+    expect(popup.isOpen()).toBe(true);
+
+    dispatch(m.el, 'maplibrex:popup_close', { popup_id: 'tip' });
+    expect(popup.isOpen()).toBe(false);
+
+    expect(pushes(m)).toEqual(['popup:opened', 'popup:closed', 'popup:opened', 'popup:closed']);
+  });
+
+  it('set_location moves a closed popup without opening it', () => {
+    const m = mount({ ...base, open: false });
+
+    dispatch(m.el, 'maplibrex:popup_set_location', { lng_lat: [7, 8] });
+
+    expect(Popup.instances[0].lngLat).toEqual([7, 8]);
+    expect(Popup.instances[0].isOpen()).toBe(false);
+  });
+
+  it('what they do holds until a re-render changes `open` or the position', () => {
+    const m = mount();
+    const popup = Popup.instances[0];
+
+    dispatch(m.el, 'maplibrex:popup_close');
+    rerender(m, base, 'Other');
+    expect(popup.isOpen()).toBe(false);
+
+    m.update({ ...base, lngLat: [3, 4] });
+    expect(popup.isOpen()).toBe(true);
+  });
+
+  it('act on the popup that replaced the first one', () => {
+    const m = mount();
+    m.update({ ...base, anchor: 'top' });
+
+    dispatch(m.el, 'maplibrex:popup_close');
+
+    expect(latest().isOpen()).toBe(false);
+  });
+
+  it('run from the ops the helpers render, through LiveView', () => {
+    const view = renderLiveView(
+      `<div id="map" phx-hook="MapHook"></div>` +
+        `<div id="tip" phx-hook="PopupHook" data-config='${JSON.stringify({ ...base, open: false })}'>${slot('Hello')}</div>` +
+        '<button id="show">Show</button>'
+    );
+
+    view.execJS(
+      document.getElementById('show')!,
+      JSON.stringify([['dispatch', { event: 'maplibrex:popup_open', to: '#tip', detail: { popup_id: 'tip', lng_lat: [5, 6] } }]])
+    );
+
+    const popup = Popup.instances[0];
+    expect(popup.isOpen()).toBe(true);
+    expect(popup.lngLat).toEqual([5, 6]);
+    expect(view.pushes.map(([event]) => event)).toEqual(['popup:opened']);
+  });
+
+  it('are not taken from events dispatched inside the popup element, and stop with the popup', () => {
+    const add = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+    const remove = vi.spyOn(HTMLElement.prototype, 'removeEventListener');
+    const commands = (spy: typeof add) =>
+      spy.mock.calls.filter(([type]) => String(type).startsWith('maplibrex:')).map(([type, listener]) => [type, listener]);
+    const m = mount({ ...base, open: false });
+
+    dispatch(m.el.querySelector('[data-popup-content]')!, 'maplibrex:popup_open');
+    expect(Popup.instances[0].isOpen()).toBe(false);
+
+    expect(commands(add).map(([type]) => type).sort()).toEqual([
+      'maplibrex:popup_close',
+      'maplibrex:popup_open',
+      'maplibrex:popup_set_location',
+      'maplibrex:popup_toggle'
+    ]);
+    m.destroy();
+    expect(commands(remove)).toEqual(commands(add));
+  });
+});

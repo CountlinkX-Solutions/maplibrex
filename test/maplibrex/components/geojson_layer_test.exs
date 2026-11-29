@@ -213,85 +213,52 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
     end
   end
 
-  describe "JS commands" do
-    test "set_paint_property/3 generates correct JS command" do
-      command =
-        MaplibreX.Components.GeoJSONLayer.set_paint_property("layer-id", "fill-color", "#ff0000")
+  describe "JS commands act in the browser (#22)" do
+    # Each one dispatches a DOM event to the layer's element, which its hook
+    # handles, with the payload of the server event of the same name as its
+    # detail: no event reaches the LiveView.
+    alias MaplibreX.Components.GeoJSONLayer
 
-      assert %Phoenix.LiveView.JS{} = command
-
-      assert [["push", %{event: "layer:set_paint_property", target: "#layer-id", value: value}]] =
-               command.ops
-
-      assert value.layer_id == "layer-id"
-      assert value.property == "fill-color"
-      assert value.value == "#ff0000"
+    defp dispatched(%Phoenix.LiveView.JS{ops: ops}) do
+      assert [["dispatch", %{event: event, to: to, detail: detail} = args]] = ops
+      refute Map.has_key?(args, :bubbles)
+      {event, to, detail}
     end
 
-    test "set_layout_property/3 generates correct JS command" do
-      command =
-        MaplibreX.Components.GeoJSONLayer.set_layout_property("layer-id", "visibility", "none")
-
-      assert %Phoenix.LiveView.JS{} = command
-
-      assert [["push", %{event: "layer:set_layout_property", target: "#layer-id", value: value}]] =
-               command.ops
-
-      assert value.layer_id == "layer-id"
-      assert value.property == "visibility"
-      assert value.value == "none"
+    test "set_paint_property/3" do
+      assert {"maplibrex:layer_set_paint_property", "#layer-id",
+              %{layer_id: "layer-id", property: "fill-color", value: "#ff0000"}} =
+               dispatched(GeoJSONLayer.set_paint_property("layer-id", "fill-color", "#ff0000"))
     end
 
-    test "set_filter/2 generates correct JS command" do
+    test "set_layout_property/3" do
+      assert {"maplibrex:layer_set_layout_property", "#layer-id",
+              %{layer_id: "layer-id", property: "visibility", value: "none"}} =
+               dispatched(GeoJSONLayer.set_layout_property("layer-id", "visibility", "none"))
+    end
+
+    test "set_filter/2" do
       filter = ["==", ["get", "type"], "park"]
-      command = MaplibreX.Components.GeoJSONLayer.set_filter("layer-id", filter)
 
-      assert %Phoenix.LiveView.JS{} = command
-
-      assert [["push", %{event: "layer:set_filter", target: "#layer-id", value: value}]] =
-               command.ops
-
-      assert value.layer_id == "layer-id"
-      assert value.filter == filter
+      assert {"maplibrex:layer_set_filter", "#layer-id", %{layer_id: "layer-id", filter: ^filter}} =
+               dispatched(GeoJSONLayer.set_filter("layer-id", filter))
     end
 
-    test "set_data/2 generates correct JS command" do
-      new_data = %{"type" => "FeatureCollection", "features" => []}
-      command = MaplibreX.Components.GeoJSONLayer.set_data("layer-id", new_data)
+    test "set_data/2" do
+      data = %{"type" => "FeatureCollection", "features" => []}
 
-      assert %Phoenix.LiveView.JS{} = command
-
-      assert [["push", %{event: "layer:set_data", target: "#layer-id", value: value}]] =
-               command.ops
-
-      assert value.layer_id == "layer-id"
-      assert value.data == new_data
+      assert {"maplibrex:layer_set_data", "#layer-id", %{layer_id: "layer-id", data: ^data}} =
+               dispatched(GeoJSONLayer.set_data("layer-id", data))
     end
 
-    test "show/1 generates correct JS command" do
-      command = MaplibreX.Components.GeoJSONLayer.show("layer-id")
+    test "show/1 and hide/1 set the visibility" do
+      assert {"maplibrex:layer_set_layout_property", "#layer-id",
+              %{layer_id: "layer-id", property: "visibility", value: "visible"}} =
+               dispatched(GeoJSONLayer.show("layer-id"))
 
-      assert %Phoenix.LiveView.JS{} = command
-
-      assert [["push", %{event: "layer:set_layout_property", target: "#layer-id", value: value}]] =
-               command.ops
-
-      assert value.layer_id == "layer-id"
-      assert value.property == "visibility"
-      assert value.value == "visible"
-    end
-
-    test "hide/1 generates correct JS command" do
-      command = MaplibreX.Components.GeoJSONLayer.hide("layer-id")
-
-      assert %Phoenix.LiveView.JS{} = command
-
-      assert [["push", %{event: "layer:set_layout_property", target: "#layer-id", value: value}]] =
-               command.ops
-
-      assert value.layer_id == "layer-id"
-      assert value.property == "visibility"
-      assert value.value == "none"
+      assert {"maplibrex:layer_set_layout_property", "#layer-id",
+              %{layer_id: "layer-id", property: "visibility", value: "none"}} =
+               dispatched(GeoJSONLayer.hide("layer-id"))
     end
   end
 end
