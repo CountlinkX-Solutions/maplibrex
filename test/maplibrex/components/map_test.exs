@@ -710,6 +710,28 @@ defmodule MaplibreX.Components.MapTest do
       assert detail.bounds == bounds
     end
 
+    # Without `essential`, MapLibre turns the animation into a jump when the
+    # visitor asks for reduced motion (#61); `essential: true` keeps it.
+    test "fly_to/4 and fit_bounds/3 send essential only when asked for" do
+      bounds = [[-75, 39], [-74, 41]]
+
+      detail = fn %Phoenix.LiveView.JS{ops: [["dispatch", %{detail: detail}]]} -> detail end
+
+      refute Map.has_key?(detail.(MaplibreX.Components.Map.fly_to("m", [1, 2], 3)), :essential)
+      refute Map.has_key?(detail.(MaplibreX.Components.Map.fit_bounds("m", bounds)), :essential)
+
+      assert detail.(MaplibreX.Components.Map.fly_to("m", [1, 2], 3, essential: true)).essential ==
+               true
+
+      assert detail.(MaplibreX.Components.Map.fit_bounds("m", bounds, essential: true)).essential ==
+               true
+
+      refute Map.has_key?(
+               detail.(MaplibreX.Components.Map.fly_to("m", [1, 2], 3, essential: false)),
+               :essential
+             )
+    end
+
     test "set_style/2 generates correct JS command" do
       style = ~s(mapbox://styles/mapbox/dark-v11)
       command = MaplibreX.Components.Map.set_style("test-map", style)

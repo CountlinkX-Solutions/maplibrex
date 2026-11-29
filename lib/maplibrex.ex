@@ -81,6 +81,10 @@ defmodule MaplibreX do
   payload carries the optional `id` of one map; the others then ignore it:
 
       push_event(socket, "map:fly_to", %{id: "detail", center: [-3.7, 40.4], zoom: 12})
+
+  The animated ones, `map:fly_to` and `map:fit_bounds`, respect the visitor's
+  `prefers-reduced-motion` setting, as `fly_to/4` and `fit_bounds/3` do,
+  unless the payload carries `essential: true`.
   """
 
   @default_style "https://demotiles.maplibre.org/style.json"

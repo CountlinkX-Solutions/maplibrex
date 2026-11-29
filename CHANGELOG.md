@@ -488,6 +488,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   map without `min_zoom` can now be zoomed out two levels further, to -2;
   give `min_zoom={0}` for the old minimum. The `max_pitch` docs gave its
   range as 0-85; MapLibre GL JS 5 and 6 accept up to 180.
+- The camera commands animated for every visitor, also for one whose
+  system asks for reduced motion ([#61]): `fly_to/4`, `fit_bounds/3` and
+  the server-pushed `map:fly_to` passed `essential: true` to MapLibre,
+  which then plays the animation whatever `prefers-reduced-motion` says.
+  Now they leave the choice to MapLibre, as the opening flight (`fly`)
+  does: for a visitor who asks for reduced motion the map goes to its new
+  camera at once, with no animation, and for everyone else it flies as
+  before. An application marks a command essential with
+  `fly_to(map_id, center, zoom, essential: true)`,
+  `fit_bounds(map_id, bounds, essential: true)`, or `essential: true` in
+  the payload of `map:fly_to` and `map:fit_bounds`. Visible change: visitors
+  with reduced motion on no longer see these animations unless the command
+  is marked essential. The events are the same: the jump still ends with
+  one `map:moved`.
 
 ## [0.2.1] - 2026-11-26
 
@@ -937,6 +951,7 @@ First public release.
 [#57]: https://github.com/CountlinkX-Solutions/maplibrex/issues/57
 [#58]: https://github.com/CountlinkX-Solutions/maplibrex/issues/58
 [#59]: https://github.com/CountlinkX-Solutions/maplibrex/issues/59
+[#61]: https://github.com/CountlinkX-Solutions/maplibrex/issues/61
 [#65]: https://github.com/CountlinkX-Solutions/maplibrex/issues/65
 [#66]: https://github.com/CountlinkX-Solutions/maplibrex/issues/66
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67

@@ -146,7 +146,9 @@ defmodule MaplibreX.Components.Map do
 
     * When the user's system asks for reduced motion
       (`prefers-reduced-motion: reduce`), the map opens at its camera and
-      does not fly.
+      does not fly. The opening flight is never essential: the camera
+      commands, `fly_to/4` and `fit_bounds/3`, give way to reduced motion
+      too, unless the application marks them `essential: true`.
     * The user moving the map, or a camera command (`fly_to/4`, `jump_to/4`,
       `fit_bounds/3`, `zoom_in/1`, `zoom_out/1`, `reset_north/1`, or one
       pushed from the server), stops the flight, or keeps it from starting,
@@ -561,6 +563,17 @@ defmodule MaplibreX.Components.Map do
   @doc """
   Creates a JS command to fly the map to a specific location.
 
+  ## Options
+
+    * `:duration` - how long the flight takes, in milliseconds. Defaults
+      to `1000`
+    * `:bearing`, `:pitch` - the bearing and pitch to fly to; without them
+      the map keeps its own
+    * `:essential` - `true` to fly also for a visitor whose system asks for
+      reduced motion (`prefers-reduced-motion: reduce`). Without it,
+      MapLibre moves such a visitor's map there at once, with no animation.
+      Give it only when the animation itself is what the visitor needs
+
   ## Examples
 
       <button phx-click={MaplibreX.Components.Map.fly_to("my-map", [-74.5, 40], 12)}>
@@ -581,6 +594,7 @@ defmodule MaplibreX.Components.Map do
       %{center: center, zoom: zoom, duration: duration}
       |> maybe_put(:bearing, bearing)
       |> maybe_put(:pitch, pitch)
+      |> put_essential(opts)
 
     JS.dispatch("maplibrex:fly_to", to: "##{map_id}", detail: payload)
   end
@@ -620,6 +634,16 @@ defmodule MaplibreX.Components.Map do
   With padding and max zoom:
 
       fit_bounds("my-map", bounds, padding: 50, max_zoom: 15)
+
+  ## Options
+
+    * `:padding` - pixels to leave around the bounds. Defaults to `50`
+    * `:max_zoom` - the highest zoom the fit may reach
+    * `:duration` - how long the animation takes, in milliseconds. Defaults
+      to `1000`
+    * `:essential` - `true` to animate also for a visitor whose system asks
+      for reduced motion, as for `fly_to/4`. Without it, MapLibre fits such
+      a visitor's map at once
   """
   @spec fit_bounds(String.t(), bounds(), keyword()) :: Phoenix.LiveView.JS.t()
   def fit_bounds(map_id, bounds, opts \\ []) do
@@ -630,6 +654,7 @@ defmodule MaplibreX.Components.Map do
     payload =
       %{bounds: bounds, padding: padding, duration: duration}
       |> maybe_put(:maxZoom, max_zoom)
+      |> put_essential(opts)
 
     JS.dispatch("maplibrex:fit_bounds", to: "##{map_id}", detail: payload)
   end
@@ -675,6 +700,14 @@ defmodule MaplibreX.Components.Map do
   # Private helper to conditionally add keys to a map
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  # `essential: true` only when the command asks for it: MapHook then lets
+  # MapLibre animate for a visitor who asks for reduced motion too (#61).
+  defp put_essential(payload, opts) do
+    if Keyword.get(opts, :essential) == true,
+      do: Map.put(payload, :essential, true),
+      else: payload
+  end
 
   # The configured default under `key`, only when the attribute is not given.
   defp put_default(config, key, nil, default), do: maybe_put(config, key, default.())

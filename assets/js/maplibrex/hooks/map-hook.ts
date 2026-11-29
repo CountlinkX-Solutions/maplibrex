@@ -17,7 +17,7 @@ import { InitialFlight } from '../core/initial-flight';
 import { MapProjection } from '../core/map-projection';
 import { Curtain } from '../core/curtain';
 import { Attribution } from '../core/attribution';
-import { given } from '../core/options';
+import { essentialOption, given } from '../core/options';
 
 import { logger, requestDebug } from '../core/logger';
 
@@ -334,15 +334,17 @@ export const MapHook: LiveViewHook = {
       }
 
       // Listen for JS command events
+      // The animated commands are essential only when they say so, so that
+      // MapLibre respects reduced motion otherwise (#61).
       el.addEventListener('maplibrex:fly_to', ((e: CustomEvent) => {
-        const { center, zoom, duration, bearing, pitch } = e.detail;
+        const { center, zoom, duration, bearing, pitch, essential } = e.detail;
         map.flyTo({
           center: center as [number, number],
           zoom: zoom,
           duration: duration || 1000,
           ...(bearing !== undefined && { bearing }),
           ...(pitch !== undefined && { pitch }),
-          essential: true
+          ...essentialOption(essential)
         });
       }) as EventListener);
 
@@ -357,12 +359,12 @@ export const MapHook: LiveViewHook = {
       }) as EventListener);
 
       el.addEventListener('maplibrex:fit_bounds', ((e: CustomEvent) => {
-        const { bounds, padding, duration, maxZoom } = e.detail;
+        const { bounds, padding, duration, maxZoom, essential } = e.detail;
         map.fitBounds(bounds as [[number, number], [number, number]], {
           padding: padding || 50,
           duration: duration || 1000,
           ...(maxZoom !== undefined && { maxZoom }),
-          essential: true
+          ...essentialOption(essential)
         });
       }) as EventListener);
 

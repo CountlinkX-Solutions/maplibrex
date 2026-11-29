@@ -920,3 +920,60 @@ describe('A new map with fly is not cut by the camera of the map it replaced (#6
     }
   );
 });
+
+/**
+ * MapLibre turns a `flyTo`, or a `fitBounds`, whose options are not
+ * `essential` into a jump when the visitor asks for reduced motion
+ * (`prefers-reduced-motion: reduce`). The camera commands leave that to
+ * MapLibre, as the opening flight does (#56), unless the application marks
+ * the command `essential` (#61).
+ */
+describe('Animated camera commands respect reduced motion unless essential (#61)', () => {
+  const BOUNDS = [[2, 48], [3, 49]];
+  const animated: [string, (m: MountedHook, extra: Record<string, unknown>) => void, (map: FakeMap) => unknown][] = [
+    [
+      'the fly_to JS command',
+      (m, extra) => m.el.dispatchEvent(new CustomEvent('maplibrex:fly_to', { detail: { center: [2.35, 48.85], zoom: 8, ...extra } })),
+      (map) => map.flyTo.mock.calls[0][0]
+    ],
+    [
+      'the fit_bounds JS command',
+      (m, extra) => m.el.dispatchEvent(new CustomEvent('maplibrex:fit_bounds', { detail: { bounds: BOUNDS, ...extra } })),
+      (map) => map.fitBounds.mock.calls[0][1]
+    ],
+    [
+      'push_event map:fly_to',
+      (m, extra) => m.pushFromServer('map:fly_to', { center: [2.35, 48.85], zoom: 8, ...extra }),
+      (map) => map.flyTo.mock.calls[0][0]
+    ],
+    [
+      'push_event map:fit_bounds',
+      (m, extra) => m.pushFromServer('map:fit_bounds', { bounds: BOUNDS, ...extra }),
+      (map) => map.fitBounds.mock.calls[0][1]
+    ]
+  ];
+
+  it.each(animated)('%s is not essential unless asked', (_name, command, options) => {
+    const { m, map } = mountMap();
+
+    command(m, {});
+
+    expect(options(map)).not.toHaveProperty('essential');
+  });
+
+  it.each(animated)('%s is essential when the command says essential: true', (_name, command, options) => {
+    const { m, map } = mountMap();
+
+    command(m, { essential: true });
+
+    expect(options(map)).toMatchObject({ essential: true });
+  });
+
+  it.each(animated)('%s with essential: false is not essential', (_name, command, options) => {
+    const { m, map } = mountMap();
+
+    command(m, { essential: false });
+
+    expect(options(map)).not.toHaveProperty('essential');
+  });
+});
