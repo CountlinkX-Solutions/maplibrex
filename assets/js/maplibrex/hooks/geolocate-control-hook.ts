@@ -16,6 +16,9 @@
  * - MapLibre reads `fitBoundsOptions` on every position, so new
  *   `fit_bounds_options` apply to the same control.
  * - A new `position` moves the control, tracking and all.
+ * - A control that leaves the map, removed or replaced, takes its accuracy
+ *   circle with it, which MapLibre leaves behind for a control created with
+ *   `showAccuracyCircle: false` (see `removeAccuracyCircle`).
  * - `show_user_heading` is not passed to MapLibre (#40): MapLibre GL JS 5
  *   and 6 draw no heading. It used to be passed as `showUserLocation`, which
  *   is the location dot, so `false` hid the dot.
@@ -90,6 +93,21 @@ function whenSetUp(element: HTMLElement, callback: () => void): () => void {
   return () => observer.disconnect();
 }
 
+/**
+ * Take the accuracy circle of `control`, about to leave its map, off the
+ * map. MapLibre GL JS 5 and 6 create the circle with the location dot and
+ * place it with every position, whatever `showAccuracyCircle`, but their
+ * `onRemove` takes it away only when that option is true: a control created
+ * with `show_accuracy_circle={false}` would leave an element on the map,
+ * still following the map's moves, each time it is removed or replaced.
+ * The circle is a private field, absent without `showUserLocation` (and
+ * maybe in a later MapLibre); removing it twice does nothing.
+ */
+function removeAccuracyCircle(control: Control): void {
+  const circle = (control as unknown as { _accuracyCircleMarker?: { remove?: () => unknown } })._accuracyCircleMarker;
+  if (typeof circle?.remove === 'function') circle.remove();
+}
+
 export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Control>({
   name: 'geolocate control',
   defaultPosition: 'top-right',
@@ -150,6 +168,7 @@ export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Co
         for (const [type, handler] of Object.entries(handlers)) control.off(type as never, handler);
         setUpWaits.get(control)?.();
         setUpWaits.delete(control);
+        removeAccuracyCircle(control);
       };
     },
 

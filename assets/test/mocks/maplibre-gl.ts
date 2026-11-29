@@ -1919,8 +1919,15 @@ type WatchState = 'OFF' | 'WAITING_ACTIVE' | 'ACTIVE_LOCK' | 'ACTIVE_ERROR' | 'B
  *   not cause (no `geolocateSource`) while it follows the user moves it to
  *   the background (`trackuserlocationend`, then `userlocationlostfocus`).
  * - `locate(coords)` is a position from the browser (`_onSuccess`): the
- *   tracking state follows, then `geolocate` fires with `coords` and
- *   `timestamp`. Tests may also `emit` events directly.
+ *   tracking state follows, the markers below are placed there, then
+ *   `geolocate` fires with `coords` and `timestamp`. Tests may also `emit`
+ *   events directly.
+ * - With `showUserLocation`, the set-up creates two markers, the location
+ *   dot and the accuracy circle, the circle whatever `showAccuracyCircle`
+ *   says, and every position puts both on the map. `onRemove` takes the dot
+ *   away, but the circle only with `showAccuracyCircle`: one created with
+ *   `showAccuracyCircle: false` stays on the map (maplibre-gl 5.24 and 6.5,
+ *   `_finishSetupUI`, `_updateMarker`, `onRemove`).
  */
 export class GeolocateControl extends BuiltInControl {
   static instances: GeolocateControl[] = [];
@@ -1929,6 +1936,10 @@ export class GeolocateControl extends BuiltInControl {
   options: Record<string, any>;
   /** MapLibre's internal tracking state; undefined until set up, and for a control that does not track. */
   _watchState?: WatchState;
+  /** MapLibre's location dot; created by the set-up, with `showUserLocation` only. */
+  _userLocationDotMarker?: Marker;
+  /** MapLibre's accuracy circle; created with the dot, whatever `showAccuracyCircle`. */
+  _accuracyCircleMarker?: Marker;
   /** The button `onAdd` builds. */
   button = document.createElement('button');
   /** MapLibre's `_setup`. */
@@ -1958,6 +1969,8 @@ export class GeolocateControl extends BuiltInControl {
     return this.element;
   }
   onRemove(): void {
+    if (this.options.showUserLocation) this._userLocationDotMarker?.remove();
+    if (this.options.showAccuracyCircle) this._accuracyCircleMarker?.remove();
     this.map?.off('movestart', this.onMoveStart);
     super.onRemove();
   }
@@ -1990,10 +2003,20 @@ export class GeolocateControl extends BuiltInControl {
         this._watchState = 'ACTIVE_LOCK';
       }
     }
+    if (this.options.showUserLocation && this._watchState !== 'OFF') {
+      const lngLat: [number, number] = [Number(coords.longitude), Number(coords.latitude)];
+      this._accuracyCircleMarker?.setLngLat(lngLat).addTo(this.map);
+      this._userLocationDotMarker?.setLngLat(lngLat).addTo(this.map);
+    }
     this.emit('geolocate', { type: 'geolocate', coords, timestamp });
   }
   private finishSetUp(): void {
     if (!this.map) return;
+    // Supported or not, as MapLibre does.
+    if (this.options.showUserLocation) {
+      this._userLocationDotMarker = new Marker({ element: document.createElement('div') });
+      this._accuracyCircleMarker = new Marker({ element: document.createElement('div'), pitchAlignment: 'map' });
+    }
     if (!GeolocateControl.supported) return;
     this.button.disabled = false;
     if (this.options.trackUserLocation) {
