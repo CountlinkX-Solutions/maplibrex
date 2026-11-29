@@ -54,8 +54,8 @@ defmodule MaplibreX.Components.RasterTileSource do
 
   The raster tile source can emit the following events to LiveView:
 
-      def handle_event("source:data", %{"source_id" => source_id, "data_type" => type}, socket) do
-        IO.inspect({source_id, type}, label: "Source data loaded")
+      def handle_event("source:data", %{"source_id" => source_id} = params, socket) do
+        IO.inspect({source_id, params["source_data_type"]}, label: "Source data")
         {:noreply, socket}
       end
 
@@ -116,14 +116,23 @@ defmodule MaplibreX.Components.RasterTileSource do
     is on the map (not again when a style change puts it back)
   * `source:removed` - Fired, with `source_id`, once the source is gone after
     the component is removed, if `source:added` was fired
-  * `source:data` - Fired when source data is loaded or updated
+  * `source:data` - Fired for each of MapLibre's `sourcedataloading` and
+    `sourcedata` events about this source: its data is loading, or has
+    loaded or changed
     - `source_id` - ID of the source
-    - `data_type` - Type of data ("source" or "metadata")
-    - `tile` - Tile coordinates if applicable
-
-  * `source:error` - Fired when there's an error loading the source
+    - `data_type` - MapLibre's `dataType`, always `"source"`
+    - `source_data_type` - MapLibre's `sourceDataType`: `"metadata"` (the
+      TileJSON has loaded), `"content"`, `"visibility"` or `"idle"`. Absent
+      when MapLibre gives none, as for the events of data that is loading
+    - `tile` - Only for an event about one tile: `%{"coord" => %{"z" => z,
+      "x" => x, "y" => y, ...}, "isSourceLoaded" => loaded}`, where
+      `loaded` says whether the whole source has finished loading
+  * `source:error` - Fired when MapLibre reports an error loading the
+    source or one of its tiles, or fails to add or replace the source
     - `source_id` - ID of the source
     - `error` - Error message
+    - `tile` - Only for an error about one tile: the tile, as MapLibre
+      reports it
 
   ## Notes
 
