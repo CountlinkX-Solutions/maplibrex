@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
 Markers, popups, the control components, `custom_layer` and the map's own
 attributes now follow their assigns after mount, as layers, sources and
 terrain have since 0.2.0. The map can open with a camera flight (`fly`),
@@ -1299,7 +1301,8 @@ First public release.
 [#80]: https://github.com/CountlinkX-Solutions/maplibrex/issues/80
 [#81]: https://github.com/CountlinkX-Solutions/maplibrex/issues/81
 [#82]: https://github.com/CountlinkX-Solutions/maplibrex/issues/82
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.0...v0.1.1
