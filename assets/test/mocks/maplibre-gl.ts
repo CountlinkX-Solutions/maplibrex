@@ -23,6 +23,10 @@
  *   time, in their order, so listeners can run while it is half done.
  * - A diffing `setStyle` with a style URL fetches it first: the current style
  *   stays until the test delivers the response (`respondToStyleRequest`).
+ * - A custom layer becomes a style layer of its own, whose `onAdd` and
+ *   `onRemove` get the map's WebGL context (`gl`, see mocks/webgl.ts). The
+ *   style diff never sees it; a style rebuilt from scratch and `remove()`
+ *   drop it without calling its `onRemove`. `renderFrame()` draws it.
  *
  * `styleLog` lists the style calls made on the map, with a mark where a style
  * that `setStyle` asked for is in place, so a test can tell which calls were
@@ -35,6 +39,7 @@
  * reactions to it.
  */
 import { vi } from 'vitest';
+import { FakeWebGL } from './webgl';
 
 type Handler = (event?: any) => void;
 
@@ -298,6 +303,10 @@ export class FakeMap extends Emitter {
   pitch = 0;
   /** As in MapLibre: the canvas, in a canvas container that is the map container's first child. */
   canvas = document.createElement('canvas');
+  /** MapLibre's `painter.context.gl`: the WebGL context custom layers are given (see mocks/webgl.ts). */
+  gl = new FakeWebGL();
+  /** MapLibre's `repaint`: when true, the map renders every frame. */
+  repaint = false;
   private canvasContainer = document.createElement('div');
   /** The corner elements MapLibre creates inside the map container for controls. */
   controlPositions = {} as Record<ControlPosition, HTMLElement>;
@@ -540,7 +549,14 @@ export class FakeMap extends Emitter {
     this.emitSourceData(id, source);
   }
 
-  /** MapLibre's `Style.addLayer`: refusals fire an `error` event and add nothing. */
+  /**
+   * MapLibre's `Style.addLayer`: refusals fire an `error` event and add
+   * nothing. A custom layer (`type: 'custom'`) becomes a style layer of its
+   * own, as MapLibre's `CustomStyleLayer`: `{ id, type, implementation }`,
+   * a new object on every add, which takes no zoom range from the
+   * implementation; its `onAdd(map, gl)` is called once it is in the layer
+   * order.
+   */
   private insertLayer(layer: any, beforeId?: string): void {
     this.checkLoaded();
     const id = layer.id;
@@ -549,7 +565,14 @@ export class FakeMap extends Emitter {
       return;
     }
     let spec = layer;
-    if (layer.type !== 'custom') {
+    if (layer.type === 'custom') {
+      // MapLibre's `validateCustomStyleLayer`.
+      if (typeof layer.render !== 'function') {
+        this.fireError(`layers.${id}: missing required method "render"`);
+        return;
+      }
+      spec = { id, type: 'custom', implementation: layer };
+    } else {
       if (layer.source && typeof layer.source === 'object') {
         this.insertSource(id, layer.source);
         spec = { ...layer, source: id };
@@ -573,17 +596,20 @@ export class FakeMap extends Emitter {
     }
     this.layerOrder.splice(index, 0, id);
     this.layers.set(id, spec);
+    if (spec.type === 'custom') spec.implementation.onAdd?.(this, this.gl);
   }
 
-  /** MapLibre's `Style.removeLayer`. */
+  /** MapLibre's `Style.removeLayer`; a custom layer's `onRemove(map, gl)` is called once it is out. */
   private dropLayer(id: string): void {
     this.checkLoaded();
-    if (!this.layers.has(id)) {
+    const layer = this.layers.get(id);
+    if (!layer) {
       this.fireError(`Cannot remove non-existing layer "${id}".`);
       return;
     }
     this.layers.delete(id);
     this.layerOrder = this.layerOrder.filter((layerId) => layerId !== id);
+    if (layer.type === 'custom') layer.implementation.onRemove?.(this, this.gl);
   }
 
   /**
@@ -610,7 +636,11 @@ export class FakeMap extends Emitter {
     return layer;
   }
 
-  /** MapLibre's `Map._updateStyle`: a new, still loading style replaces the current one. */
+  /**
+   * MapLibre's `Map._updateStyle`: a new, still loading style replaces the
+   * current one. Custom layers go with it, without a call to their
+   * `onRemove`: `Style._remove` calls none (5.24.0 and 6.5.0).
+   */
   private rebuildStyle(next: StyleSpec): void {
     this.styleDocumentLoaded = false;
     this.pendingStyle = next;
@@ -875,6 +905,26 @@ export class FakeMap extends Emitter {
   });
   getLayer = vi.fn((id: string) => this.layers.get(id));
   getLayersOrder = (): string[] => [...this.layerOrder];
+  /** Asks for a frame; the mock draws none: `renderFrame()` draws one. */
+  triggerRepaint = vi.fn();
+
+  /**
+   * Test-only: draw one frame of the custom layers, as MapLibre's painter
+   * does: each one's `render(gl, options)`, in the layer order, with the
+   * map's WebGL context and the `defaultProjectionData.mainMatrix` MapLibre 5
+   * and 6 pass, skipping a layer hidden at the map's zoom
+   * (`StyleLayer.isHidden`: below its `minzoom`, or at or above its
+   * `maxzoom`).
+   */
+  renderFrame(): void {
+    const mainMatrix = new Float32Array(16);
+    for (const id of this.layerOrder) {
+      const layer = this.layers.get(id);
+      if (layer?.type !== 'custom') continue;
+      if ((layer.minzoom && this.zoom < layer.minzoom) || (layer.maxzoom && this.zoom >= layer.maxzoom)) continue;
+      layer.implementation.render(this.gl, { defaultProjectionData: { mainMatrix } });
+    }
+  }
   moveLayer = vi.fn((id: string, beforeId?: string) => {
     this.logStyleCall(`moveLayer ${id}`);
     this.checkLoaded();
@@ -1046,6 +1096,9 @@ export class FakeMap extends Emitter {
    * Except for the terrain, as in MapLibre: the map keeps it
    * (`getTerrain()` still answers with it) and `setTerrain` throws
    * `REMOVED_STYLE`, also while `remove` fires. The canvas container stays.
+   * Custom layers go without a call to their `onRemove`, as with a rebuilt
+   * style, and the WebGL context is lost (MapLibre calls `loseContext()`)
+   * before `remove` fires.
    */
   remove = vi.fn(() => {
     for (const control of this.controls) control.onRemove(this);
@@ -1055,6 +1108,7 @@ export class FakeMap extends Emitter {
     this.sources.clear();
     this.layers.clear();
     this.layerOrder = [];
+    this.gl.loseContext();
     this.removed = true;
     this.emit('remove', { type: 'remove' });
   });
