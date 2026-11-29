@@ -645,6 +645,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `layer:source_loaded` and `terrain:enabled` are not pushed again for the
   new map, as for a style change that puts them back, and the removed map
   pushes no `layer:removed`, `source:removed` or `terrain:disabled`.
+- Markers and popups did not come back on a `<.map>` rendered again under
+  the same id either ([#82]): like layers, they waited for their map once.
+  Now a `<.marker>` is added to the new map where it was (where the user
+  dropped it, unless `lng_lat` has changed since), with its popup open if
+  it was, and a `<.popup>` that was open when its map went opens on the new
+  map, with its slot content. Behaviour change: an open `<.popup>` whose
+  map is removed no longer pushes `popup:closed` (MapLibre closed it with
+  the map, and a LiveView that kept `open` in its assigns then kept it
+  closed on the new map): it keeps its open state, and opens again on the
+  next map under its id.
 
 ### Documentation
 

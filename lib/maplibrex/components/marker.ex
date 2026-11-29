@@ -89,7 +89,10 @@ defmodule MaplibreX.Components.Marker do
   it if it is open.
 
   The marker is added once its map is on the page, so it may be rendered
-  before the map. A map style change leaves markers and their popups alone.
+  before the map, and it comes back on a map rendered again with the same
+  id: where it was (where the user dropped it, unless `lng_lat` has changed
+  since), with its popup open if it was. A map style change leaves markers
+  and their popups alone.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true

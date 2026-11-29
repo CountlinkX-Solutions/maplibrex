@@ -14,7 +14,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
-import type { FakeMap } from './mocks/maplibre-gl';
+import { type FakeMap, Marker, Popup } from './mocks/maplibre-gl';
 import { type LiveViewHarness, renderLiveView, resetEnvironment } from './helpers';
 
 const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -66,8 +66,44 @@ const SWIRL = component('swirl', 'CustomLayerHook', {
   uniforms: { u_time: 0 }
 });
 
+/** What `<.marker id="pin" map_id="m" lng_lat={...} draggable popup_text="Hello" />` renders. */
+const pin = (lngLat: [number, number]) =>
+  component('pin', 'MarkerHook', {
+    id: 'pin',
+    lngLat,
+    color: '#3FB1CE',
+    scale: 1,
+    rotation: 0,
+    draggable: true,
+    pitchAlignment: 'auto',
+    rotationAlignment: 'auto',
+    popup: { id: 'pin-popup', text: 'Hello', closeButton: true, closeOnClick: true, maxWidth: '240px' }
+  });
+
+/** What `<.popup id="note" map_id="m" lng_lat={[1, 2]}>` with a button in its slot renders. */
+const NOTE =
+  `<div id="note" phx-hook="PopupHook" data-config="${attr({
+    id: 'note',
+    mapId: 'm',
+    lngLat: [1, 2],
+    maxWidth: '240px',
+    closeButton: true,
+    closeOnClick: true,
+    closeOnMove: false,
+    anchor: 'auto',
+    open: true
+  })}" style="display: none;">` +
+  `<div id="note-content" data-popup-content style="display: contents;"><button id="note-like" type="button">Like</button></div>` +
+  `</div>`;
+
 /** The map registered under `m`. */
 const registered = () => MapManager.get('m') as unknown as FakeMap;
+
+/** The markers on a map now. */
+const liveMarkers = () => Marker.instances.filter((marker) => !marker.removed);
+
+/** The popup of `<.popup id="note">`: the last one created. */
+const notePopup = () => Popup.instances.at(-1) as Popup;
 
 /** The names of the events pushed so far that start with `prefix`. */
 const pushedNames = (lv: LiveViewHarness, prefix: string) =>
@@ -201,5 +237,63 @@ describe.each(RECREATIONS)('a map rendered again under its id, by %s (#82)', (_n
     expect(registered()).not.toBe(first);
     expect(registered().getLayer('swirl')).toBeDefined();
     expect(registered().repaint).toBe(true);
+  });
+
+  it('gets the markers of the components that outlived the old one, with their popups, open if they were', () => {
+    const lv = renderLiveView(mapElement() + pin([1, 2]), { realMapHook: true });
+    const [marker] = liveMarkers();
+    expect(marker.map).toBe(registered());
+    marker.togglePopup();
+
+    recreate(lv, pin([1, 2]));
+
+    expect(marker.removed).toBe(true);
+    const [next, ...others] = liveMarkers();
+    expect(others).toEqual([]);
+    expect(next.map).toBe(registered());
+    expect(next.lngLat).toEqual([1, 2]);
+    expect(next.getPopup()?.text).toBe('Hello');
+    expect(next.getPopup()?.isOpen()).toBe(true);
+  });
+
+  it('keeps a marker where the user dropped it, unless the LiveView moved it since', () => {
+    const lv = renderLiveView(mapElement() + pin([1, 2]), { realMapHook: true });
+    const [marker] = liveMarkers();
+    marker.pointerDown();
+    registered().emit('mousemove', { lngLat: [5, 6] });
+    registered().emit('mouseup');
+
+    recreate(lv, pin([1, 2]));
+    expect(liveMarkers().map((m) => [m.lngLat, m.map === registered()])).toEqual([[[5, 6], true]]);
+
+    recreate(lv, pin([7, 8]));
+    expect(liveMarkers().map((m) => [m.lngLat, m.map === registered()])).toEqual([[[7, 8], true]]);
+  });
+
+  it('gets the open popups of the components that outlived the old one, with their content, pushing nothing', () => {
+    const lv = renderLiveView(mapElement() + NOTE, { realMapHook: true });
+    expect(notePopup().map).toBe(registered());
+    expect(registered().getContainer().querySelector('#note-like')).not.toBeNull();
+    lv.pushes.splice(0);
+
+    recreate(lv, NOTE);
+
+    expect(notePopup().isOpen()).toBe(true);
+    expect(notePopup().map).toBe(registered());
+    expect(registered().getContainer().querySelector('#note-like')).not.toBeNull();
+    expect(document.querySelectorAll('#note-like')).toHaveLength(1);
+    expect(pushedNames(lv, 'popup:')).toEqual([]);
+  });
+
+  it('leaves closed on the new map a popup the user closed', () => {
+    const lv = renderLiveView(mapElement() + NOTE, { realMapHook: true });
+    notePopup().remove();
+    expect(pushedNames(lv, 'popup:')).toEqual(['popup:closed']);
+
+    recreate(lv, NOTE);
+
+    expect(notePopup().isOpen()).toBe(false);
+    expect(document.querySelectorAll('#note-like')).toHaveLength(1);
+    expect(pushedNames(lv, 'popup:')).toEqual(['popup:closed']);
   });
 });

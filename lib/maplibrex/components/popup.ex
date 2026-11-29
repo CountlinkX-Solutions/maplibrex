@@ -135,7 +135,8 @@ defmodule MaplibreX.Components.Popup do
   `open` or `lng_lat`, by a command, or by the user (the close button, a
   click on the map with `close_on_click`, a map move with `close_on_move`).
   The popup opening as rendered, when it mounts or when its map arrives, a
-  rebuild (see below) and the popup's removal push nothing.
+  rebuild (see below), the popup's removal and its map's removal push
+  nothing.
 
   ## Updates
 
@@ -156,8 +157,9 @@ defmodule MaplibreX.Components.Popup do
     there. Its position is the last `lng_lat`, or the last one a command
     gave it; a `lng_lat` no longer given takes it away.
 
-  The popup waits for its map, so it may be rendered before the map. A map
-  style change leaves it alone.
+  The popup waits for its map, so it may be rendered before the map. On a
+  map rendered again with the same id, it opens again if it was open when
+  the old map went, with its content. A map style change leaves it alone.
 
   ## JavaScript Commands
 
