@@ -713,3 +713,69 @@ describe('MapHook in a LiveView that keeps map:moved in its assigns, as the READ
     expect(map.setCenter).not.toHaveBeenCalled();
   });
 });
+
+const MADRID: [number, number] = [-3.7038, 40.4168];
+/** Where MapLibre lands a flight to MADRID: within float noise of it, as seen in #67. The FakeMap lands exactly. */
+const LANDED_AT_MADRID: [number, number] = [-3.703800000000001, 40.4168];
+const FLY = { from: { center: [80, -20], zoom: 0.8, bearing: 0, pitch: 0 }, duration: 2800 };
+
+/**
+ * The LiveView of #67: it keeps `center` and `zoom` from map:moved and
+ * renders them to the map on the page, and `replay()` replaces that map with
+ * a new one with the same id and `fly`, at MADRID.
+ */
+function replayingLiveView() {
+  const pushes: [string, any][] = [];
+  let onPage: MountedHook | undefined;
+  const pushEvent = (event: string, payload: any) => {
+    pushes.push([event, payload]);
+    if (event === 'map:moved') onPage?.update(configFor({ fly: FLY, center: payload.center, zoom: payload.zoom }));
+  };
+  const replay = () => {
+    onPage?.destroy();
+    const mounted = mountMap({ fly: FLY, center: MADRID, zoom: 11 }, { pushEvent });
+    mounted.map.animateFlights = true;
+    onPage = mounted.m;
+    return mounted;
+  };
+  return { pushes, replay };
+}
+
+describe('MapHook pushes nothing once the map is destroyed (#67)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('drops the map:moved of a move made less than 150 ms before the map is destroyed', () => {
+    const { m, map } = mountMap();
+
+    map.userMove({ center: PARIS });
+    vi.advanceTimersByTime(100);
+    m.destroy();
+    vi.advanceTimersByTime(1000);
+
+    expect(pushed(m)).toEqual([]);
+  });
+
+  it('a map replaced by one with the same id right after its flight lands pushes nothing more, and the new one flies', () => {
+    const lv = replayingLiveView();
+    const old = lv.replay();
+    old.map.emit('idle');
+    vi.advanceTimersByTime(2800);
+    old.map.center = LANDED_AT_MADRID;
+    const pushedBeforeReplay = lv.pushes.length;
+
+    vi.advanceTimersByTime(100);
+    const fresh = lv.replay();
+    vi.advanceTimersByTime(1000);
+    expect(lv.pushes.slice(pushedBeforeReplay)).toEqual([]);
+
+    fresh.map.emit('idle');
+    vi.advanceTimersByTime(2800);
+    expect(fresh.map.flyTo).toHaveBeenCalledTimes(1);
+    expect(cameraOf(fresh.map)).toEqual({ center: MADRID, zoom: 11, bearing: 0, pitch: 0 });
+  });
+});

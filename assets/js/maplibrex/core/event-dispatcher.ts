@@ -45,6 +45,8 @@ export class EventDispatcher {
    * `map:set_style`. MapHook ends the opening flight with it (#56).
    */
   beforeCameraCommand?: () => void;
+  /** Drops the `map:moved` still waiting for its debounce; `cleanup()` calls it (#67). */
+  private cancelPendingMove?: () => void;
 
   constructor(hook: HookContext, map: MapLibreMap, mapId: string) {
     this.hook = hook;
@@ -80,8 +82,9 @@ export class EventDispatcher {
         pitch: payload.pitch
       });
     }, 150);
-    
+
     this.onMapEvent('moveend', debouncedMoveEnd);
+    this.cancelPendingMove = debouncedMoveEnd.cancel;
 
     // Click events
     this.onMapEvent('click', (e: any) => {
@@ -271,9 +274,14 @@ export class EventDispatcher {
   }
 
   /**
-   * Remove every event listener
+   * Remove every event listener, and drop the `map:moved` still waiting for
+   * its debounce: the map is going, and the server must not hear from it
+   * again (#67). Every other event is pushed as it happens, so nothing else
+   * is left to come.
    */
   cleanup(): void {
+    this.cancelPendingMove?.();
+
     // Remove the map's listeners
     this.mapEventListeners.forEach((handler, event) => {
       this.map.off(event as MapEventName, handler);

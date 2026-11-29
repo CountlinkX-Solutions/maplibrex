@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeMap } from './mocks/maplibre-gl';
 import { createEventDispatcher } from '../js/maplibrex/core/event-dispatcher';
 import { resetEnvironment } from './helpers';
@@ -89,5 +89,26 @@ describe('server-pushed camera commands pass only the options they were given', 
     const { map, send } = setup();
     send('map:fit_bounds', { bounds: [[0, 0], [1, 1]] });
     expect(map.fitBounds.mock.calls[0][1]).not.toHaveProperty('maxZoom');
+  });
+});
+
+describe('cleanup() (#67)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetEnvironment();
+  });
+
+  it('drops the map:moved still waiting for its 150 ms debounce: a map torn down right after a move pushes nothing', () => {
+    vi.useFakeTimers();
+    const map = new FakeMap();
+    const hook: any = { handleEvent: () => {}, pushEvent: vi.fn() };
+    const dispatcher = createEventDispatcher(hook, map as never, 'overview', true);
+
+    map.userMove({ center: [2.35, 48.85] });
+    vi.advanceTimersByTime(100);
+    dispatcher.cleanup();
+    vi.advanceTimersByTime(1000);
+
+    expect(hook.pushEvent).not.toHaveBeenCalled();
   });
 });
