@@ -19,7 +19,102 @@ interface MapHookState {
   map: maplibregl.Map;
   dispatcher: ReturnType<typeof createEventDispatcher>;
   config: MapConfig;
+  /** The attribution control the hook added, while `attributionControl` is on. */
+  attribution?: maplibregl.AttributionControl;
   cleanup?: () => void;
+}
+
+/**
+ * The handlers `interactive` turns on and off together. MapLibre 5 and 6
+ * build all of them for every map and enable them only when the map is
+ * interactive, so a map created with `interactive: false` can be made
+ * interactive later. `cooperativeGestures` is not among them: MapLibre
+ * enables it from its own option, whatever `interactive` says.
+ */
+const INTERACTION_HANDLERS = [
+  'boxZoom',
+  'doubleClickZoom',
+  'touchPitch',
+  'dragRotate',
+  'dragPan',
+  'touchZoomRotate',
+  'scrollZoom',
+  'keyboard'
+] as const;
+
+/** The zoom and pitch ranges, with the setters and getter each needs. */
+const RANGES = [
+  { min: 'minZoom', max: 'maxZoom', setMin: 'setMinZoom', setMax: 'setMaxZoom', getMax: 'getMaxZoom' },
+  { min: 'minPitch', max: 'maxPitch', setMin: 'setMinPitch', setMax: 'setMaxPitch', getMax: 'getMaxPitch' }
+] as const;
+
+/** Whether `key` differs between the configs, by value; a key left out counts as null. */
+function changed(newConfig: MapConfig, oldConfig: MapConfig, key: keyof MapConfig): boolean {
+  return !isEqual(newConfig[key] ?? null, oldConfig[key] ?? null);
+}
+
+/**
+ * Apply the zoom and pitch limits and max bounds that changed (#26). A limit
+ * no longer given goes back to MapLibre's default (its setters take null for
+ * that), and so do max bounds, which null clears. MapLibre refuses a minimum
+ * above the current maximum, so when both limits of a range change and the
+ * new minimum is above the current maximum, the maximum goes first.
+ */
+function applyLimits(map: maplibregl.Map, newConfig: MapConfig, oldConfig: MapConfig): void {
+  for (const range of RANGES) {
+    const min = newConfig[range.min] ?? null;
+    const max = newConfig[range.max] ?? null;
+    const steps: (() => unknown)[] = [];
+    if (changed(newConfig, oldConfig, range.min)) steps.push(() => map[range.setMin](min));
+    if (changed(newConfig, oldConfig, range.max)) steps.push(() => map[range.setMax](max));
+    if (steps.length === 2 && min !== null && min > map[range.getMax]()) steps.reverse();
+    steps.forEach((step) => step());
+  }
+
+  if (changed(newConfig, oldConfig, 'maxBounds')) {
+    map.setMaxBounds((newConfig.maxBounds ?? null) as maplibregl.LngLatBoundsLike | null);
+  }
+}
+
+/**
+ * Fit the map to `bounds` when they changed to a new value (#26), at once
+ * and with no padding: what MapLibre does with `bounds` when it creates the
+ * map, and what the hook does with a new `center` or `zoom`, which it jumps
+ * to. Bounds no longer given change nothing.
+ */
+function applyBounds(map: maplibregl.Map, newConfig: MapConfig, oldConfig: MapConfig): void {
+  if (newConfig.bounds && changed(newConfig, oldConfig, 'bounds')) {
+    map.fitBounds(newConfig.bounds, { duration: 0 });
+  }
+}
+
+/**
+ * Turn the interaction handlers on or off (#26), and the two things MapLibre
+ * sets up for an interactive map when it creates one: the grab cursor (the
+ * `maplibregl-interactive` class) and the canvas's tab stop, for the keyboard.
+ */
+function setInteractive(map: maplibregl.Map, interactive: boolean): void {
+  for (const name of INTERACTION_HANDLERS) {
+    if (interactive) map[name].enable();
+    else map[name].disable();
+  }
+  map.getCanvasContainer().classList.toggle('maplibregl-interactive', interactive);
+  map.getCanvas().setAttribute('tabindex', interactive ? '0' : '-1');
+}
+
+/**
+ * Add or remove the attribution control (#26). The hook adds its own instead
+ * of MapLibre's, which MapLibre does not expose, so that it can remove it;
+ * `{}` gives it the options MapLibre's had. There is never more than one.
+ */
+function setAttribution(state: MapHookState, show: boolean): void {
+  if (show && !state.attribution) {
+    state.attribution = new maplibregl.AttributionControl({});
+    state.map.addControl(state.attribution);
+  } else if (!show && state.attribution) {
+    state.map.removeControl(state.attribution);
+    state.attribution = undefined;
+  }
 }
 
 /**
@@ -88,7 +183,9 @@ export const MapHook: LiveViewHook = {
         bounds: config.bounds as any,
         maxBounds: config.maxBounds as any,
         interactive: config.interactive !== false,
-        attributionControl: config.attributionControl !== false ? {} as any : false
+        // The hook adds the attribution control itself, below, so that it can
+        // remove it again (#26).
+        attributionControl: false
       });
 
       // Register the map with the manager
@@ -99,11 +196,9 @@ export const MapHook: LiveViewHook = {
       const dispatcher = createEventDispatcher(this, map, mapId, true);
 
       // Stash state on the hook
-      (this as any)._maplibrex = {
-        map,
-        dispatcher,
-        config
-      };
+      const state: MapHookState = { map, dispatcher, config };
+      (this as any)._maplibrex = state;
+      setAttribution(state, config.attributionControl !== false);
 
       // Listen for JS command events
       el.addEventListener('maplibrex:fly_to', ((e: CustomEvent) => {
@@ -181,19 +276,41 @@ export const MapHook: LiveViewHook = {
 
       const newConfig: MapConfig = JSON.parse(configStr);
       const oldConfig: MapConfig = state.config;
+      const interactive = newConfig.interactive !== false;
+      const attribution = newConfig.attributionControl !== false;
 
-      applyCamera(state, newConfig, oldConfig);
-
-      // Update the style if it changed. Both configs come from JSON.parse, so
-      // a style object is a new object on every update: compare by value, or
-      // every update re-applies it and the style diff drops what components
-      // added (#16).
-      if (!isEqual(newConfig.style, oldConfig.style)) {
-        state.map.setStyle(newConfig.style as any);
+      // Each step applies only what changed. The limits go first, so that a
+      // camera inside a new range is not cut to the old one, and the bounds
+      // after the camera: they win over a centre or zoom of the same update,
+      // as they do when the map is created. A step MapLibre refuses (a
+      // minimum above the maximum, say) is logged and does not stop the rest.
+      const steps: (() => void)[] = [
+        () => applyLimits(state.map, newConfig, oldConfig),
+        () => applyCamera(state, newConfig, oldConfig),
+        () => applyBounds(state.map, newConfig, oldConfig),
+        // Both configs come from JSON.parse, so a style object is a new
+        // object on every update: compare by value, or every update
+        // re-applies it and the style diff drops what components added (#16).
+        () => {
+          if (!isEqual(newConfig.style, oldConfig.style)) state.map.setStyle(newConfig.style as any);
+        },
+        () => {
+          if (interactive !== (oldConfig.interactive !== false)) setInteractive(state.map, interactive);
+        },
+        () => {
+          if (attribution !== (oldConfig.attributionControl !== false)) setAttribution(state, attribution);
+        }
+      ];
+      for (const step of steps) {
+        try {
+          step();
+        } catch (error) {
+          console.error('[MaplibreX] Error updating map:', error);
+        }
       }
 
       // Store the new configuration
-      (state as any).config = newConfig;
+      state.config = newConfig;
 
     } catch (error) {
       console.error('[MaplibreX] Error updating map:', error);

@@ -10,11 +10,15 @@
  * LiveView renders back, and a value where the map already is (#49): one
  * user move pushes one `map:moved`, and the answer never pulls the map back
  * while the user is moving it.
+ *
+ * Without a centre or zoom, the map opens at the configured defaults the
+ * component sends (#25). The other attributes (limits, bounds, interaction,
+ * attribution) follow the config after mount too (#26).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import { CircleLayerHook, MapHook } from '../js/maplibrex/hooks';
-import type { FakeMap, StyleSpec } from './mocks/maplibre-gl';
+import { type FakeMap, INTERACTION_HANDLERS, type StyleSpec } from './mocks/maplibre-gl';
 import { type MountOptions, type MountedHook, mountHook, renderLiveView, resetEnvironment } from './helpers';
 
 const STYLE: StyleSpec = {
@@ -44,7 +48,21 @@ function mountMap(extra: Record<string, unknown> = {}, options?: MountOptions): 
   return { m, map: MapManager.get('map') as unknown as FakeMap };
 }
 
-const SETTERS = ['setCenter', 'setZoom', 'setBearing', 'setPitch', 'setStyle'] as const;
+const SETTERS = [
+  'setCenter',
+  'setZoom',
+  'setBearing',
+  'setPitch',
+  'setStyle',
+  'setMinZoom',
+  'setMaxZoom',
+  'setMinPitch',
+  'setMaxPitch',
+  'setMaxBounds',
+  'fitBounds',
+  'addControl',
+  'removeControl'
+] as const;
 
 afterEach(resetEnvironment);
 
@@ -132,12 +150,19 @@ describe('MapHook.updated() applies what changed, and only that (#16)', () => {
     ['a style object', STYLE],
     ['a style URL', STYLE_URL]
   ])('re-applies nothing for an update that changes nothing, with %s', (_what, style) => {
-    const { m, map } = mountMap({ style, bounds: [[-10, 35], [5, 44]], maxBounds: [[-20, 30], [10, 50]] });
+    const all = { minZoom: 3, maxZoom: 15, minPitch: 10, maxPitch: 70 };
+    const { m, map } = mountMap({ style, bounds: [[-10, 35], [5, 44]], maxBounds: [[-20, 30], [10, 50]], ...all });
+    // Only what the update does counts (the mount adds the attribution control).
+    vi.clearAllMocks();
 
-    m.update(configFor({ style, bounds: [[-10, 35], [5, 44]], maxBounds: [[-20, 30], [10, 50]] }));
+    m.update(configFor({ style, bounds: [[-10, 35], [5, 44]], maxBounds: [[-20, 30], [10, 50]], ...all }));
 
     for (const setter of SETTERS) {
       expect(map[setter], setter).not.toHaveBeenCalled();
+    }
+    for (const name of INTERACTION_HANDLERS) {
+      expect(map[name].enable, name).not.toHaveBeenCalled();
+      expect(map[name].disable, name).not.toHaveBeenCalled();
     }
   });
 
@@ -188,6 +213,209 @@ describe('MapHook.updated() applies what changed, and only that (#16)', () => {
     m.update(configFor({ style: 'https://tiles.openfreemap.org/styles/liberty' }));
 
     expect(map.setStyle).toHaveBeenCalledWith('https://tiles.openfreemap.org/styles/liberty');
+  });
+});
+
+describe('MapHook.updated() applies the zoom and pitch limits and max_bounds (#26)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('applies a new max_zoom: the map no longer zooms past it', () => {
+    const { m, map } = mountMap({ maxZoom: 15 });
+
+    m.update(configFor({ maxZoom: 8 }));
+    map.userMove({ zoom: 12 });
+
+    expect(map.setMaxZoom).toHaveBeenCalledWith(8);
+    expect(map.getZoom()).toBe(8);
+  });
+
+  const LIMITS = [
+    ['minZoom', 'setMinZoom', (map: FakeMap) => map.getMinZoom(), 4, -2],
+    ['maxZoom', 'setMaxZoom', (map: FakeMap) => map.getMaxZoom(), 12, 22],
+    ['minPitch', 'setMinPitch', (map: FakeMap) => map.getMinPitch(), 10, 0],
+    ['maxPitch', 'setMaxPitch', (map: FakeMap) => map.getMaxPitch(), 85, 60]
+  ] as const;
+
+  it.each(LIMITS)('applies a new %s', (key, setter, get, value) => {
+    const { m, map } = mountMap();
+
+    m.update(configFor({ [key]: value }));
+
+    expect(map[setter]).toHaveBeenCalledTimes(1);
+    expect(get(map)).toBe(value);
+  });
+
+  it.each(LIMITS)('puts %s back to MapLibre’s default when it is no longer given', (key, setter, get, value, reset) => {
+    const { m, map } = mountMap({ [key]: value });
+
+    m.update(configFor());
+
+    expect(map[setter]).toHaveBeenCalledWith(null);
+    expect(get(map)).toBe(reset);
+  });
+
+  it.each([
+    ['a zoom range moved up past its old maximum', { minZoom: 2, maxZoom: 6 }, { minZoom: 8, maxZoom: 14 }],
+    ['a zoom range moved down past its old minimum', { minZoom: 8, maxZoom: 14 }, { minZoom: 2, maxZoom: 6 }],
+    ['a pitch range moved up past its old maximum', { minPitch: 10, maxPitch: 20 }, { minPitch: 30, maxPitch: 50 }],
+    ['a pitch range moved down past its old minimum', { minPitch: 30, maxPitch: 50 }, { minPitch: 10, maxPitch: 20 }]
+  ])('applies %s, setting the two limits in an order MapLibre accepts', (_what, before, after) => {
+    const { m, map } = mountMap(before);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    m.update(configFor(after));
+
+    expect(errors).not.toHaveBeenCalled();
+    const limits = { minZoom: map.getMinZoom(), maxZoom: map.getMaxZoom(), minPitch: map.getMinPitch(), maxPitch: map.getMaxPitch() };
+    expect(limits).toMatchObject(after);
+  });
+
+  it('moves the camera into a narrower range and reports where it ends in map:moved', () => {
+    vi.useFakeTimers();
+    try {
+      const { m, map } = mountMap({ zoom: 12 });
+
+      m.update(configFor({ zoom: 12, maxZoom: 8 }));
+      vi.advanceTimersByTime(150);
+
+      expect(map.getZoom()).toBe(8);
+      expect(pushed(m)).toEqual([expect.objectContaining({ zoom: 8 })]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('logs a limit MapLibre refuses and still applies the rest of the update', () => {
+    const { m, map } = mountMap();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    m.update(configFor({ minZoom: 10, maxZoom: 5, center: PARIS }));
+
+    expect(errors).toHaveBeenCalledWith('[MaplibreX] Error updating map:', expect.any(Error));
+    expect(map.setCenter).toHaveBeenCalledWith(PARIS);
+  });
+
+  it('applies new max_bounds, and clears them when they are no longer given', () => {
+    const { m, map } = mountMap();
+
+    m.update(configFor({ maxBounds: [[-10, 35], [5, 44]] }));
+    expect(map.setMaxBounds).toHaveBeenLastCalledWith([[-10, 35], [5, 44]]);
+    expect(map.getCenter()).toEqual({ lng: -3.7, lat: 40.4 });
+
+    m.update(configFor());
+    expect(map.setMaxBounds).toHaveBeenLastCalledWith(null);
+    expect(map.getMaxBounds()).toBeNull();
+  });
+
+  it('applies new limits before the camera of the same update, so a zoom inside a raised maximum is not cut', () => {
+    const { m, map } = mountMap({ maxZoom: 10 });
+
+    m.update(configFor({ maxZoom: 18, zoom: 16 }));
+
+    expect(map.getZoom()).toBe(16);
+  });
+});
+
+describe('MapHook.updated() fits the map to new bounds (#26)', () => {
+  const SPAIN = [[-10, 35], [5, 44]];
+  const FRANCE = [[-5, 42], [8, 51]];
+
+  it('fits the map to new bounds at once, with no animation and no padding, as when it opens', () => {
+    const { m, map } = mountMap({ bounds: SPAIN });
+
+    m.update(configFor({ bounds: FRANCE }));
+
+    expect(map.fitBounds).toHaveBeenCalledTimes(1);
+    expect(map.fitBounds).toHaveBeenCalledWith(FRANCE, { duration: 0 });
+    expect(map.getCenter()).toEqual({ lng: 1.5, lat: 46.5 });
+  });
+
+  it('leaves the map where the user put it when the bounds did not change, or are no longer given', () => {
+    const { m, map } = mountMap({ bounds: SPAIN });
+    map.userMove({ center: PARIS, zoom: 9 });
+
+    m.update(configFor({ bounds: [[-10, 35], [5, 44]], pitch: 10 }));
+    m.update(configFor({ pitch: 10 }));
+
+    expect(map.fitBounds).not.toHaveBeenCalled();
+    expect(cameraOf(map)).toMatchObject({ center: PARIS, zoom: 9 });
+  });
+
+  it('fits the bounds after a centre changed in the same update: the bounds win, as when the map opens', () => {
+    const { m, map } = mountMap({ bounds: SPAIN });
+
+    m.update(configFor({ bounds: FRANCE, center: LONDON }));
+
+    expect(map.getCenter()).toEqual({ lng: 1.5, lat: 46.5 });
+  });
+});
+
+describe('MapHook.updated() turns the interaction on and off (#26)', () => {
+  function expectInteractive(map: FakeMap, interactive: boolean): void {
+    for (const name of INTERACTION_HANDLERS) expect(map[name].isEnabled(), name).toBe(interactive);
+    expect(map.getCanvasContainer().classList.contains('maplibregl-interactive')).toBe(interactive);
+    expect(map.getCanvas().getAttribute('tabindex')).toBe(interactive ? '0' : '-1');
+  }
+
+  it('disables every interaction handler when interactive becomes false, and enables them again', () => {
+    const { m, map } = mountMap();
+
+    m.update(configFor({ interactive: false }));
+    expectInteractive(map, false);
+
+    m.update(configFor({ interactive: true }));
+    expectInteractive(map, true);
+  });
+
+  it('makes a map created with interactive false interactive', () => {
+    const { m, map } = mountMap({ interactive: false });
+    expectInteractive(map, false);
+
+    m.update(configFor({ interactive: true }));
+
+    expectInteractive(map, true);
+    for (const name of INTERACTION_HANDLERS) expect(map[name].enable, name).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves cooperativeGestures alone, which interactive does not control in MapLibre either', () => {
+    const { m, map } = mountMap();
+
+    m.update(configFor({ interactive: false }));
+    m.update(configFor({ interactive: true }));
+
+    expect(map.cooperativeGestures.enable).not.toHaveBeenCalled();
+    expect(map.cooperativeGestures.disable).not.toHaveBeenCalled();
+  });
+});
+
+describe('MapHook.updated() adds and removes the attribution control (#26)', () => {
+  const attributions = (m: MountedHook) => m.el.querySelectorAll('.maplibregl-ctrl-attrib');
+
+  it('opens with one attribution control, or none for attribution_control false', () => {
+    expect(attributions(mountMap().m)).toHaveLength(1);
+    resetEnvironment();
+    expect(attributions(mountMap({ attributionControl: false }).m)).toHaveLength(0);
+  });
+
+  it('removes it when attribution_control becomes false and adds one back, never two', () => {
+    const { m } = mountMap();
+
+    m.update(configFor({ attributionControl: false }));
+    expect(attributions(m)).toHaveLength(0);
+
+    m.update(configFor({ attributionControl: true }));
+    m.update(configFor({ attributionControl: true, pitch: 10 }));
+    expect(attributions(m)).toHaveLength(1);
+  });
+
+  it('adds one to a map created without', () => {
+    const { m } = mountMap({ attributionControl: false });
+
+    m.update(configFor({ attributionControl: true }));
+
+    expect(attributions(m)).toHaveLength(1);
   });
 });
 

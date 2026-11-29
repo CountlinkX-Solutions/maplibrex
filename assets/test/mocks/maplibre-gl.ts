@@ -4,8 +4,10 @@
  * It models only what the hooks touch: listener bookkeeping per event type
  * (and per layer id), source/layer registries, control placement inside the
  * map container, the camera (its methods are spies that move it and fire
- * MapLibre's move events) and spies for the style commands. Tests drive it
- * with `emit()`, `userMove()` and the lifecycle controls on `FakeMap`.
+ * MapLibre's move events) with its zoom and pitch limits and max bounds, the
+ * interaction handlers, the attribution control and spies for the style
+ * commands. Tests drive it with `emit()`, `userMove()` and the lifecycle
+ * controls on `FakeMap`.
  *
  * Where layer and source lifecycle bugs live, `FakeMap` follows maplibre-gl
  * 6.5.0 (`src/ui/map.ts`, `src/style/style.ts`), including its error messages:
@@ -90,6 +92,47 @@ interface Control {
   onAdd(map: FakeMap): HTMLElement;
   onRemove(map: FakeMap): void;
   getDefaultPosition?(): ControlPosition;
+}
+
+/** A map's zoom and pitch limits. */
+interface Limits {
+  minZoom: number;
+  maxZoom: number;
+  minPitch: number;
+  maxPitch: number;
+}
+
+/** maplibre-gl 5 and 6's default limits (`ui/map.ts`), which a null or undefined limit goes back to. */
+const DEFAULT_LIMITS: Readonly<Limits> = { minZoom: -2, maxZoom: 22, minPitch: 0, maxPitch: 60 };
+
+/** The highest `maxPitch` MapLibre accepts. */
+const MAX_PITCH_THRESHOLD = 180;
+
+/**
+ * The interaction handlers MapLibre builds for every map and enables only
+ * when the map is `interactive` (`HandlerManager._addDefaultHandlers`).
+ */
+export const INTERACTION_HANDLERS = [
+  'boxZoom',
+  'doubleClickZoom',
+  'touchPitch',
+  'dragRotate',
+  'dragPan',
+  'touchZoomRotate',
+  'scrollZoom',
+  'keyboard'
+] as const;
+
+/** A MapLibre interaction handler (`map.scrollZoom`, ...), switched by its `enable` and `disable` spies. */
+export class FakeHandler {
+  constructor(private enabled: boolean) {}
+  isEnabled = (): boolean => this.enabled;
+  enable = vi.fn(() => {
+    this.enabled = true;
+  });
+  disable = vi.fn(() => {
+    this.enabled = false;
+  });
 }
 
 export interface FakeMapOptions {
@@ -228,9 +271,28 @@ export class FakeMap extends Emitter {
   center: [number, number] = [0, 0];
   bearing = 0;
   pitch = 0;
-  canvas = { style: { cursor: '' } };
+  /** As in MapLibre: the canvas, in a canvas container that is the map container's first child. */
+  canvas = document.createElement('canvas');
+  private canvasContainer = document.createElement('div');
   /** The corner elements MapLibre creates inside the map container for controls. */
   controlPositions = {} as Record<ControlPosition, HTMLElement>;
+
+  // MapLibre's handlers, all built and, on an interactive map, enabled.
+  boxZoom = new FakeHandler(true);
+  doubleClickZoom = new FakeHandler(true);
+  touchPitch = new FakeHandler(true);
+  dragRotate = new FakeHandler(true);
+  dragPan = new FakeHandler(true);
+  touchZoomRotate = new FakeHandler(true);
+  scrollZoom = new FakeHandler(true);
+  keyboard = new FakeHandler(true);
+  /** Enabled only when the map is created with the `cooperativeGestures` option. */
+  cooperativeGestures = new FakeHandler(false);
+
+  /** The zoom and pitch limits, which every camera change keeps to. */
+  protected limits: Limits = { ...DEFAULT_LIMITS };
+  /** `[southwest, northeast]`, or null: the bounds the centre is kept in. */
+  protected maxBounds: [LngLatLike, LngLatLike] | null = null;
 
   /** MapLibre's `Style._loaded`: the style document has loaded. */
   private styleDocumentLoaded: boolean;
@@ -251,6 +313,11 @@ export class FakeMap extends Emitter {
     super();
     this.styleDocumentLoaded = options.loaded ?? true;
     this.loadFired = this.styleDocumentLoaded;
+    this.canvasContainer.className = 'maplibregl-canvas-container maplibregl-interactive';
+    this.canvas.className = 'maplibregl-canvas';
+    this.canvas.setAttribute('tabindex', '0');
+    this.canvasContainer.appendChild(this.canvas);
+    container.appendChild(this.canvasContainer);
     const controlContainer = document.createElement('div');
     controlContainer.className = 'maplibregl-control-container';
     (['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const).forEach((position) => {
@@ -656,6 +723,7 @@ export class FakeMap extends Emitter {
   isStyleLoaded = (): boolean => this.styleDocumentLoaded && !this.tilesLoading;
   loaded = (): boolean => this.styleDocumentLoaded && !this.tilesLoading;
   getCanvas = () => this.canvas;
+  getCanvasContainer = () => this.canvasContainer;
   getZoom = () => this.zoom;
   getCenter = () => ({ lng: this.center[0], lat: this.center[1] });
   getBearing = () => this.bearing;
@@ -794,6 +862,10 @@ export class FakeMap extends Emitter {
   // As in MapLibre: the element returned by `onAdd` goes into the corner for
   // `position` (prepended at the bottom), and removal is left to `onRemove`.
   addControl = vi.fn((control: Control, position?: ControlPosition) => {
+    this.placeControl(control, position);
+    return this;
+  });
+  protected placeControl(control: Control, position?: ControlPosition): void {
     const at = position ?? control.getDefaultPosition?.() ?? 'top-right';
     const element = control.onAdd(this);
     const corner = this.controlPositions[at];
@@ -802,8 +874,7 @@ export class FakeMap extends Emitter {
     } else {
       corner.appendChild(element);
     }
-    return this;
-  });
+  }
   removeControl = vi.fn((control: Control) => {
     control.onRemove(this);
     return this;
@@ -837,6 +908,89 @@ export class FakeMap extends Emitter {
   resetNorth = vi.fn((_options?: object, eventData?: object) => this.moveCamera({ bearing: 0 }, eventData));
   resize = vi.fn();
 
+  // ---------------------------------------------------------------------
+  // Limits
+  // ---------------------------------------------------------------------
+
+  // As in maplibre-gl 5 and 6: null or undefined resets a limit to its
+  // default, and a limit that would cross the other one throws, with
+  // MapLibre's messages.
+  getMinZoom = () => this.limits.minZoom;
+  getMaxZoom = () => this.limits.maxZoom;
+  getMinPitch = () => this.limits.minPitch;
+  getMaxPitch = () => this.limits.maxPitch;
+  setMinZoom = vi.fn((minZoom?: number | null) => {
+    const value = minZoom ?? DEFAULT_LIMITS.minZoom;
+    if (!(value >= DEFAULT_LIMITS.minZoom && value <= this.limits.maxZoom)) {
+      throw new Error(`minZoom must be between ${DEFAULT_LIMITS.minZoom} and the current maxZoom, inclusive`);
+    }
+    return this.setLimit('minZoom', value);
+  });
+  setMaxZoom = vi.fn((maxZoom?: number | null) => {
+    const value = maxZoom ?? DEFAULT_LIMITS.maxZoom;
+    if (!(value >= this.limits.minZoom)) throw new Error('maxZoom must be greater than the current minZoom');
+    return this.setLimit('maxZoom', value);
+  });
+  setMinPitch = vi.fn((minPitch?: number | null) => {
+    const value = minPitch ?? DEFAULT_LIMITS.minPitch;
+    if (value < DEFAULT_LIMITS.minPitch) {
+      throw new Error(`minPitch must be greater than or equal to ${DEFAULT_LIMITS.minPitch}`);
+    }
+    if (!(value <= this.limits.maxPitch)) {
+      throw new Error(`minPitch must be between ${DEFAULT_LIMITS.minPitch} and the current maxPitch, inclusive`);
+    }
+    return this.setLimit('minPitch', value);
+  });
+  setMaxPitch = vi.fn((maxPitch?: number | null) => {
+    const value = maxPitch ?? DEFAULT_LIMITS.maxPitch;
+    if (value > MAX_PITCH_THRESHOLD) {
+      throw new Error(`maxPitch must be less than or equal to ${MAX_PITCH_THRESHOLD}`);
+    }
+    if (!(value >= this.limits.minPitch)) throw new Error('maxPitch must be greater than the current minPitch');
+    return this.setLimit('maxPitch', value);
+  });
+
+  /**
+   * The rest of MapLibre's limit setters: the camera moves into the new
+   * range, and when that changes the zoom (or pitch), `zoomstart`, `zoom`,
+   * `zoomend` (or the pitch ones) fire, then `movestart`, `move` and `moveend`.
+   */
+  private setLimit(name: keyof Limits, value: number): this {
+    this.limits[name] = value;
+    const kind = name === 'minZoom' || name === 'maxZoom' ? 'zoom' : 'pitch';
+    const constrained = kind === 'zoom' ? this.constrainZoom(this.zoom) : this.constrainPitch(this.pitch);
+    if (constrained !== this[kind]) {
+      this[kind] = constrained;
+      [`${kind}start`, kind, `${kind}end`, 'movestart', 'move', 'moveend'].forEach((type) => this.emit(type, { type }));
+    }
+    return this;
+  }
+
+  /**
+   * The centre is kept inside them from now on. Like MapLibre, setting them
+   * fires no event, even when it moves the centre. Simplification: MapLibre
+   * keeps the whole viewport inside the bounds; the mock, which has no
+   * viewport, keeps the centre.
+   */
+  getMaxBounds = () => this.maxBounds;
+  setMaxBounds = vi.fn((bounds?: [LngLatLike, LngLatLike] | null) => {
+    this.maxBounds = bounds ?? null;
+    this.center = this.constrainCenter(this.center);
+    return this;
+  });
+
+  protected constrainZoom(zoom: number): number {
+    return Math.min(Math.max(zoom, this.limits.minZoom), this.limits.maxZoom);
+  }
+  protected constrainPitch(pitch: number): number {
+    return Math.min(Math.max(pitch, this.limits.minPitch), this.limits.maxPitch);
+  }
+  protected constrainCenter([lng, lat]: [number, number]): [number, number] {
+    if (!this.maxBounds) return [lng, lat];
+    const [sw, ne] = this.maxBounds.map(toLngLat);
+    return [Math.min(Math.max(lng, sw.lng), ne.lng), Math.min(Math.max(lat, sw.lat), ne.lat)];
+  }
+
   /** What a gesture under way (`userMove` with `{ ended: false }`) has changed so far. */
   private gesture?: Set<'zoom' | 'rotate' | 'pitch'>;
 
@@ -858,23 +1012,29 @@ export class FakeMap extends Emitter {
     return this;
   }
 
-  /** Set the camera fields `target` gives; returns the kinds of change (`zoom`, `rotate`, `pitch`) it made. */
-  private applyCamera(target: CameraTarget): ('zoom' | 'rotate' | 'pitch')[] {
+  /**
+   * Set the camera fields `target` gives, kept within the limits and max
+   * bounds as MapLibre's transform keeps them; returns the kinds of change
+   * (`zoom`, `rotate`, `pitch`) it made.
+   */
+  protected applyCamera(target: CameraTarget): ('zoom' | 'rotate' | 'pitch')[] {
     const changed: ('zoom' | 'rotate' | 'pitch')[] = [];
     if (target.center !== undefined) {
       const { lng, lat } = toLngLat(target.center);
-      this.center = [lng, lat];
+      this.center = this.constrainCenter([lng, lat]);
     }
-    if (target.zoom !== undefined && target.zoom !== this.zoom) {
-      this.zoom = target.zoom;
+    const zoom = target.zoom === undefined ? undefined : this.constrainZoom(target.zoom);
+    if (zoom !== undefined && zoom !== this.zoom) {
+      this.zoom = zoom;
       changed.push('zoom');
     }
     if (target.bearing !== undefined && target.bearing !== this.bearing) {
       this.bearing = target.bearing;
       changed.push('rotate');
     }
-    if (target.pitch !== undefined && target.pitch !== this.pitch) {
-      this.pitch = target.pitch;
+    const pitch = target.pitch === undefined ? undefined : this.constrainPitch(target.pitch);
+    if (pitch !== undefined && pitch !== this.pitch) {
+      this.pitch = pitch;
       changed.push('pitch');
     }
     return changed;
@@ -939,29 +1099,53 @@ function centreOf(bounds: [LngLatLike, LngLatLike]): [number, number] {
  * out). `options` keeps what it was given. Exported as `Map`, the name
  * MapHook uses.
  *
- * As in maplibre-gl 5 and 6 (`ui/map.ts`), the constructor jumps to the
- * camera, so a `center` of `null` throws (`LngLat.convert(null)`) where
- * `undefined` leaves the centre alone, and then fits `bounds` when given:
- * the bounds win over `center` and `zoom`. Like `fitBounds`, the fit only
- * centres the bounds, and it does not go through the `fitBounds` spy.
+ * As in maplibre-gl 5 and 6 (`ui/map.ts`), the constructor:
+ * - takes the zoom and pitch limits and `maxBounds` first. Its options are
+ *   merged over MapLibre's defaults, so a limit given as `undefined` is
+ *   undefined, which MapLibre's transform turns into 0 for `minZoom` (not the
+ *   default -2) and into the default for the others;
+ * - builds every interaction handler and enables them only when the map is
+ *   `interactive` (and `cooperativeGestures` only when asked), and gives
+ *   the canvas container the `maplibregl-interactive` class and the canvas a
+ *   tab stop only then;
+ * - jumps to the camera, so a `center` of `null` throws (`LngLat.convert(null)`)
+ *   where `undefined` leaves the centre alone, and then fits `bounds` when
+ *   given: the bounds win over `center` and `zoom`. Like `fitBounds`, the fit
+ *   only centres the bounds;
+ * - adds an `AttributionControl` unless `attributionControl` is `false`.
+ * None of this goes through the spies (`fitBounds`, `addControl`, `enable`, ...).
  */
 class MapLibreMap extends FakeMap {
   constructor(public options: Record<string, any> = {}) {
     super(options.container, { loaded: false });
-    const { center, zoom, bearing, pitch, bounds } = options;
+    const { center, zoom, bearing, pitch, bounds, maxBounds, attributionControl } = options;
+
+    const given = { ...DEFAULT_LIMITS, ...options };
+    this.limits = {
+      minZoom: given.minZoom || 0,
+      maxZoom: given.maxZoom || DEFAULT_LIMITS.maxZoom,
+      minPitch: given.minPitch ?? DEFAULT_LIMITS.minPitch,
+      maxPitch: given.maxPitch ?? DEFAULT_LIMITS.maxPitch
+    };
+    if (maxBounds) this.maxBounds = maxBounds;
+
+    const interactive = options.interactive !== false;
+    for (const name of INTERACTION_HANDLERS) this[name] = new FakeHandler(interactive && options[name] !== false);
+    this.cooperativeGestures = new FakeHandler(!!options.cooperativeGestures);
+    this.getCanvasContainer().classList.toggle('maplibregl-interactive', interactive);
+    this.canvas.setAttribute('tabindex', interactive ? '0' : '-1');
+
     if (center === null) {
       throw new Error(
         '`LngLatLike` argument must be specified as a LngLat instance, an object {lng: <lng>, lat: <lat>}, an object {lon: <lng>, lat: <lat>}, or an array of [<lng>, <lat>]'
       );
     }
-    if (center !== undefined) {
-      const { lng, lat } = toLngLat(center);
-      this.center = [lng, lat];
+    this.applyCamera({ center, zoom: zoom ?? undefined, bearing: bearing ?? undefined, pitch: pitch ?? undefined });
+    if (bounds) this.applyCamera({ center: centreOf(bounds) });
+
+    if (attributionControl !== false) {
+      this.placeControl(new AttributionControl(typeof attributionControl === 'object' ? attributionControl : undefined));
     }
-    if (zoom != null) this.zoom = zoom;
-    if (bearing != null) this.bearing = bearing;
-    if (pitch != null) this.pitch = pitch;
-    if (bounds) this.center = centreOf(bounds);
     this.finishStyleLoad(options.style && typeof options.style === 'object' ? options.style : undefined);
   }
 }
@@ -1128,6 +1312,30 @@ export class ScaleControl implements Control {
 }
 
 /**
+ * MapLibre's attribution control: an element in the bottom-right corner by
+ * default. `options` keeps what it was given (MapLibre's own defaults apply
+ * to `undefined`).
+ */
+export class AttributionControl implements Control {
+  static instances: AttributionControl[] = [];
+  element = document.createElement('div');
+
+  constructor(public options?: Record<string, any>) {
+    this.element.className = 'maplibregl-ctrl maplibregl-ctrl-attrib';
+    AttributionControl.instances.push(this);
+  }
+  getDefaultPosition(): ControlPosition {
+    return 'bottom-right';
+  }
+  onAdd(): HTMLElement {
+    return this.element;
+  }
+  onRemove(): void {
+    this.element.remove();
+  }
+}
+
+/**
  * A built-in control that is itself an event emitter, as MapLibre's
  * GeolocateControl and FullscreenControl are: they fire their events on the
  * control, not on the map. Fire them with `emit()`.
@@ -1179,6 +1387,7 @@ export class FullscreenControl extends EventedControl {
 export function resetMocks(): void {
   Marker.instances = [];
   Popup.instances = [];
+  AttributionControl.instances = [];
   GeolocateControl.instances = [];
   FullscreenControl.instances = [];
 }

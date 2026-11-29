@@ -4,7 +4,7 @@
  * `style/style.ts`) where layer and source lifecycle bugs live.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FakeMap, Map as MapLibreMap } from './mocks/maplibre-gl';
+import { AttributionControl, FakeMap, Map as MapLibreMap } from './mocks/maplibre-gl';
 import { registerMap, resetEnvironment } from './helpers';
 
 const NOT_LOADED = 'Style is not done loading.';
@@ -908,6 +908,193 @@ describe('FakeMap camera', () => {
 
     map.userMove({ center: [5, 6] });
     expect(fired.slice(5)).toEqual(['move', 'rotateend', 'moveend']);
+  });
+});
+
+describe('FakeMap zoom and pitch limits', () => {
+  afterEach(resetEnvironment);
+
+  const container = () => document.createElement('div');
+
+  it('starts with MapLibre’s default limits', () => {
+    const map = new FakeMap();
+
+    expect([map.getMinZoom(), map.getMaxZoom(), map.getMinPitch(), map.getMaxPitch()]).toEqual([-2, 22, 0, 60]);
+  });
+
+  it('takes the limits new Map(options) gives; an explicit undefined minZoom is 0, as MapLibre’s transform makes it', () => {
+    const map = new MapLibreMap({ container: container(), minZoom: 3, maxZoom: 15, minPitch: 10, maxPitch: 85 });
+    const unset = new MapLibreMap({ container: container(), minZoom: undefined, maxZoom: undefined, minPitch: undefined, maxPitch: undefined });
+
+    expect([map.getMinZoom(), map.getMaxZoom(), map.getMinPitch(), map.getMaxPitch()]).toEqual([3, 15, 10, 85]);
+    expect([unset.getMinZoom(), unset.getMaxZoom(), unset.getMinPitch(), unset.getMaxPitch()]).toEqual([0, 22, 0, 60]);
+  });
+
+  it('keeps the camera within the limits, as MapLibre’s transform does', () => {
+    const map = new MapLibreMap({ container: container(), zoom: 30, pitch: 70, maxZoom: 15 });
+
+    expect([map.getZoom(), map.getPitch()]).toEqual([15, 60]);
+    map.zoomIn();
+    map.userMove({ pitch: 80 });
+    expect([map.getZoom(), map.getPitch()]).toEqual([15, 60]);
+  });
+
+  it.each([
+    ['setMinZoom', (m: FakeMap) => m.getMinZoom(), 4, -2],
+    ['setMaxZoom', (m: FakeMap) => m.getMaxZoom(), 12, 22],
+    ['setMinPitch', (m: FakeMap) => m.getMinPitch(), 10, 0],
+    ['setMaxPitch', (m: FakeMap) => m.getMaxPitch(), 85, 60]
+  ] as const)('%s sets the limit, and resets it to MapLibre’s default for null or undefined', (setter, get, value, reset) => {
+    const map = new FakeMap();
+
+    map[setter](value);
+    expect(get(map)).toBe(value);
+    map[setter](null);
+    expect(get(map)).toBe(reset);
+    map[setter](value);
+    map[setter](undefined);
+    expect(get(map)).toBe(reset);
+    expect(map[setter]).toHaveBeenCalledTimes(4);
+  });
+
+  it('refuses a limit that crosses the other one, with MapLibre’s errors', () => {
+    const map = new FakeMap();
+    map.setMaxZoom(10);
+    map.setMaxPitch(40);
+
+    expect(() => map.setMinZoom(12)).toThrow('minZoom must be between -2 and the current maxZoom, inclusive');
+    expect(() => map.setMinZoom(-3)).toThrow('minZoom must be between -2 and the current maxZoom, inclusive');
+    map.setMinZoom(5);
+    expect(() => map.setMaxZoom(4)).toThrow('maxZoom must be greater than the current minZoom');
+    expect(() => map.setMinPitch(50)).toThrow('minPitch must be between 0 and the current maxPitch, inclusive');
+    expect(() => map.setMinPitch(-1)).toThrow('minPitch must be greater than or equal to 0');
+    map.setMinPitch(20);
+    expect(() => map.setMaxPitch(10)).toThrow('maxPitch must be greater than the current minPitch');
+    expect(() => map.setMaxPitch(181)).toThrow('maxPitch must be less than or equal to 180');
+    expect([map.getMinZoom(), map.getMaxZoom(), map.getMinPitch(), map.getMaxPitch()]).toEqual([5, 10, 20, 40]);
+  });
+
+  it('moves the camera into a new range and fires the zoom or pitch events, then the move events, as MapLibre does', () => {
+    const map = new FakeMap();
+    map.jumpTo({ zoom: 12, pitch: 50 });
+    const fired = recordEvents(map, ['zoomstart', 'zoom', 'zoomend', 'pitchstart', 'pitch', 'pitchend', 'movestart', 'move', 'moveend']);
+
+    map.setMaxZoom(8);
+    map.setMaxPitch(30);
+    map.setMinZoom(2);
+
+    expect([map.getZoom(), map.getPitch()]).toEqual([8, 30]);
+    expect(fired).toEqual([
+      ...['zoomstart', 'zoom', 'zoomend', 'movestart', 'move', 'moveend'],
+      ...['pitchstart', 'pitch', 'pitchend', 'movestart', 'move', 'moveend']
+    ]);
+  });
+});
+
+describe('FakeMap max bounds', () => {
+  afterEach(resetEnvironment);
+
+  it('sets, reports and clears max bounds, and keeps the centre inside them', () => {
+    const map = new FakeMap();
+    map.setCenter([20, 20]);
+
+    map.setMaxBounds([[-10, 35], [5, 44]]);
+    expect(map.getMaxBounds()).toEqual([[-10, 35], [5, 44]]);
+    expect(map.getCenter()).toEqual({ lng: 5, lat: 35 });
+
+    map.setMaxBounds(null);
+    expect(map.getMaxBounds()).toBeNull();
+    map.setCenter([20, 20]);
+    expect(map.getCenter()).toEqual({ lng: 20, lat: 20 });
+    expect(map.setMaxBounds).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes the max bounds new Map(options) gives', () => {
+    const map = new MapLibreMap({ container: document.createElement('div'), center: [20, 20], maxBounds: [[-10, 35], [5, 44]] });
+
+    expect(map.getMaxBounds()).toEqual([[-10, 35], [5, 44]]);
+    expect(map.getCenter()).toEqual({ lng: 5, lat: 35 });
+    expect(map.setMaxBounds).not.toHaveBeenCalled();
+  });
+});
+
+describe('FakeMap interaction', () => {
+  afterEach(resetEnvironment);
+
+  const HANDLERS = ['boxZoom', 'doubleClickZoom', 'touchPitch', 'dragRotate', 'dragPan', 'touchZoomRotate', 'scrollZoom', 'keyboard'] as const;
+
+  it('has MapLibre’s interaction handlers, enabled, and cooperativeGestures disabled', () => {
+    const map = new MapLibreMap({ container: document.createElement('div') });
+
+    for (const name of HANDLERS) expect(map[name].isEnabled(), name).toBe(true);
+    expect(map.cooperativeGestures.isEnabled()).toBe(false);
+    expect(map.getCanvasContainer().classList.contains('maplibregl-interactive')).toBe(true);
+    expect(map.getCanvas().getAttribute('tabindex')).toBe('0');
+  });
+
+  it('builds the same handlers disabled for interactive: false, as MapLibre does, with no grab cursor or tab stop', () => {
+    const map = new MapLibreMap({ container: document.createElement('div'), interactive: false });
+
+    for (const name of HANDLERS) {
+      expect(map[name].isEnabled(), name).toBe(false);
+      expect(map[name].enable, name).not.toHaveBeenCalled();
+    }
+    expect(map.getCanvasContainer().classList.contains('maplibregl-interactive')).toBe(false);
+    expect(map.getCanvas().getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('switches a handler with its enable and disable spies', () => {
+    const map = new FakeMap();
+
+    map.scrollZoom.disable();
+    expect(map.scrollZoom.isEnabled()).toBe(false);
+    map.scrollZoom.enable();
+    expect(map.scrollZoom.isEnabled()).toBe(true);
+    expect(map.scrollZoom.disable).toHaveBeenCalledTimes(1);
+    expect(map.scrollZoom.enable).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts its canvas in a canvas container inside the map container, before the control corners', () => {
+    const container = document.createElement('div');
+    const map = new FakeMap(container);
+
+    expect(container.firstElementChild).toBe(map.getCanvasContainer());
+    expect(map.getCanvasContainer().className).toContain('maplibregl-canvas-container');
+    expect(map.getCanvas().parentElement).toBe(map.getCanvasContainer());
+    expect(container.children[1].className).toBe('maplibregl-control-container');
+  });
+});
+
+describe('FakeMap attribution', () => {
+  afterEach(resetEnvironment);
+
+  const attributions = (map: FakeMap) => map.getContainer().querySelectorAll('.maplibregl-ctrl-attrib');
+
+  it('new Map(options) adds an AttributionControl in the bottom-right corner, not through the addControl spy', () => {
+    const map = new MapLibreMap({ container: document.createElement('div') });
+
+    expect(attributions(map)).toHaveLength(1);
+    expect(map.controlPositions['bottom-right'].contains(attributions(map)[0])).toBe(true);
+    expect(map.addControl).not.toHaveBeenCalled();
+  });
+
+  it('new Map(options) adds none for attributionControl: false', () => {
+    const map = new MapLibreMap({ container: document.createElement('div'), attributionControl: false });
+
+    expect(attributions(map)).toHaveLength(0);
+  });
+
+  it('an AttributionControl is added to the bottom-right corner and removed like any control', () => {
+    const map = new FakeMap();
+    const control = new AttributionControl({ compact: false });
+
+    map.addControl(control);
+    expect(attributions(map)).toHaveLength(1);
+    expect(control.options).toEqual({ compact: false });
+    expect(AttributionControl.instances).toEqual([control]);
+
+    map.removeControl(control);
+    expect(attributions(map)).toHaveLength(0);
   });
 });
 

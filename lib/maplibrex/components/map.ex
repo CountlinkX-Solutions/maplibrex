@@ -110,34 +110,64 @@ defmodule MaplibreX.Components.Map do
 
   ## Attributes
 
+  After mount, the map follows a change to any of these attributes except
+  `id` and `class`; each entry says what a change does. A value that did not
+  change between two renders is never re-applied.
+
   * `id` (required) - Unique identifier for the map
   * `center` - Map center coordinates as `[longitude, latitude]`. Without it,
     or with `nil`, the map opens at the configured `default_center`, `[0, 0]`
     unless configured (see `MaplibreX`). A new value after mount moves the
-    map there; `nil` after mount leaves the map where it is
+    map there at once; `nil` after mount leaves the map where it is. A
+    centre the map itself has just reported in `map:moved`, rendered back by
+    the LiveView, is not applied to it again
   * `zoom` - Zoom level, fractional values allowed. Without it, or with `nil`,
     the map opens at the configured `default_zoom`, `10` unless configured.
     After mount it behaves as `center`
   * `style` - Map style URL or style object. Without it, or with `nil`, the
     configured `default_style`. A new value after mount replaces the style
-  * `min_zoom` - Minimum zoom level. Optional
-  * `max_zoom` - Maximum zoom level. Optional
-  * `min_pitch` - Minimum pitch in degrees. Optional
+  * `min_zoom` - Minimum zoom level. Optional. A new value after mount
+    applies at once and, when the map is outside the new range, zooms it
+    into the range (which pushes `map:moved`); no longer giving it restores
+    MapLibre's default, -2 (a map created without `min_zoom` starts at 0)
+  * `max_zoom` - Maximum zoom level. Optional. After mount as `min_zoom`; no
+    longer giving it restores MapLibre's default, 22
+  * `min_pitch` - Minimum pitch in degrees. Optional. After mount as
+    `min_zoom`, for the pitch; no longer giving it restores MapLibre's
+    default, 0
   * `max_pitch` - Maximum pitch in degrees, 0-85. Optional. MapLibre caps pitch
     at 60 by default and silently clamps anything above it, so a 3D terrain
-    view that wants a steeper camera has to raise this
-  * `bearing` - Initial bearing (rotation). Defaults to `0`
-  * `pitch` - Initial pitch (tilt). Defaults to `0`
+    view that wants a steeper camera has to raise this. After mount as
+    `min_pitch`; no longer giving it restores the default, 60
+  * `bearing` - Bearing (rotation). Defaults to `0`. After mount it behaves
+    as `center`
+  * `pitch` - Pitch (tilt). Defaults to `0`. After mount it behaves as
+    `center`
   * `bounds` - Fit map to bounds `[[west, south], [east, north]]`. Optional.
-    The map opens on them, whatever `center` and `zoom` say
-  * `max_bounds` - Maximum bounds the map can be panned to. Optional
-  * `interactive` - Whether the map is interactive. Defaults to `true`
-  * `attribution_control` - Show attribution control. Defaults to `true`
-  * `class` - CSS classes for the map container
-  * `testid` - Test ID for the map element
+    The map opens on them, whatever `center` and `zoom` say. New bounds after
+    mount fit the map to them at once, with no animation and no padding, as
+    when it opens, and win over a `center` or `zoom` changed in the same
+    render; no longer giving them leaves the map where it is. For an
+    animated fit, use `fit_bounds/3`
+  * `max_bounds` - Maximum bounds the map can be panned to. Optional. A new
+    value after mount applies at once; no longer giving it lifts the limit
+  * `interactive` - Whether the user can move the map with the mouse, touch
+    and the keyboard. Defaults to `true`. After mount, `false` turns off
+    every one of MapLibre's interaction handlers and `true` turns them all
+    on again, also on a map created with `false`. The JS and server-pushed
+    commands move the map either way
+  * `attribution_control` - Show MapLibre's attribution control, in the
+    bottom-right corner. Defaults to `true`. After mount, `false` removes it
+    and `true` adds it back
+  * `class` - CSS classes for the map container. Read when the map mounts
+    only: LiveView does not patch the attributes of the map element, which is
+    `phx-update="ignore"`, except its `data-*` ones. Put classes that change
+    on a wrapper element
+  * `testid` - Test ID for the map element (`data-testid`), patched like
+    any `data-*` attribute
   * `events` - List of the events to push to the LiveView, e.g.
     `["map:moved"]`. Optional: without it, every event listed under Events
-    is pushed
+    is pushed. A new list applies from the next event on
 
   ## Events
 
