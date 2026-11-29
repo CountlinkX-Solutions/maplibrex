@@ -89,8 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   these assigns sees the map follow it. New zoom and pitch limits and max
   bounds apply at once, and a map outside a new zoom or pitch range moves
   into it (and pushes `map:moved`). A limit no longer given goes back to
-  MapLibre's default (zoom -2 to 22, pitch 0 to 60), and max bounds no
-  longer given are lifted. New `bounds` fit the map to them at once, with
+  what a map created without it has (zoom 0 to 22, pitch 0 to 60; see
+  [#59] below), and max bounds no longer given are lifted. New `bounds` fit the map to them at once, with
   no animation and no padding, as when the map opens; bounds no longer
   given leave the map where it is. `interactive` turns all of MapLibre's
   interaction handlers off and on, also on a map created with
@@ -478,16 +478,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it. The component no longer sends a `tms` key. An app that gave
   `tms={true}` to a server that is in fact XYZ now sees its tiles flipped:
   drop `tms` there.
-- A `<.map>` without `min_zoom` let the user zoom out to 0, and to -2 once
-  a `min_zoom` given after mount was taken away again ([#59]): the hook
-  passed the limits it was not given to MapLibre as `undefined`, which
-  MapLibre copies over its defaults, and its transform makes an undefined
-  minimum zoom 0. Now the map is created only with the limits given, so a
-  map without `min_zoom` has MapLibre's default minimum, -2, at mount as
-  after an update. The other limits were not affected. Visible change: a
-  map without `min_zoom` can now be zoomed out two levels further, to -2;
-  give `min_zoom={0}` for the old minimum. The `max_pitch` docs gave its
-  range as 0-85; MapLibre GL JS 5 and 6 accept up to 180.
+- A `<.map>` without `min_zoom` has a minimum zoom of 0, but a `min_zoom`
+  removed after mount took the map down to MapLibre's default minimum, -2
+  ([#59]): MapLibre's `setMinZoom(null)` restores -2, while the hook
+  created maps with an undefined `minZoom`, which MapLibre's transform
+  turns into 0. Now a map without `min_zoom` has a minimum of 0 both when
+  it is created, as before, and once `min_zoom` goes after mount: removing
+  `min_zoom` after mount goes back to 0 instead of -2. At -2 a globe
+  shrinks to about 30 px, and a mercator map stops zooming out at about
+  -0.5 while its zoom-out button does nothing. `min_zoom={-2}` still gives
+  -2. The other limits did not differ: without them a map has MapLibre's
+  maximum zoom 22 and pitch 0 to 60, at mount as after they go. The
+  `max_pitch` docs gave its range as 0-85; MapLibre GL JS 5 and 6 accept up
+  to 180.
 - The camera commands animated for every visitor, also for one whose
   system asks for reduced motion ([#61]): `fly_to/4`, `fit_bounds/3` and
   the server-pushed `map:fly_to` passed `essential: true` to MapLibre,

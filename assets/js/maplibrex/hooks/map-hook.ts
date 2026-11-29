@@ -84,10 +84,24 @@ const INTERACTION_HANDLERS = [
   'keyboard'
 ] as const;
 
-/** The zoom and pitch ranges, with the setters and getter each needs. */
+/**
+ * The minimum zoom of a map without `min_zoom`, when it is created and once
+ * `min_zoom` goes after mount (#59): 0, the minimum such a map has always
+ * had (the hook used to pass MapLibre an undefined `minZoom`, which its
+ * transform turns into 0), not the -2 of MapLibre's `setMinZoom(null)`, at
+ * which a globe shrinks to a few pixels and a mercator map's zoom-out
+ * button stops working at about -0.5. The other limits take MapLibre's
+ * defaults both ways: maximum zoom 22, pitch 0 to 60.
+ */
+const MIN_ZOOM_WITHOUT_LIMIT = 0;
+
+/**
+ * The zoom and pitch ranges, with the setters and getter each needs, and the
+ * minimum a range has when none is given (null: MapLibre's default).
+ */
 const RANGES = [
-  { min: 'minZoom', max: 'maxZoom', setMin: 'setMinZoom', setMax: 'setMaxZoom', getMax: 'getMaxZoom' },
-  { min: 'minPitch', max: 'maxPitch', setMin: 'setMinPitch', setMax: 'setMaxPitch', getMax: 'getMaxPitch' }
+  { min: 'minZoom', max: 'maxZoom', setMin: 'setMinZoom', setMax: 'setMaxZoom', getMax: 'getMaxZoom', minWithout: MIN_ZOOM_WITHOUT_LIMIT },
+  { min: 'minPitch', max: 'maxPitch', setMin: 'setMinPitch', setMax: 'setMaxPitch', getMax: 'getMaxPitch', minWithout: null }
 ] as const;
 
 /** Whether `key` differs between the configs, by value; a key left out counts as null. */
@@ -97,14 +111,15 @@ function changed(newConfig: MapConfig, oldConfig: MapConfig, key: keyof MapConfi
 
 /**
  * Apply the zoom and pitch limits and max bounds that changed (#26). A limit
- * no longer given goes back to MapLibre's default (its setters take null for
- * that), and so do max bounds, which null clears. MapLibre refuses a minimum
+ * no longer given goes back to what a map without it has: minimum zoom 0
+ * (#59), MapLibre's default for the others (its setters take null for
+ * that); and max bounds no longer given are cleared. MapLibre refuses a minimum
  * above the current maximum, so when both limits of a range change and the
  * new minimum is above the current maximum, the maximum goes first.
  */
 function applyLimits(map: maplibregl.Map, newConfig: MapConfig, oldConfig: MapConfig): void {
   for (const range of RANGES) {
-    const min = newConfig[range.min] ?? null;
+    const min = newConfig[range.min] ?? range.minWithout;
     const max = newConfig[range.max] ?? null;
     const steps: (() => unknown)[] = [];
     if (changed(newConfig, oldConfig, range.min)) steps.push(() => map[range.setMin](min));
@@ -279,11 +294,10 @@ export const MapHook: LiveViewHook = {
         center: config.center ?? config.defaultCenter ?? undefined,
         zoom: config.zoom ?? config.defaultZoom ?? undefined,
         style: config.style as any,
-        // Only the limits given: MapLibre copies an undefined option over its
-        // default, and its transform then makes an undefined minZoom 0, not
-        // -2, the minimum the map gets when `min_zoom` goes after mount (#59).
+        // Without `min_zoom`, 0, as once it goes after mount (#59). Of the
+        // other limits, only those given: MapLibre's defaults for the rest.
+        minZoom: config.minZoom ?? MIN_ZOOM_WITHOUT_LIMIT,
         ...given({
-          minZoom: config.minZoom,
           maxZoom: config.maxZoom,
           minPitch: config.minPitch,
           maxPitch: config.maxPitch
