@@ -12,17 +12,14 @@
  *     @import "../../deps/maplibrex/assets/css/maplibrex.css";
  */
 
-/* Base styles for the map container */
+/*
+ * Base styles for the map element, the default class of `<.map>`. MapLibre
+ * adds its own `maplibregl-map` class to this same element, not to a child.
+ */
 .maplibrex-map {
   width: 100%;
   height: 100%;
   position: relative;
-}
-
-/* Make the map fill its container */
-.maplibrex-map > .maplibregl-map {
-  width: 100%;
-  height: 100%;
 }
 
 /* Custom marker styles */
@@ -187,10 +184,15 @@
   border: 4px solid #f3f3f3;
   border-top: 4px solid #3498db;
   border-radius: 50%;
-  animation: spin 1s linear infinite;
+  animation: maplibrex-loading-spin 1s linear infinite;
 }
 
-@keyframes spin {
+/*
+ * Keyframes are global: named `spin`, like Tailwind's `animate-spin`, they
+ * replaced the application's or were replaced by them (#72). These keep the
+ * translate that centres the spinner.
+ */
+@keyframes maplibrex-loading-spin {
   0% { transform: translate(-50%, -50%) rotate(0deg); }
   100% { transform: translate(-50%, -50%) rotate(360deg); }
 }
@@ -218,7 +220,7 @@
   }
 }
 
-/* Accesibilidad */
+/* Accessibility */
 .maplibregl-map:focus {
   outline: 2px solid #3498db;
   outline-offset: 2px;

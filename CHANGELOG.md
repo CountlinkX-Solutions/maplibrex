@@ -243,6 +243,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same component, since the popup shows its content inside the map's
   element. `Phoenix.LiveViewTest` still finds the content where the
   component renders it.
+- `maplibrex.css` defined global keyframes named `spin` ([#72]), the name
+  Tailwind's `animate-spin` uses. Keyframes are global, so the stylesheet
+  loaded last won: either every `animate-spin` element of the application
+  turned about a point shifted by half its size (the library's keyframes
+  include `translate(-50%, -50%)`), or the `.maplibrex-map.loading` spinner
+  turned off its centre. The library's keyframes are now
+  `maplibrex-loading-spin`: the `.loading` spinner still turns about its
+  centre, and the application's `animate-spin` is its own again. An
+  application that animated something with `spin` and relied on
+  `maplibrex.css` to define it now has to define it. The stylesheet also
+  drops `.maplibrex-map > .maplibregl-map { width: 100%; height: 100% }`,
+  which matched nothing: MapLibre adds `maplibregl-map` to the map element
+  itself, which `.maplibrex-map` already sizes, and a rule on that element
+  with both classes would have beaten an application's own size class next
+  to `maplibrex-map`. No page looks different for it. The stylesheet's
+  comments are now all in English.
 
 ## [0.2.1] - 2026-11-26
 
@@ -685,6 +701,7 @@ First public release.
 [#66]: https://github.com/CountlinkX-Solutions/maplibrex/issues/66
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67
 [#68]: https://github.com/CountlinkX-Solutions/maplibrex/issues/68
+[#72]: https://github.com/CountlinkX-Solutions/maplibrex/issues/72
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0
