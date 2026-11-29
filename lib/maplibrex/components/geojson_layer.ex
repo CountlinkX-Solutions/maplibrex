@@ -14,10 +14,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         map_id="my-map"
         data={@countries_geojson}
         type="fill"
-        paint=%{
+        paint={%{
           "fill-color" => "#088",
           "fill-opacity" => 0.4
-        }
+        }}
       />
 
   Line layer with styling:
@@ -27,14 +27,14 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         map_id="my-map"
         data={@routes_geojson}
         type="line"
-        paint=%{
+        paint={%{
           "line-color" => "#f00",
           "line-width" => 3
-        }
-        layout=%{
+        }}
+        layout={%{
           "line-cap" => "round",
           "line-join" => "round"
-        }
+        }}
       />
 
   Circle layer with data-driven styling:
@@ -44,14 +44,14 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         map_id="my-map"
         data={@cities_geojson}
         type="circle"
-        paint=%{
+        paint={%{
           "circle-radius" => [
             "interpolate", ["linear"], ["get", "population"],
             0, 4,
             1000000, 20
           ],
           "circle-color" => "#ff0000"
-        }
+        }}
       />
 
   Heatmap layer:
@@ -61,11 +61,11 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         map_id="my-map"
         data={@earthquakes_geojson}
         type="heatmap"
-        paint=%{
+        paint={%{
           "heatmap-weight" => ["get", "magnitude"],
           "heatmap-intensity" => 1,
           "heatmap-radius" => 20
-        }
+        }}
       />
 
   Layer with clustering:
@@ -78,10 +78,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         cluster={true}
         cluster_max_zoom={14}
         cluster_radius={50}
-        paint=%{
+        paint={%{
           "circle-color" => "#51bbd6",
           "circle-radius" => 10
-        }
+        }}
       />
 
   Layer with event handling:
@@ -93,7 +93,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
           map_id="my-map"
           data={@features}
           type="fill"
-          paint=%{"fill-color" => "#088"}
+          paint={%{"fill-color" => "#088"}}
         />
         \"\"\"
       end

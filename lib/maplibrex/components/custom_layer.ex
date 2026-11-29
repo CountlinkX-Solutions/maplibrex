@@ -33,7 +33,7 @@ defmodule MaplibreX.Components.CustomLayer do
         map_id="my-map"
         vertex_shader={@vertex_glsl}
         fragment_shader={@fragment_glsl}
-        uniforms={%{...}}
+        uniforms={%{u_color: [0.2, 0.6, 1.0], u_opacity: 0.8, u_point_size: 4.0}}
       />
 
   The layer draws 1000 points at random positions. The vertex shader gets

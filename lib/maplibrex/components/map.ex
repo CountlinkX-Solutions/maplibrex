@@ -626,8 +626,7 @@ defmodule MaplibreX.Components.Map do
 
   ## Examples
 
-      bounds = [[-74, 40], [-73, 41]]
-      <button phx-click={MaplibreX.Components.Map.fit_bounds("my-map", bounds)}>
+      <button phx-click={MaplibreX.Components.Map.fit_bounds("my-map", [[-74, 40], [-73, 41]])}>
         Fit to bounds
       </button>
 
