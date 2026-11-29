@@ -7,7 +7,7 @@
  *
  * - MapLibre reads `trackUserLocation`, `showAccuracyCircle` and
  *   `showUserLocation` only when it creates the control, so a new
- *   `track_user_location`, `show_accuracy_circle` or `show_user_heading`
+ *   `track_user_location`, `show_accuracy_circle` or `show_user_location`
  *   replaces the control, in the same place. A control that was following
  *   the user goes on following: its replacement starts tracking as soon as
  *   MapLibre has set it up, and the LiveView hears nothing of the swap. One
@@ -16,9 +16,23 @@
  * - MapLibre reads `fitBoundsOptions` on every position, so new
  *   `fit_bounds_options` apply to the same control.
  * - A new `position` moves the control, tracking and all.
+ * - `show_user_heading` is not passed to MapLibre (#40): MapLibre GL JS 5
+ *   and 6 draw no heading. It used to be passed as `showUserLocation`, which
+ *   is the location dot, so `false` hid the dot.
  *
  * Events pushed to the server (through `push`, core/push.ts: only those the
- * component's `events` list names, when it has one): see the component.
+ * component's `events` list names, when it has one), all from the control's
+ * own events:
+ * - `geolocate:location_found`, with `coords`, for every position MapLibre
+ *   locates (`geolocate`);
+ * - `geolocate:user_location_updated`, with the same `coords`, for every
+ *   position while the control tracks the user (`track_user_location`),
+ *   whether the camera follows or the user has moved the map away (#40: it
+ *   reported the map's centre on every `moveend` the camera made while it
+ *   followed, and a pan by hand);
+ * - `geolocate:tracking_started` and `geolocate:tracking_stopped`
+ *   (`trackuserlocationstart`, `trackuserlocationend`);
+ * - `geolocate:location_error`, with `code` and `message` (`error`).
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
@@ -32,7 +46,10 @@ import { createControlHook } from './map-control-hook';
 interface GeolocateControlConfig extends ManagedControlConfig {
   trackUserLocation: boolean;
   showAccuracyCircle: boolean;
-  showUserHeading: boolean;
+  /** Read by nothing: MapLibre draws no heading (#40). */
+  showUserHeading?: boolean;
+  /** Left out by a component rendered before 0.3.0: the dot is shown, MapLibre's default. */
+  showUserLocation?: boolean;
   fitBoundsOptions: maplibregl.FitBoundsOptions;
 }
 
@@ -84,16 +101,17 @@ export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Co
         },
         trackUserLocation: config.trackUserLocation,
         showAccuracyCircle: config.showAccuracyCircle,
-        showUserLocation: config.showUserHeading, // MapLibre uses showUserLocation instead
+        // MapLibre copies an undefined option over its default.
+        showUserLocation: config.showUserLocation !== false,
         fitBoundsOptions: config.fitBoundsOptions
       }),
-    replaceOn: ['trackUserLocation', 'showAccuracyCircle', 'showUserHeading'],
+    replaceOn: ['trackUserLocation', 'showAccuracyCircle', 'showUserLocation'],
 
     update(control, next, prev) {
       if (!isEqual(next.fitBoundsOptions, prev.fitBoundsOptions)) control.options.fitBoundsOptions = next.fitBoundsOptions;
     },
 
-    listen(control, config, { map }) {
+    listen(control, config) {
       const handlers: Record<string, (event: any) => void> = {
         geolocate: (e) => {
           const coords = {
@@ -107,6 +125,7 @@ export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Co
             timestamp: e.timestamp
           };
           push(hook, 'geolocate:location_found', { coords });
+          if (control.options.trackUserLocation) push(hook, 'geolocate:user_location_updated', { coords });
           logger.debug(`[MaplibreX] Geolocate control "${config.id}": Location found`, coords);
         },
         trackuserlocationstart: () => {
@@ -126,19 +145,9 @@ export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Co
           console.error(`[MaplibreX] Geolocate control "${config.id}": Error`, error);
         }
       };
-      // While the camera follows the user, each move is a new location.
-      const moved = () => {
-        if (control._watchState === 'ACTIVE_LOCK') {
-          const center = map.getCenter();
-          push(hook, 'geolocate:user_location_updated', { coords: { latitude: center.lat, longitude: center.lng } });
-        }
-      };
-
       for (const [type, handler] of Object.entries(handlers)) control.on(type as never, handler);
-      map.on('moveend', moved);
       return () => {
         for (const [type, handler] of Object.entries(handlers)) control.off(type as never, handler);
-        map.off('moveend', moved);
         setUpWaits.get(control)?.();
         setUpWaits.delete(control);
       };

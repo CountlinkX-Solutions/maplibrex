@@ -191,21 +191,22 @@ function geolocateScenario(): Scenario {
       };
       const m = mountHook(GeolocateControlHook, config, '', options);
       const control = GeolocateControl.instances[0];
-      control.emit('geolocate', { coords: COORDS, timestamp: 1700000000000 });
       control.emit('trackuserlocationstart');
+      // A position while the control tracks the user (#40).
+      control.emit('geolocate', { coords: COORDS, timestamp: 1700000000000 });
       control.emit('trackuserlocationend');
       control.emit('error', { code: 1, message: 'User denied Geolocation' });
-      control._watchState = 'ACTIVE_LOCK';
+      // The map's centre is not the user's location (#40).
       map.center = [5, 6];
       map.emit('moveend');
       return m;
     },
     pushes: [
-      ['geolocate:location_found', { coords: { ...COORDS, timestamp: 1700000000000 } }],
       ['geolocate:tracking_started', {}],
+      ['geolocate:location_found', { coords: { ...COORDS, timestamp: 1700000000000 } }],
+      ['geolocate:user_location_updated', { coords: { ...COORDS, timestamp: 1700000000000 } }],
       ['geolocate:tracking_stopped', {}],
-      ['geolocate:location_error', { code: 1, message: 'User denied Geolocation' }],
-      ['geolocate:user_location_updated', { coords: { latitude: 6, longitude: 5 } }]
+      ['geolocate:location_error', { code: 1, message: 'User denied Geolocation' }]
     ]
   };
 }
