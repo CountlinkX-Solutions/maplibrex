@@ -1781,4 +1781,106 @@ describe('Popup', () => {
     expect(popup.map).toBe(map);
     expect(popup.lngLat).toEqual([5, 6]);
   });
+
+  describe('DOM, as maplibre-gl 6.5.0 builds it (#66)', () => {
+    function shownMap(): FakeMap {
+      const map = new FakeMap();
+      document.body.appendChild(map.getContainer());
+      return map;
+    }
+    const contentOf = (popup: Popup) => popup.getElement()?.querySelector('.maplibregl-popup-content');
+
+    it('puts the node given to setDOMContent in its content element, before the close button', () => {
+      const node = document.createElement('p');
+      const popup = new Popup().setDOMContent(node);
+
+      expect(node.parentElement!.className).toBe('maplibregl-popup-content');
+      expect(node.isConnected).toBe(false);
+      expect(node.nextElementSibling!.className).toBe('maplibregl-popup-close-button');
+      expect(popup.getElement()).toBeUndefined();
+    });
+
+    it('builds its container in the map container only once it is on the map with a position', () => {
+      const map = shownMap();
+      const node = document.createElement('p');
+      const popup = new Popup().setDOMContent(node);
+
+      // On the map without a position: open, with nothing on the map (#65).
+      popup.addTo(map);
+      expect(popup.isOpen()).toBe(true);
+      expect(popup.getElement()).toBeUndefined();
+      expect(node.isConnected).toBe(false);
+
+      popup.setLngLat([1, 2]);
+      const container = popup.getElement()!;
+      expect(container.classList.contains('maplibregl-popup')).toBe(true);
+      expect(container.parentElement).toBe(map.getContainer());
+      expect(contentOf(popup)!.firstChild).toBe(node);
+      expect(node.isConnected).toBe(true);
+    });
+
+    it('takes its content element out of the document when removed, keeping the node in it, and puts it back when opened', () => {
+      const map = shownMap();
+      const node = document.createElement('p');
+      const popup = new Popup().setLngLat([1, 2]).setDOMContent(node).addTo(map);
+      const content = contentOf(popup)!;
+
+      popup.remove();
+
+      expect(popup.getElement()).toBeUndefined();
+      expect(map.getContainer().querySelector('.maplibregl-popup')).toBeNull();
+      expect(node.isConnected).toBe(false);
+      expect(node.parentElement).toBe(content);
+
+      popup.addTo(map);
+      expect(contentOf(popup)).toBe(content);
+      expect(node.isConnected).toBe(true);
+    });
+
+    it('replaces its content, close button included, on new content; setHTML and setText go through it', () => {
+      const map = shownMap();
+      const popup = new Popup().setLngLat([1, 2]).setHTML('<b>Hi</b>').addTo(map);
+      const content = contentOf(popup)!;
+      expect(content.innerHTML).toBe('<b>Hi</b><button class="maplibregl-popup-close-button" type="button">×</button>');
+
+      popup.setText('Bye');
+      expect(content.childNodes).toHaveLength(2);
+      expect(content.firstChild!.textContent).toBe('Bye');
+      expect(popup.text).toBe('Bye');
+      expect(popup.html).toBeUndefined();
+
+      const node = document.createElement('p');
+      popup.setDOMContent(node);
+      expect(Array.from(content.childNodes)).toEqual([node, content.querySelector('button')]);
+    });
+
+    it('has no close button with closeButton false; the button closes the popup', () => {
+      const map = shownMap();
+      const bare = new Popup({ closeButton: false }).setLngLat([1, 2]).setText('Hi').addTo(map);
+      expect(contentOf(bare)!.querySelector('button')).toBeNull();
+
+      const popup = new Popup().setLngLat([1, 2]).setText('Hi').addTo(map);
+      const closed = vi.fn();
+      popup.on('close', closed);
+      contentOf(popup)!.querySelector('button')!.click();
+
+      expect(popup.isOpen()).toBe(false);
+      expect(closed).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes when its map is removed', () => {
+      const map = shownMap();
+      const node = document.createElement('p');
+      const popup = new Popup().setLngLat([1, 2]).setDOMContent(node).addTo(map);
+      const closed = vi.fn();
+      popup.on('close', closed);
+
+      map.remove();
+
+      expect(popup.isOpen()).toBe(false);
+      expect(closed).toHaveBeenCalledTimes(1);
+      expect(node.isConnected).toBe(false);
+      expect(map.listenerCount('remove')).toBe(0);
+    });
+  });
 });
