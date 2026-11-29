@@ -127,7 +127,9 @@ defmodule MaplibreX.Components.ControlGroup do
   ## Notes
 
   - The control group acts as a single visual unit in the map's control system
-  - Child controls should typically be `control_button` components but can be any content
+  - Child controls should typically be `control_button` components but can be any content.
+    A `control_button` in the group is shown inside it, in the order of the
+    template, and its own `position` does not count
   - The group automatically applies proper spacing and styling to child elements
   - Orientation affects the layout direction of grouped controls
   - Multiple groups can be placed at different positions on the map
@@ -173,7 +175,11 @@ defmodule MaplibreX.Components.ControlGroup do
       style="display: none;"
       {@rest}
     >
-      <div id={"#{@id}-content"} class={"control-group-#{@orientation} #{@class}"}>
+      <div
+        id={"#{@id}-content"}
+        class={"control-group-#{@orientation} #{@class}"}
+        data-maplibrex-control-content
+      >
         <%= render_slot(@inner_block) %>
       </div>
     </div>

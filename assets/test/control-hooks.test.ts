@@ -283,3 +283,103 @@ describe('custom controls across LiveView re-renders (#2)', () => {
     expect(only('z-content').textContent).toBe('Zoom in further');
   });
 });
+
+// A control_button inside a control_group (or a control), as the components
+// render it: the button's own hidden element, inside the group's content
+// element, which the group shows on the map (#38).
+function nestedButton(id: string, { label = id.toUpperCase(), active = false, click = `press_${id}` } = {}) {
+  const config = { id, mapId: 'm', position: 'top-right', tooltip: `Tip ${id}`, active, hasSlot: false, icon: label };
+  return `<div id="${id}" phx-hook="ControlButtonHook" class="maplibrex-control-button" data-config="${attr(config)}" style="display: none;" phx-click="${click}" phx-value-id="${id}">` +
+    `<button id="${id}-button" type="button" class="maplibregl-ctrl-icon " title="Tip ${id}" aria-label="Tip ${id}">${label}</button>` +
+    '</div>';
+}
+
+function groupOf(buttons: string, { position = 'top-left', orientation = 'vertical' } = {}) {
+  const config = { id: 'g', mapId: 'm', position, orientation, className: '' };
+  return `<div id="g" phx-hook="ControlGroupHook" data-config="${attr(config)}" style="display: none;">` +
+    `<div id="g-content" class="maplibrex-control-group maplibrex-control-group-${orientation} control-group-${orientation} " data-maplibrex-control-content>${buttons}</div></div>`;
+}
+
+function controlOf(buttons: string) {
+  const config = { id: 'c', mapId: 'm', position: 'top-left', className: '' };
+  return `<div id="c" phx-hook="ControlHook" data-config="${attr(config)}" style="display: none;">` +
+    `<div id="c-content" class="" data-maplibrex-control-content>${buttons}</div></div>`;
+}
+
+/** The map controls of map "m", as elements, in a corner. */
+const controlsIn = (position: string) => Array.from(document.querySelectorAll(`#m .maplibregl-ctrl-${position} > .maplibregl-ctrl`));
+
+describe('control_button components nested in a control_group (#38)', () => {
+  afterEach(resetEnvironment);
+
+  it('are shown inside the group, in their order, not as controls of their own', () => {
+    renderLiveView(MAP + groupOf(nestedButton('in') + nestedButton('out')));
+
+    expect(controlsIn('top-right')).toHaveLength(0);
+    const [group] = controlsIn('top-left');
+    expect(controlsIn('top-left')).toHaveLength(1);
+    expect(Array.from(group.querySelectorAll('button'), (b) => b.id)).toEqual(['in-button', 'out-button']);
+    for (const id of ['in', 'out']) {
+      expect(only(id).style.display, `${id} is shown in place`).toBe('contents');
+      expect(only(`${id}-button`).closest('#g-content')).not.toBeNull();
+    }
+  });
+
+  it('follow their label, active state and bindings through re-renders, and stay in the group', () => {
+    const lv = renderLiveView(MAP + groupOf(nestedButton('in') + nestedButton('out')));
+
+    lv.render(MAP + groupOf(nestedButton('in', { label: 'Plus', active: true, click: 'zoom_more' }) + nestedButton('out')));
+
+    const button = only('in-button');
+    expect(button.closest('#m .maplibregl-ctrl-top-left #g-content')).not.toBeNull();
+    expect(button.textContent).toBe('Plus');
+    expect(button.classList.contains('maplibregl-ctrl-active')).toBe(true);
+    expect(button.getAttribute('phx-click')).toBe('zoom_more');
+    expect(only('in').style.display).toBe('contents');
+    expect(controlsIn('top-right')).toHaveLength(0);
+
+    lv.render(MAP + groupOf(nestedButton('in') + nestedButton('out')));
+    expect(only('in-button').classList.contains('maplibregl-ctrl-active')).toBe(false);
+  });
+
+  it('push their click once, with their values, before and after a re-render', () => {
+    const lv = renderLiveView(MAP + groupOf(nestedButton('in') + nestedButton('out')), { bindings: true });
+
+    only('in-button').click();
+    lv.render(MAP + groupOf(nestedButton('in', { label: 'Plus' }) + nestedButton('out')));
+    only('out-button').click();
+
+    expect(lv.events.map(([type, event, value]) => [type, event, (value as { id: string }).id])).toEqual([
+      ['click', 'press_in', 'in'],
+      ['click', 'press_out', 'out']
+    ]);
+  });
+
+  it('a nested button removed leaves the group; the group removed leaves nothing', () => {
+    const lv = renderLiveView(MAP + groupOf(nestedButton('in') + nestedButton('out')));
+
+    lv.render(MAP + groupOf(nestedButton('out')));
+    expect(document.getElementById('in-button')).toBeNull();
+    expect(Array.from(controlsIn('top-left')[0].querySelectorAll('button'), (b) => b.id)).toEqual(['out-button']);
+
+    lv.render(MAP);
+    expect(noControls()).toBe(true);
+  });
+
+  it('a group rendered before its map shows its buttons once the map is there', () => {
+    const lv = renderLiveView(groupOf(nestedButton('in')));
+    expect(only('in-button').closest('#g')).not.toBeNull();
+
+    lv.render(groupOf(nestedButton('in')) + MAP);
+
+    expect(controlsIn('top-left')).toHaveLength(1);
+    expect(only('in-button').closest('#m #g-content')).not.toBeNull();
+  });
+
+  it('work the same inside a control', () => {
+    renderLiveView(MAP + controlOf(nestedButton('in')));
+
+    expect(controlsIn('top-right')).toHaveLength(0);
+    expect(only('in-button').closest('#m .maplibregl-ctrl-top-left #c-content')).not.toBeNull();
+  });
+});

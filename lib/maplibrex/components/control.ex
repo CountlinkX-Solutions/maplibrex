@@ -122,7 +122,8 @@ defmodule MaplibreX.Components.Control do
   ## Notes
 
   - The control content is rendered as a MapLibre IControl implementation
-  - Content can include any HTML and Phoenix LiveView bindings
+  - Content can include any HTML and Phoenix LiveView bindings, and
+    `control_button` components, which are shown inside the control
   - Multiple custom controls can be added to the same map at different positions
   - The control automatically integrates with the map's container
   - Use `phx-update="ignore"` on slot content if you need to prevent LiveView updates
@@ -160,7 +161,7 @@ defmodule MaplibreX.Components.Control do
       style="display: none;"
       {@rest}
     >
-      <div id={"#{@id}-content"} class={@class}>
+      <div id={"#{@id}-content"} class={@class} data-maplibrex-control-content>
         <%= render_slot(@inner_block) %>
       </div>
     </div>

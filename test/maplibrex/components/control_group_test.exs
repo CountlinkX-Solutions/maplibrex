@@ -218,6 +218,19 @@ defmodule MaplibreX.Components.ControlGroupTest do
       assert html =~ ~s(&quot;className&quot;:&quot;my-group&quot;)
     end
 
+    test "marks its content element, where nested control_button components show in place (#38)" do
+      assigns = %{id: "group", map_id: "test-map"}
+
+      html =
+        rendered_to_string(~H"""
+        <.control_group id={@id} map_id={@map_id}>
+          <div>Content</div>
+        </.control_group>
+        """)
+
+      assert html =~ ~r/<div id="group-content"[^>]* data-maplibrex-control-content/
+    end
+
     test "container has display none" do
       assigns = %{
         id: "group",

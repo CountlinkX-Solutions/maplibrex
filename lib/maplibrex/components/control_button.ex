@@ -134,6 +134,14 @@ defmodule MaplibreX.Components.ControlButton do
   This component does not emit custom events. Use standard Phoenix event bindings
   (`phx-click`, etc.) on the component itself.
 
+  ## In a control group
+
+  A button placed inside a `MaplibreX.Components.ControlGroup` (or a
+  `MaplibreX.Components.Control`) is shown inside that group, in the order of
+  the template, instead of as a control of its own; it moves with the group,
+  and follows its attributes and bindings as on its own. Its `position` does
+  not count there. Whether a button is in a group is read at mount.
+
   ## Notes
 
   - Either `icon` attribute OR slot content should be provided (not both)
@@ -188,6 +196,7 @@ defmodule MaplibreX.Components.ControlButton do
     <div
       id={@id}
       phx-hook="ControlButtonHook"
+      class="maplibrex-control-button"
       data-config={@config}
       style="display: none;"
       {@rest}
