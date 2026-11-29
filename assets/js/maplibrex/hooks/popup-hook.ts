@@ -12,9 +12,9 @@
  * The popup follows the config after mount (#37):
  * - `lngLat`, `maxWidth` and `offset` are applied to the popup in place,
  *   and the slot content is what LiveView patched;
- * - `anchor`, `closeButton`, `closeOnClick`, `closeOnMove` and `className`
- *   are options MapLibre reads only when a popup is created or added to the
- *   map, so a change to one of them replaces the popup with a new one, with
+ * - `anchor`, `closeButton`, `closeOnClick`, `closeOnMove`, `className` and
+ *   `focusAfterOpen` (#75) are options MapLibre takes only when a popup is
+ *   created, so a change to one of them replaces the popup with a new one, with
  *   the same content and position, open if the old one was. The swap pushes
  *   no `popup:closed` or `popup:opened`;
  * - the open state is applied when `open` or `lngLat` changes: the popup
@@ -87,12 +87,17 @@ interface PopupHookContext extends HookContext {
   _maplibrex_popup?: PopupHookState;
 }
 
-/** The options MapLibre reads only when a popup is created or added to a map. */
+/**
+ * The options MapLibre takes only when a popup is created: it reads them
+ * then, or when the popup is added to a map, and has no setter for them.
+ */
 function lastingOptions(config: PopupConfig): maplibregl.PopupOptions {
   return given({
     closeButton: config.closeButton !== false,
     closeOnClick: config.closeOnClick !== false,
     closeOnMove: config.closeOnMove || false,
+    // MapLibre moves the focus into the popup as it opens unless told not to (#75).
+    focusAfterOpen: config.focusAfterOpen !== false,
     // MapLibre picks the anchor when none is given; it has no "auto" one (#37).
     anchor: config.anchor === 'auto' ? undefined : config.anchor,
     className: config.className || undefined

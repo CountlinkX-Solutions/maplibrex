@@ -126,6 +126,8 @@ export interface PopupConfig extends MaplibreXConfig {
   anchor?: 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'auto';
   className?: string;
   open?: boolean;
+  /** Whether the popup moves the focus into itself as it opens (#75); MapLibre's default, `true`, unless `false`. */
+  focusAfterOpen?: boolean;
 }
 
 /**

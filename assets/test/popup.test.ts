@@ -186,7 +186,8 @@ describe('after mount, the popup follows its config', () => {
     ['close_button', { closeButton: false }, 'closeButton', false],
     ['close_on_click', { closeOnClick: false }, 'closeOnClick', false],
     ['close_on_move', { closeOnMove: true }, 'closeOnMove', true],
-    ['class_name', { className: 'fancy' }, 'className', 'fancy']
+    ['class_name', { className: 'fancy' }, 'className', 'fancy'],
+    ['focus_after_open (#75)', { focusAfterOpen: false }, 'focusAfterOpen', false]
   ])('builds a new popup when %s changes, keeping content, position and open state, silently', (_n, change, option, value) => {
     const m = mount();
     const first = Popup.instances[0];
@@ -224,6 +225,55 @@ describe('after mount, the popup follows its config', () => {
     m.update({ ...base, anchor: 'top' });
 
     expect(latest().lngLat).toEqual([7, 8]);
+  });
+});
+
+describe('focus_after_open (#75)', () => {
+  const BUTTON = '<button id="tip-ok" type="button">OK</button>';
+  /** A field on the page the visitor is typing in. */
+  const typing = () => {
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    field.focus();
+    return field;
+  };
+
+  it('by default, the popup takes the focus as it opens, as MapLibre does', () => {
+    typing();
+    const m = mount({ ...base, open: false }, BUTTON);
+
+    m.update(base);
+
+    expect(latest().isOpen()).toBe(true);
+    expect(latest().options.focusAfterOpen).toBe(true);
+    expect(document.activeElement?.id).toBe('tip-ok');
+  });
+
+  it('`false` opens the popup, from its assigns or a command, without taking the focus', () => {
+    const field = typing();
+    const config = { ...base, focusAfterOpen: false };
+    const m = mount({ ...config, open: false }, BUTTON);
+
+    m.update(config);
+    expect(latest().isOpen()).toBe(true);
+    expect(document.activeElement).toBe(field);
+
+    m.pushFromServer('popup:close', { popup_id: 'tip' });
+    m.pushFromServer('popup:open', { popup_id: 'tip', lng_lat: [3, 4] });
+    expect(latest().isOpen()).toBe(true);
+    expect(latest().options.focusAfterOpen).toBe(false);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('`false` keeps the focus where it is when the popup opens at mount, as its map arrives', () => {
+    MapManager.unregister('map');
+    const field = typing();
+    mount({ ...base, focusAfterOpen: false }, BUTTON);
+
+    registerMap('map');
+
+    expect(latest().isOpen()).toBe(true);
+    expect(document.activeElement).toBe(field);
   });
 });
 

@@ -229,9 +229,37 @@ defmodule MaplibreX.Components.PopupTest do
 
       assert html =~ ~s(style="display: none;")
     end
+
+    test "focus_after_open is true unless given, as MapLibre's focusAfterOpen (#75)" do
+      assigns = %{}
+
+      default =
+        rendered_to_string(~H"""
+        <.popup id="p" map_id="map" lng_lat={[1, 2]}>Hi</.popup>
+        """)
+
+      off =
+        rendered_to_string(~H"""
+        <.popup id="p" map_id="map" lng_lat={[1, 2]} focus_after_open={false}>Hi</.popup>
+        """)
+
+      assert default =~ ~s(&quot;focusAfterOpen&quot;:true)
+      assert off =~ ~s(&quot;focusAfterOpen&quot;:false)
+      refute off =~ ~s(&quot;focusAfterOpen&quot;:true)
+    end
   end
 
   describe "docs" do
+    test "describe focus_after_open, and that a change rebuilds the popup (#75)" do
+      {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(MaplibreX.Components.Popup)
+
+      {_, _, _, %{"en" => doc}, _} =
+        Enum.find(docs, &match?({{:function, :popup, 1}, _, _, _, _}, &1))
+
+      assert doc =~ "* `focus_after_open` -"
+      assert doc =~ "`class_name` and `focus_after_open` are read by MapLibre only"
+    end
+
     test "name only functions the module defines (#37)" do
       {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
         Code.fetch_docs(MaplibreX.Components.Popup)

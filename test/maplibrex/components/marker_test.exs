@@ -316,6 +316,29 @@ defmodule MaplibreX.Components.MarkerTest do
       refute html =~ ~s(&quot;html&quot;)
     end
 
+    test "popup_focus_after_open sets the popup's focusAfterOpen, true unless given (#75)" do
+      assigns = %{}
+
+      default =
+        rendered_to_string(~H"""
+        <.marker id="m" map_id="map" lng_lat={[1, 2]} popup_text="Hi" />
+        """)
+
+      off =
+        rendered_to_string(~H"""
+        <.marker id="m" map_id="map" lng_lat={[1, 2]} popup_html="<b>Hi</b>" popup_focus_after_open={false} />
+        """)
+
+      no_popup =
+        rendered_to_string(~H"""
+        <.marker id="m" map_id="map" lng_lat={[1, 2]} popup_focus_after_open={false} />
+        """)
+
+      assert default =~ ~s(&quot;focusAfterOpen&quot;:true)
+      assert off =~ ~s(&quot;focusAfterOpen&quot;:false)
+      refute no_popup =~ "focusAfterOpen"
+    end
+
     test "the docs describe popup_text and popup_html, and no popup slot (#36)" do
       {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(MaplibreX.Components.Marker)
 
@@ -324,6 +347,7 @@ defmodule MaplibreX.Components.MarkerTest do
 
       assert doc =~ "`popup_text`"
       assert doc =~ "`popup_html`"
+      assert doc =~ "* `popup_focus_after_open` -"
       refute doc =~ "## Slots"
     end
 

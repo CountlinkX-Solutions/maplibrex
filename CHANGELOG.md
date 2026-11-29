@@ -66,6 +66,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   style or anything else, and it pushes no event. Off by default: a map
   without `curtain` renders and behaves exactly as before, and the
   `.maplibrex-map.loading` rules are unchanged.
+- A `focus_after_open` attribute for `<.popup>`, and
+  `popup_focus_after_open` for the popup of a `<.marker>` ([#75]): with
+  `false`, the popup opens without taking the keyboard focus. MapLibre
+  moves the focus into a popup as it opens, to its first link, button or
+  field (or its close button), which takes it from the page control that
+  opened it (the next Space or Enter then acts on the popup's button) or
+  from a field the visitor is typing in when the server opens a popup. It
+  is MapLibre's `focusAfterOpen` option, which MapLibre reads only when it
+  creates a popup, so a change after mount rebuilds the popup, open if it
+  was, as the other such options do. Both default to `true`: popups take
+  the focus exactly as before.
 
 ### Fixed
 
@@ -1137,6 +1148,7 @@ First public release.
 [#68]: https://github.com/CountlinkX-Solutions/maplibrex/issues/68
 [#72]: https://github.com/CountlinkX-Solutions/maplibrex/issues/72
 [#74]: https://github.com/CountlinkX-Solutions/maplibrex/issues/74
+[#75]: https://github.com/CountlinkX-Solutions/maplibrex/issues/75
 [#76]: https://github.com/CountlinkX-Solutions/maplibrex/issues/76
 [#77]: https://github.com/CountlinkX-Solutions/maplibrex/issues/77
 [#78]: https://github.com/CountlinkX-Solutions/maplibrex/issues/78

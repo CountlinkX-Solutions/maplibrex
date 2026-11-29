@@ -123,6 +123,44 @@ describe('MarkerHook (#8)', () => {
     });
   });
 
+  describe('the popup and the focus (#75)', () => {
+    const popup = { id: 'pin-popup', text: 'Madrid', closeButton: true, closeOnClick: true, maxWidth: '240px' };
+    const click = () => Marker.instances[0].getElement().click();
+    const typing = () => {
+      const field = document.createElement('input');
+      document.body.appendChild(field);
+      field.focus();
+      return field;
+    };
+
+    it('takes the focus as it opens, as MapLibre does, by default', () => {
+      typing();
+      mountHook(MarkerHook, { ...base, popup });
+
+      click();
+
+      expect(Marker.instances[0].popup!.options.focusAfterOpen).toBe(true);
+      expect(document.activeElement?.className).toBe('maplibregl-popup-close-button');
+    });
+
+    it('opens without taking the focus with focusAfterOpen false, and a change rebuilds it', () => {
+      const field = typing();
+      const m = mountHook(MarkerHook, { ...base, popup: { ...popup, focusAfterOpen: false } });
+      const first = Marker.instances[0].popup!;
+
+      click();
+      expect(first.isOpen()).toBe(true);
+      expect(first.options.focusAfterOpen).toBe(false);
+      expect(document.activeElement).toBe(field);
+
+      m.update({ ...base, popup });
+      const second = Marker.instances[0].popup!;
+      expect(second).not.toBe(first);
+      expect(second.options.focusAfterOpen).toBe(true);
+      expect(second.isOpen()).toBe(true);
+    });
+  });
+
   describe('the popup follows the config after mount (#36)', () => {
     const textPopup = { id: 'pin-popup', text: 'Madrid', closeButton: true, closeOnClick: true, maxWidth: '240px' };
     const htmlPopup = { id: 'pin-popup', html: '<b>Madrid</b>', closeButton: true, closeOnClick: true, maxWidth: '240px' };
