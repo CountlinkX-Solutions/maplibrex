@@ -553,6 +553,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   some of the three uniforms (an opacity, say) now draws the others with
   the preset's values instead of 0, so it shows where it used to be
   invisible.
+- A `<.terrain>` removed while the map was loading a style it rebuilds
+  from scratch (right after a basemap switch with terrain on, say) logged
+  `[MaplibreX] Could not disable terrain: Error: Style is not done
+  loading.` and never pushed `terrain:disabled` ([#60]): it turned the
+  terrain off with `map.setTerrain(null)`, which MapLibre refuses until the
+  new style has loaded. The map ended up right, as the new style's load
+  takes the terrain off itself. Now the removal leaves the terrain to that
+  load, without a warning, and pushes `terrain:disabled` once, as any
+  other removal does. A `<.terrain_control>` removed or switched off at
+  that moment is quiet too.
 
 ### Documentation
 
@@ -1027,6 +1037,7 @@ First public release.
 [#57]: https://github.com/CountlinkX-Solutions/maplibrex/issues/57
 [#58]: https://github.com/CountlinkX-Solutions/maplibrex/issues/58
 [#59]: https://github.com/CountlinkX-Solutions/maplibrex/issues/59
+[#60]: https://github.com/CountlinkX-Solutions/maplibrex/issues/60
 [#61]: https://github.com/CountlinkX-Solutions/maplibrex/issues/61
 [#65]: https://github.com/CountlinkX-Solutions/maplibrex/issues/65
 [#66]: https://github.com/CountlinkX-Solutions/maplibrex/issues/66

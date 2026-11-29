@@ -337,6 +337,23 @@ describe('destroyed()', () => {
     expect(pushed(m)).toEqual(['terrain:enabled', 'terrain:disabled']);
   });
 
+  it('removed while the map loads a style rebuilt from scratch, it is quiet and pushes terrain:disabled once (#60)', () => {
+    const map = register();
+    const m = mountHook(TerrainHook, configFor());
+    // A rebuild MaplibreX did not start: MapLibre keeps the terrain until the
+    // new style has loaded, and refuses setTerrain until then.
+    map.setStyle(BASEMAP, { diff: false });
+
+    m.destroy();
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    expect(pushed(m)).toEqual(['terrain:enabled', 'terrain:disabled']);
+    map.finishStyleLoad();
+    expect(map.getTerrain()).toBeNull();
+    expect(map.listenerKeys()).toEqual([]);
+  });
+
   it('destroyed after its map hook does not touch the removed map', () => {
     const map = register();
     const m = mountHook(TerrainHook, configFor());

@@ -22,7 +22,10 @@
  * - `destroy()` turns the terrain off if it is still the one this class set,
  *   and drops every listener and pending wait. A terrain this class did not
  *   set stays on (#46): one that was already on with the desired settings at
- *   mount, or one with the same settings that a style change loaded;
+ *   mount, or one with the same settings that a style change loaded. While
+ *   the map loads a style rebuilt from scratch, MapLibre refuses
+ *   `setTerrain`, and the load takes the terrain off itself: `destroy()`
+ *   leaves it to the load, and reports the terrain off all the same (#60);
  * - while the map hook changes the style (#51), an update waits until the new
  *   style is in place, and the terrain is set once, then. `destroy()` does
  *   not wait: with the terrain off, MapLibre draws a style still loading
@@ -169,7 +172,10 @@ export class ManagedTerrain extends ManagedItem {
     if (map) standingBy.get(map)?.delete(this);
     // A map removed by its own hook first has no style left to change.
     if (mapRemoved || !map || !this.isRegistered(map) || !this.applied || map.getTerrain() !== this.applied) return false;
-    map.setTerrain(null);
+    // A style rebuilt from scratch that is still loading takes the terrain
+    // off when it loads (`Style._load` sets the new style's terrain, usually
+    // none), and MapLibre refuses `setTerrain` until then (#60).
+    if (isStyleReady(map)) map.setTerrain(null);
     logger.debug(`[MaplibreX] Terrain on map "${this.mapId}" disabled`);
     return true;
   }

@@ -439,11 +439,32 @@ describe('in a LiveView, which runs the hooks’ updated() in document order (#5
   const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const element = (id: string, hook: string, config: Record<string, unknown>, extra = '') =>
     `<div id="${id}" phx-hook="${hook}" data-config="${attr(config)}"${extra}></div>`;
-  const map = (style: string) => element('map', 'MapHook', mapConfig(style), ' phx-update="ignore"');
-  const components = (shadow: string) =>
+  const map = (style: StyleSpec | string) => element('map', 'MapHook', mapConfig(style), ' phx-update="ignore"');
+  const components = (shadow: string, withTerrain = true) =>
     element('dem', 'RasterDEMSourceHook', demConfig()) +
     element('shade', 'HillshadeLayerHook', shadeConfig(shadow)) +
-    element('terrain', 'TerrainHook', terrainConfig());
+    (withTerrain ? element('terrain', 'TerrainHook', terrainConfig()) : '');
+
+  it.each([
+    ['in the map’s slot, after the map element', (style: StyleSpec, terrain: boolean) => map(style) + components(SHADOW, terrain)],
+    ['before the map element', (style: StyleSpec, terrain: boolean) => components(SHADOW, terrain) + map(style)]
+  ])('a terrain %s removed in the update that switches the basemap goes quietly, with one terrain:disabled (#60)', (_where, render) => {
+    const warn = vi.mocked(console.warn);
+    const lv = renderLiveView(render(LIGHT, true), { realMapHook: true });
+    const fake = MapManager.get('map') as unknown as FakeMap;
+    expect(fake.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
+
+    lv.render(render(DARK, false));
+    finishStyleChange(fake);
+
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('Could not disable terrain'), expect.anything());
+    expect(lv.pushes.filter(([event]) => event.startsWith('terrain:'))).toEqual([
+      ['terrain:enabled', { source_id: 'dem', exaggeration: 1.5 }],
+      ['terrain:disabled', {}]
+    ]);
+    expect(fake.getTerrain()).toBeNull();
+    expect(error).not.toHaveBeenCalled();
+  });
 
   it.each([
     // What <.map> renders: its slot right after the map element.
