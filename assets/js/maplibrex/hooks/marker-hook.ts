@@ -11,6 +11,7 @@ import type { LiveViewHook, MarkerConfig } from '../types';
 import { MapManager } from '../core/map-manager';
 
 import { logger } from '../core/logger';
+import { given } from '../core/options';
 import { type EventPusher, push } from '../core/push';
 import { throttle } from '../utils/debounce';
 
@@ -30,13 +31,22 @@ interface MarkerHookState {
 /** `marker:dragging` is pushed at most once per this many milliseconds. */
 const DRAG_THROTTLE_MS = 50;
 
-function createPopup(popupConfig: NonNullable<MarkerConfig['popup']>): maplibregl.Popup {
-  const popup = new maplibregl.Popup({
+/**
+ * The popup's options. An `offset` only when one is given: MapLibre gives a
+ * marker's popup that has no `offset` key the offset that puts it above the
+ * pin, and one with `offset: undefined` covers the pin (#35).
+ */
+function popupOptions(popupConfig: NonNullable<MarkerConfig['popup']>): maplibregl.PopupOptions {
+  return given({
     closeButton: popupConfig.closeButton !== false,
     closeOnClick: popupConfig.closeOnClick !== false,
     maxWidth: popupConfig.maxWidth || '240px',
     offset: popupConfig.offset
   });
+}
+
+function createPopup(popupConfig: NonNullable<MarkerConfig['popup']>): maplibregl.Popup {
+  const popup = new maplibregl.Popup(popupOptions(popupConfig));
 
   if (popupConfig.text) {
     popup.setText(popupConfig.text);

@@ -1372,6 +1372,26 @@ export class Popup extends Emitter {
   });
 }
 
+const MARKER_HEIGHT = 41 - 5.8 / 2;
+const MARKER_RADIUS = 13.5;
+const LINEAR_OFFSET = Math.abs(MARKER_RADIUS) / Math.SQRT2;
+
+/**
+ * The offset maplibre-gl 5 and 6's `Marker.setPopup` gives a popup of the
+ * default marker that has no `offset` option (`ui/marker.ts`): the popup's
+ * tip sits on the top of the pin, whichever anchor MapLibre picks.
+ */
+export const MARKER_POPUP_OFFSET = {
+  top: [0, 0],
+  'top-left': [0, 0],
+  'top-right': [0, 0],
+  bottom: [0, -MARKER_HEIGHT],
+  'bottom-left': [LINEAR_OFFSET, (MARKER_HEIGHT - MARKER_RADIUS + LINEAR_OFFSET) * -1],
+  'bottom-right': [-LINEAR_OFFSET, (MARKER_HEIGHT - MARKER_RADIUS + LINEAR_OFFSET) * -1],
+  left: [MARKER_RADIUS, (MARKER_HEIGHT - MARKER_RADIUS) * -1],
+  right: [-MARKER_RADIUS, (MARKER_HEIGHT - MARKER_RADIUS) * -1]
+};
+
 export class Marker extends Emitter {
   static instances: Marker[] = [];
   lngLat: [number, number] = [0, 0];
@@ -1426,8 +1446,25 @@ export class Marker extends Emitter {
     if (this.dragState === 'active') this.emit('dragend');
     this.dragState = 'inactive';
   };
-  setPopup = vi.fn((popup: Popup) => {
-    this.popup = popup;
+  /**
+   * MapLibre's `Marker.setPopup`: the popup it had is removed, and `null` or
+   * `undefined` leaves the marker without one. A popup whose options have no
+   * `offset` key gets the default marker's popup offset, which puts it above
+   * the pin (`MARKER_POPUP_OFFSET`; a marker with its own `element` gives its
+   * own offset instead). A popup created with `offset: undefined` has the key,
+   * so it keeps no offset and covers the pin (#35).
+   */
+  setPopup = vi.fn((popup?: Popup | null) => {
+    if (this.popup) {
+      this.popup.remove();
+      this.popup = undefined;
+    }
+    if (popup) {
+      if (!('offset' in popup.options)) {
+        popup.options.offset = this.options.element ? (this.options.offset ?? [0, 0]) : MARKER_POPUP_OFFSET;
+      }
+      this.popup = popup;
+    }
     return this;
   });
   getPopup = () => this.popup;

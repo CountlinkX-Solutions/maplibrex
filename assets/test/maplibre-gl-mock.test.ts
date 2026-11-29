@@ -4,7 +4,7 @@
  * `style/style.ts`) where layer and source lifecycle bugs live.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AttributionControl, FakeMap, Map as MapLibreMap } from './mocks/maplibre-gl';
+import { AttributionControl, FakeMap, MARKER_POPUP_OFFSET, Map as MapLibreMap, Marker, Popup } from './mocks/maplibre-gl';
 import { registerMap, resetEnvironment } from './helpers';
 
 const NOT_LOADED = 'Style is not done loading.';
@@ -1518,5 +1518,50 @@ describe('FakeMap sources', () => {
     expect(source.getVideo()).toBeInstanceOf(HTMLVideoElement);
     expect(source.setTiles).toBeUndefined();
     expect(map.getStyle()!.sources!.s.coordinates).toEqual([[0, 2], [2, 2], [2, 0], [0, 0]]);
+  });
+});
+
+describe('Marker popups', () => {
+  afterEach(resetEnvironment);
+
+  it('give a popup without an offset option the default marker\'s offset, as MapLibre does (#35)', () => {
+    const popup = new Popup({ closeButton: true });
+    new Marker().setPopup(popup);
+
+    expect(popup.options.offset).toEqual(MARKER_POPUP_OFFSET);
+  });
+
+  it('leave the offset of a popup created with one, even an undefined one', () => {
+    const given = new Popup({ offset: 10 });
+    const undefinedOffset = new Popup({ offset: undefined });
+    new Marker().setPopup(given);
+    new Marker().setPopup(undefinedOffset);
+
+    expect(given.options.offset).toBe(10);
+    expect(undefinedOffset.options.offset).toBeUndefined();
+  });
+
+  it('give a popup of a marker with its own element the marker\'s offset', () => {
+    const popup = new Popup();
+    new Marker({ element: document.createElement('div'), offset: [1, 2] }).setPopup(popup);
+
+    expect(popup.options.offset).toEqual([1, 2]);
+  });
+
+  it('remove the popup a marker had when it gets another one, or none', () => {
+    const marker = new Marker();
+    const first = new Popup();
+    marker.setPopup(first);
+    marker.togglePopup();
+    const second = new Popup();
+    marker.setPopup(second);
+
+    expect(first.isOpen()).toBe(false);
+    expect(marker.getPopup()).toBe(second);
+
+    marker.togglePopup();
+    marker.setPopup(null);
+    expect(second.isOpen()).toBe(false);
+    expect(marker.getPopup()).toBeUndefined();
   });
 });
