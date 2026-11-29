@@ -74,3 +74,6 @@ yarn-error.log*
 /.agents/
 /odd/
 /openspec/
+
+# Impeccable design hook state
+/.impeccable/
