@@ -21,7 +21,12 @@ import { type MountedHook, mountHook, resetEnvironment } from './helpers';
 
 const STYLE: StyleSpec = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background' }] };
 const LISBON: [number, number] = [-9.14, 38.72];
+/** LISBON moved a millionth of a degree (about 11 cm) north. */
+const NUDGED_LISBON: [number, number] = [LISBON[0], LISBON[1] + 1e-6];
 const PARIS: [number, number] = [2.35, 48.85];
+const MADRID: [number, number] = [-3.7038, 40.4168];
+/** MADRID as MapLibre reported it in #67, after landing there: float noise. */
+const NOISY_MADRID: [number, number] = [-3.703800000000001, 40.4168];
 /** What the component sends for `fly` alone. */
 const FROM = { center: [80, -20] as [number, number], zoom: 0.8, bearing: 0, pitch: 0 };
 const FLY = { from: FROM, duration: 2800 };
@@ -266,6 +271,7 @@ describe('The opening flight and the LiveView (#56, #49)', () => {
 
   it.each([
     ['a centre', { center: PARIS }, { ...DESTINATION, center: PARIS }],
+    ['a centre a millionth of a degree away (#67)', { center: NUDGED_LISBON }, { ...DESTINATION, center: NUDGED_LISBON }],
     ['a zoom', { zoom: 8 }, { ...DESTINATION, zoom: 8 }],
     ['a bearing', { bearing: 20 }, { ...DESTINATION, bearing: 20 }],
     ['new bounds', { bounds: [[0, 40], [4, 50]] }, { ...DESTINATION, center: [2, 45] }]
@@ -283,6 +289,50 @@ describe('The opening flight and the LiveView (#56, #49)', () => {
     expect(cameraOf(map)).toEqual(expected);
     expect(map.flyTo).toHaveBeenCalledTimes(1);
     expect(pushed(m)).toEqual([expect.objectContaining({ center: expected.center, zoom: expected.zoom })]);
+  });
+
+  // A LiveView that keeps the camera in its assigns renders back what the
+  // map it replaced reported, or its own camera, as the map has it; a value
+  // differing from the map's only by float noise or the rounding of
+  // map:moved is the destination the map already has (#67).
+  const AT_MADRID = { fly: FLY, center: MADRID, zoom: 11 };
+  const sameCamera: [string, Record<string, unknown>, (m: MountedHook) => void][] = [
+    ['its centre with float noise', AT_MADRID, (m) => m.update(configFor({ ...AT_MADRID, center: NOISY_MADRID }))],
+    ['its centre with the longitude wrapped around the world', AT_MADRID, (m) => m.update(configFor({ ...AT_MADRID, center: [MADRID[0] + 360, MADRID[1]] }))],
+    ['its zoom rounded to 0.01, as map:moved sends it', { ...AT_MADRID, zoom: 11.123 }, (m) => m.update(configFor({ ...AT_MADRID, zoom: 11.12 }))],
+    [
+      'its zoom written as Elixir writes a float, 11.0 for 11',
+      AT_MADRID,
+      (m) => {
+        m.el.dataset.config = JSON.stringify(configFor(AT_MADRID)).replace('"zoom":11,', '"zoom":11.0,');
+        expect(m.el.dataset.config).toContain('"zoom":11.0,');
+        m.hook.updated();
+      }
+    ]
+  ];
+
+  describe.each([
+    ['before', 0],
+    ['during', 1000]
+  ])('a re-render of the camera the map already has, %s the flight (#67)', (_when, flown) => {
+    it.each(sameCamera)('%s, does not cancel the flight', (_what, mounted, rerender) => {
+      const { m, map } = mountMap(mounted);
+      if (flown) {
+        map.emit('idle');
+        vi.advanceTimersByTime(flown);
+      }
+
+      rerender(m);
+      if (!flown) map.emit('idle');
+      vi.advanceTimersByTime(2800);
+
+      expect(map.flyTo).toHaveBeenCalledTimes(1);
+      // Only the jump to the starting camera: the flight was not abandoned.
+      expect(map.jumpTo).toHaveBeenCalledTimes(1);
+      expect(cameraOf(map)).toEqual({ center: MADRID, zoom: mounted.zoom, bearing: 0, pitch: 0 });
+      expect(map.setCenter).not.toHaveBeenCalled();
+      expect(map.setZoom).not.toHaveBeenCalled();
+    });
   });
 
   it('a camera the LiveView sets before the flight wins: the map goes there and does not fly', () => {

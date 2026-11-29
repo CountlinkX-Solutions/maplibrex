@@ -28,7 +28,10 @@
  *   calls `abandon()`): the map jumps to its destination, with no flight, and
  *   MapHook applies the new values on top, so that it ends where it would
  *   have without `fly`. A re-render that changes something else, or that
- *   renders back a camera the map reported, changes nothing (#49).
+ *   renders back a camera the map reported, changes nothing (#49), and
+ *   neither does one that renders the same camera again with float noise
+ *   or rounded as `map:moved` rounds it: the camera a map replaced by this
+ *   one reported, say (#67).
  * - A map removed before or during the flight drops its listeners (MapHook
  *   calls `end()`).
  *

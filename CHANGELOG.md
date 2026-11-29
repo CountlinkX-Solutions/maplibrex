@@ -93,6 +93,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rendered the old map's position to the new one. Now a removed map pushes
   nothing more. The other map events are pushed as they happen and were
   not affected.
+- A camera value the LiveView rendered back with float noise, such as the
+  centre `-3.703800000000001` MapLibre reports for a flight to `-3.7038`,
+  counted as a new value from the server unless the map itself had just
+  reported it ([#67]). A map with `fly` that replaced one with the same `id`
+  right after it landed, in a LiveView that keeps the position in its
+  assigns, got the old map's centre rendered to it, abandoned its flight and
+  jumped. Now a `center`, `zoom`, `bearing` or `pitch` that differs from the
+  one before only by float noise, or by the rounding of `map:moved`, is the
+  same value, and the flight goes on. Longitudes are compared around the
+  world, so a centre the map reported past 180 degrees and the server wraps
+  back is still the map's own. The centre's tolerance is now half a
+  millionth of a degree (about 5.5 cm) instead of a millionth: a centre the
+  server rounds to 6 decimals is still the map's own, and one the LiveView
+  moves by a millionth of a degree (about 11 cm) is applied, where it could
+  be taken for the map's own before.
 
 ## [0.2.1] - 2026-11-26
 

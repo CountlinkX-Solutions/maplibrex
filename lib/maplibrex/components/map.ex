@@ -156,7 +156,10 @@ defmodule MaplibreX.Components.Map do
       goes at once where it would be without `fly`, with the new value. A
       re-render that changes another attribute, or that renders back the
       camera the map reported in `map:moved`, leaves the flight alone, and so
-      does a style change.
+      does a style change. A value that differs from the one before only by
+      float noise, or by the rounding of `map:moved`, is not a change: a map
+      replaced by one with the same `id` and `fly` keeps its flight when the
+      LiveView renders it the camera the old map reported.
     * `fly` is read when the map mounts only: changing it, adding it or
       removing it later does nothing.
 
