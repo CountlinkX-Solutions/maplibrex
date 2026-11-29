@@ -1,0 +1,147 @@
+/**
+ * `<.geolocate_control>` (#40):
+ *
+ * - `show_user_heading` is not MapLibre's `showUserLocation`: it used to be
+ *   passed as that option, so `show_user_heading={false}` hid the user's
+ *   location dot. MapLibre GL JS 5 and 6 draw no heading, so it now changes
+ *   nothing; `show_user_location` is MapLibre's option.
+ * - `geolocate:user_location_updated` carries the position MapLibre located,
+ *   from the control's own `geolocate` event, for every position while the
+ *   control tracks the user: not the map's centre on `moveend`, which a pan
+ *   by hand also fired.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';
+import { GeolocateControlHook } from '../js/maplibrex/hooks';
+import { GeolocateControl } from './mocks/maplibre-gl';
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function config(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'geo',
+    mapId: 'map',
+    position: 'top-right',
+    trackUserLocation: true,
+    showAccuracyCircle: true,
+    showUserHeading: true,
+    showUserLocation: true,
+    fitBoundsOptions: {},
+    ...extra
+  };
+}
+
+const COORDS = {
+  latitude: 40.4168,
+  longitude: -3.7038,
+  accuracy: 12,
+  altitude: 650,
+  altitudeAccuracy: 5,
+  heading: 90,
+  speed: 1.5
+};
+
+/** The payloads `m` pushed for `event`. */
+const pushed = (m: MountedHook, event: string) =>
+  m.hook.pushEvent.mock.calls.filter(([name]: [string]) => name === event).map(([, payload]: [string, unknown]) => payload);
+
+beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  resetEnvironment();
+});
+
+describe('show_user_heading and show_user_location (#40)', () => {
+  it('show_user_heading={false} leaves the location dot on', () => {
+    registerMap('map');
+    mountHook(GeolocateControlHook, config({ showUserHeading: false }));
+
+    expect(GeolocateControl.instances[0].options.showUserLocation).toBe(true);
+  });
+
+  it('a config without showUserLocation, from an older component, leaves the dot on too', () => {
+    registerMap('map');
+    const { showUserLocation: _, ...older } = config({ showUserHeading: false });
+    mountHook(GeolocateControlHook, older);
+
+    expect(GeolocateControl.instances[0].options.showUserLocation).toBe(true);
+  });
+
+  it('show_user_location is MapLibre\'s showUserLocation, and a new value replaces the control', () => {
+    registerMap('map');
+    const m = mountHook(GeolocateControlHook, config({ showUserLocation: false }));
+
+    m.update(config({ showUserLocation: true }));
+
+    expect(GeolocateControl.instances.map((g) => g.options.showUserLocation)).toEqual([false, true]);
+  });
+
+  it('a new show_user_heading changes nothing', () => {
+    registerMap('map');
+    const m = mountHook(GeolocateControlHook, config());
+
+    m.update(config({ showUserHeading: false }));
+
+    expect(GeolocateControl.instances).toHaveLength(1);
+  });
+});
+
+describe('geolocate:user_location_updated reports the located position (#40)', () => {
+  async function tracking(): Promise<{ m: MountedHook; map: ReturnType<typeof registerMap>; control: GeolocateControl }> {
+    const map = registerMap('map');
+    const m = mountHook(GeolocateControlHook, config());
+    await settle();
+    const control = GeolocateControl.instances[0];
+    control.trigger();
+    return { m, map, control };
+  }
+
+  it('carries the coordinates, accuracy, heading and timestamp of each position while the control tracks', async () => {
+    const { m, control } = await tracking();
+
+    control.locate(COORDS, 1700000000000);
+    control.locate({ ...COORDS, latitude: 40.42 }, 1700000001000);
+
+    expect(pushed(m, 'geolocate:user_location_updated')).toEqual([
+      { coords: { ...COORDS, timestamp: 1700000000000 } },
+      { coords: { ...COORDS, latitude: 40.42, timestamp: 1700000001000 } }
+    ]);
+  });
+
+  it('goes on while the user has moved the map away and the camera no longer follows', async () => {
+    const { m, map, control } = await tracking();
+    control.locate(COORDS);
+
+    map.emit('movestart', {});
+    control.locate({ ...COORDS, longitude: -3.7 }, 1700000002000);
+
+    expect(pushed(m, 'geolocate:user_location_updated').at(-1)).toEqual({
+      coords: { ...COORDS, longitude: -3.7, timestamp: 1700000002000 }
+    });
+  });
+
+  it('is not the map centre: panning the map while the camera follows the user reports nothing', async () => {
+    const { m, map, control } = await tracking();
+    control.locate(COORDS);
+    const before = pushed(m, 'geolocate:user_location_updated').length;
+
+    map.center = [5, 6];
+    map.emit('moveend');
+
+    expect(pushed(m, 'geolocate:user_location_updated')).toHaveLength(before);
+  });
+
+  it('is not pushed for a single location found by a control that does not track', async () => {
+    registerMap('map');
+    const m = mountHook(GeolocateControlHook, config({ trackUserLocation: false }));
+    await settle();
+
+    GeolocateControl.instances[0].locate(COORDS);
+
+    expect(pushed(m, 'geolocate:location_found')).toHaveLength(1);
+    expect(pushed(m, 'geolocate:user_location_updated')).toEqual([]);
+  });
+});

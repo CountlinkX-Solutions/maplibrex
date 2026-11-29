@@ -65,6 +65,34 @@ defmodule MaplibreX.Components.GeolocateControlTest do
       assert html =~ ~s(&quot;showAccuracyCircle&quot;:false)
     end
 
+    test "shows the location dot by default, and show_user_location={false} hides it (#40)" do
+      assigns = %{id: "geolocate-1", map_id: "test-map"}
+
+      default =
+        rendered_to_string(~H"""
+        <.geolocate_control id={@id} map_id={@map_id} />
+        """)
+
+      hidden =
+        rendered_to_string(~H"""
+        <.geolocate_control id={@id} map_id={@map_id} show_user_location={false} />
+        """)
+
+      assert default =~ ~s(&quot;showUserLocation&quot;:true)
+      assert hidden =~ ~s(&quot;showUserLocation&quot;:false)
+    end
+
+    test "show_user_heading does not set the location dot (#40)" do
+      assigns = %{id: "geolocate-1", map_id: "test-map"}
+
+      html =
+        rendered_to_string(~H"""
+        <.geolocate_control id={@id} map_id={@map_id} show_user_heading={false} />
+        """)
+
+      assert html =~ ~s(&quot;showUserLocation&quot;:true)
+    end
+
     test "renders with user heading enabled" do
       assigns = %{id: "geolocate-1", map_id: "test-map", show_heading: true}
 

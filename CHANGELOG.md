@@ -271,7 +271,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   creates a control replaces the control with a new one, in the same place
   (`show_compass`, `show_zoom` and `visualize_pitch`; `container_id`;
   `compact` and `custom_attribution`; `track_user_location`,
-  `show_accuracy_circle` and `show_user_heading`); and the others apply to
+  `show_accuracy_circle` and `show_user_location`, below); and the others apply to
   the same control (`unit` and `max_width` of `scale_control`,
   `fit_bounds_options`, the terrain control's `terrain_source_id` and
   `exaggeration`, the `class` of `control` and `control_group`, which now
@@ -309,6 +309,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   map, the one mounted first is shown and the other once it goes, with a
   console warning. A template that passed `attribution_control={false}` to
   get a single control, as the workaround was, keeps working.
+- `<.geolocate_control>` hid the user's location dot with
+  `show_user_heading={false}` and reported the map's centre as the user's
+  location ([#40]). The hook passed `show_user_heading` to MapLibre as
+  `showUserLocation`, which is the dot, and pushed
+  `geolocate:user_location_updated` with `map.getCenter()` on every
+  `moveend` while the camera followed the user (so also for a zoom by
+  hand), from a listener it never removed. Now `show_user_heading` is not
+  passed to MapLibre, which draws no heading in versions 5 and 6, so it has
+  no effect; the new `show_user_location` attribute (default `true`) is
+  MapLibre's option for the dot, and follows its assign like the others.
+  `geolocate:user_location_updated` now comes from the control's own
+  `geolocate` event: it is pushed for every position while the control
+  tracks the user (`track_user_location`), also while the user has moved
+  the map away and the camera no longer follows, with the position the
+  browser gave, in the same `coords` as `geolocate:location_found`. Visible
+  changes: `show_user_heading={false}` no longer hides the dot (pass
+  `show_user_location={false}` for that); `geolocate:user_location_updated`
+  carries the user's position instead of the map's centre, and its
+  `coords` now also has `accuracy`, `altitude`, `altitudeAccuracy`,
+  `heading`, `speed` and `timestamp`, documented with the events; it is no
+  longer pushed when the map moves, and it is now pushed for the positions
+  that come while the camera does not follow. The `coords` fields are now
+  documented.
 
 ## [0.2.1] - 2026-11-26
 
@@ -737,6 +760,9 @@ First public release.
 [#35]: https://github.com/CountlinkX-Solutions/maplibrex/issues/35
 [#36]: https://github.com/CountlinkX-Solutions/maplibrex/issues/36
 [#37]: https://github.com/CountlinkX-Solutions/maplibrex/issues/37
+[#38]: https://github.com/CountlinkX-Solutions/maplibrex/issues/38
+[#39]: https://github.com/CountlinkX-Solutions/maplibrex/issues/39
+[#40]: https://github.com/CountlinkX-Solutions/maplibrex/issues/40
 [#41]: https://github.com/CountlinkX-Solutions/maplibrex/issues/41
 [#42]: https://github.com/CountlinkX-Solutions/maplibrex/issues/42
 [#45]: https://github.com/CountlinkX-Solutions/maplibrex/issues/45

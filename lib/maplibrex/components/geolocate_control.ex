@@ -40,7 +40,7 @@ defmodule MaplibreX.Components.GeolocateControl do
   The geolocate control emits the following events to LiveView:
 
       def handle_event("geolocate:location_found", %{"coords" => coords}, socket) do
-        # coords = %{"latitude" => lat, "longitude" => lng, "accuracy" => acc}
+        # coords = %{"latitude" => lat, "longitude" => lng, "accuracy" => meters, ...}
         IO.inspect(coords, label: "User location found")
         {:noreply, socket}
       end
@@ -64,6 +64,13 @@ defmodule MaplibreX.Components.GeolocateControl do
         IO.inspect(coords, label: "User location updated")
         {:noreply, socket}
       end
+
+  `coords` is the position the browser gave MapLibre, as the Geolocation
+  API reports it: `"latitude"` and `"longitude"` in degrees, `"accuracy"` in
+  meters, `"altitude"` and `"altitudeAccuracy"` in meters, `"heading"` in
+  degrees clockwise from true north and `"speed"` in meters per second (each
+  of these four `nil` when the device does not know it), and `"timestamp"`,
+  in milliseconds since the epoch.
   """
 
   use Phoenix.Component
@@ -93,8 +100,13 @@ defmodule MaplibreX.Components.GeolocateControl do
     pushes `geolocate:tracking_stopped`
   * `show_accuracy_circle` - Show a circle representing location accuracy. Defaults to `true`.
     A new value replaces the control, as `track_user_location` does
-  * `show_user_heading` - Show user's heading/direction as they move. Defaults to `true`.
-    A new value replaces the control, as `track_user_location` does
+  * `show_user_location` - Show the user's location as a dot on the map, as
+    long as the control has one. Defaults to `true`. A new value replaces
+    the control, as `track_user_location` does
+  * `show_user_heading` - Meant to show the user's heading. Defaults to `true`.
+    MapLibre GL JS 5 and 6 have no heading display, so it has no effect. (It
+    used to hide the location dot when `false`; use `show_user_location`
+    for that.)
   * `fit_bounds_options` - Options for fitting map bounds when location is found. Map with keys like `maxZoom`, `padding`.
     A new value applies to the next location found
   * `events` - List of the events to push to the LiveView, e.g.
@@ -109,11 +121,19 @@ defmodule MaplibreX.Components.GeolocateControl do
 
   ## Events
 
-  * `geolocate:location_found` - Fired when user's location is found
-  * `geolocate:location_error` - Fired when there's an error getting location
-  * `geolocate:tracking_started` - Fired when location tracking starts
-  * `geolocate:tracking_stopped` - Fired when location tracking stops
-  * `geolocate:user_location_updated` - Fired when user's location is updated (during tracking)
+  * `geolocate:location_found` - Fired when user's location is found, with
+    `coords` (see the module documentation); for every position, also while
+    tracking
+  * `geolocate:location_error` - Fired when there's an error getting location,
+    with `code` and `message`
+  * `geolocate:tracking_started` - Fired when location tracking starts: the
+    camera follows the user's location
+  * `geolocate:tracking_stopped` - Fired when location tracking stops, or the
+    camera stops following the user's location because the user moved the map
+  * `geolocate:user_location_updated` - Fired for every position while the
+    control tracks the user's location (`track_user_location`), also while
+    the camera no longer follows it, with the same `coords` as
+    `geolocate:location_found`
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
@@ -121,6 +141,7 @@ defmodule MaplibreX.Components.GeolocateControl do
   attr :track_user_location, :boolean, default: false
   attr :show_accuracy_circle, :boolean, default: true
   attr :show_user_heading, :boolean, default: true
+  attr :show_user_location, :boolean, default: true
   attr :fit_bounds_options, :map, default: %{}
   attr :events, :list, default: nil
 
@@ -140,6 +161,7 @@ defmodule MaplibreX.Components.GeolocateControl do
         trackUserLocation: assigns.track_user_location,
         showAccuracyCircle: assigns.show_accuracy_circle,
         showUserHeading: assigns.show_user_heading,
+        showUserLocation: assigns.show_user_location,
         fitBoundsOptions: assigns.fit_bounds_options
       }
 
