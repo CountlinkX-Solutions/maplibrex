@@ -34,10 +34,12 @@ def handle_event(_event, _params, socket), do: {:noreply, socket}
 
 - **Declarative** — components and assigns, not imperative JS glue.
 - **Reactive** — the map follows your assigns; events flow back into `handle_event/3`.
-- **Small** — the published bundle is about 66 KB (17 KB gzipped). MapLibre GL is a
+- **Small** — the published bundle is about 88 KB (27 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
 - **Complete** — 32 components covering layers, sources, controls, 3D terrain,
-  deck.gl and custom WebGL layers.
+  deck.gl and custom WebGL layers. A map can also open with a camera flight
+  (`fly`), stay behind a loading curtain (`curtain`) until its first render
+  is complete, and be drawn as a globe (`projection`).
 - **Typed** — the hook layer is written in TypeScript, type-checked in CI.
 - **Tested** — Elixir tests against the rendered component output, and
   vitest tests for the hooks against a MapLibre GL mock.
@@ -312,7 +314,8 @@ that map is on it. Warnings and errors are always logged.
 `geolocate_control`, `attribution_control`, `terrain_control`, `control`,
 `control_button`, `control_group`, `zoom_range`
 
-**3D & terrain** — `terrain`, `sky`
+**3D & terrain** — `terrain`, `sky` (`sky` does not work yet:
+[#14](https://github.com/CountlinkX-Solutions/maplibrex/issues/14))
 
 **Advanced** — `deckgl_layer`, `custom_layer`
 
@@ -330,7 +333,9 @@ removed. The control components and `zoom_range` can also come before or
 after their map, follow their assigns and, several in one corner, keep the
 order of the template. Markers and popups too can come before or after
 their map and follow their assigns; a map style change leaves them alone.
-`sky` and `deckgl_layer` still have to come after their map.
+All of these also come back on a `<.map>` that is removed and rendered again
+under the same id (behind `:if`, say). `sky` and `deckgl_layer` still have to
+come after their map.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on
