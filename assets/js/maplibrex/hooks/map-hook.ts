@@ -126,10 +126,45 @@ function applyLimits(map: maplibregl.Map, newConfig: MapConfig, oldConfig: MapCo
     if (changed(newConfig, oldConfig, range.max)) steps.push(() => map[range.setMax](max));
     if (steps.length === 2 && min !== null && min > map[range.getMax]()) steps.reverse();
     steps.forEach((step) => step());
+    if (range.min === 'minZoom' && steps.length > 0) keepZoomInRange(map);
   }
 
   if (changed(newConfig, oldConfig, 'maxBounds')) {
     map.setMaxBounds((newConfig.maxBounds ?? null) as maplibregl.LngLatBoundsLike | null);
+  }
+}
+
+/**
+ * Bring the zoom into the map's zoom range, if a new limit left it outside
+ * (#74). MapLibre moves a mercator map into a new range at once, but a globe
+ * keeps its zoom past a new limit until the next camera change: its
+ * GlobeTransform constrains the zoom with inner transforms that get the new
+ * limit only afterwards (maplibre-gl 5.24.0 and 6.5.0,
+ * `geo/transform_helper.ts` `setMaxZoom`, `geo/projection/globe_transform.ts`
+ * `defaultConstrain`). Not while the map moves: the next frame of a flight
+ * or a gesture is kept to the new limit, and a jump would stop it.
+ */
+function keepZoomInRange(map: maplibregl.Map): void {
+  if (map.isMoving()) return;
+  const zoom = map.getZoom();
+  const inRange = Math.min(Math.max(zoom, map.getMinZoom()), map.getMaxZoom());
+  if (inRange !== zoom) map.setZoom(inRange);
+}
+
+/**
+ * Whether MapLibre may change the zoom of `map` when it is given a centre
+ * alone. On a globe, and in the vertical perspective, it does, by the
+ * change in latitude, to keep the planet's apparent size
+ * (`VerticalPerspectiveCameraHelper.handleJumpToCenterZoom`, maplibre-gl
+ * 5.24.0 and 6.5.0; #74). Only a map whose projection is plainly mercator
+ * surely does not; while a style loads (`getProjection` throws) it may.
+ */
+function centreMayChangeZoom(map: maplibregl.Map): boolean {
+  try {
+    const type = map.getProjection?.()?.type;
+    return type !== undefined && type !== 'mercator';
+  } catch {
+    return true;
   }
 }
 
@@ -246,12 +281,17 @@ function keepingCamera(newConfig: MapConfig, oldConfig: MapConfig): MapConfig {
  * Move the map to the camera `fields` of `newConfig` the server set (see
  * `cameraSetByServer`), except to a value where the map already is, within
  * the tolerance of `sameCameraValue`: moving it there would only fire
- * another `map:moved`.
+ * another `map:moved`. A new centre keeps the zoom the map has, as on
+ * mercator, also on a globe, where MapLibre would otherwise change it by
+ * the latitude (#74); a zoom set in the same update applies after it.
  */
 function applyCamera(state: MapHookState, newConfig: MapConfig, fields: CameraField[]): void {
   const camera = cameraOf(state.map);
   const set: Record<CameraField, (value: any) => unknown> = {
-    center: (center) => state.map.setCenter(center),
+    center: (center) =>
+      centreMayChangeZoom(state.map)
+        ? state.map.jumpTo({ center, zoom: state.map.getZoom() })
+        : state.map.setCenter(center),
     zoom: (zoom) => state.map.setZoom(zoom),
     bearing: (bearing) => state.map.setBearing(bearing),
     pitch: (pitch) => state.map.setPitch(pitch)
