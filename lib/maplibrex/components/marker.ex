@@ -56,6 +56,12 @@ defmodule MaplibreX.Components.Marker do
   * `offset` - Pixel offset as `[x, y]`
   * `pitch_alignment` - How marker is aligned to pitch. One of: `"map"`, `"viewport"`, `"auto"`
   * `rotation_alignment` - How marker is aligned to rotation. One of: `"map"`, `"viewport"`, `"auto"`
+  * `popup_text` - Text of a popup that a click on the marker opens and
+    closes, above the pin. Shown as plain text: HTML in it is not interpreted
+  * `popup_html` - HTML of that popup, used when `popup_text` is not given.
+    It is inserted as is, so sanitise anything that comes from users. For
+    popup content written in HEEx, render a `<.popup>` at the marker's
+    position instead
   * `events` - List of the events to push to the LiveView, e.g.
     `["marker:drag_end"]`. Optional: without it, every event listed under Events
     is pushed
@@ -76,9 +82,13 @@ defmodule MaplibreX.Components.Marker do
   new `lng_lat` is not applied: the drop position arrives with
   `marker:drag_end`.
 
-  ## Slots
+  The popup follows `popup_text` and `popup_html` too: giving one after mount
+  adds the popup, a new value replaces its content (an open popup stays open,
+  and the two can be swapped), and `nil` or `""` for both removes it, closing
+  it if it is open.
 
-  * `popup` - Optional popup content to display when marker is clicked
+  The marker is added once its map is on the page, so it may be rendered
+  before the map. A map style change leaves markers and their popups alone.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
@@ -98,10 +108,10 @@ defmodule MaplibreX.Components.Marker do
   attr :events, :list, default: nil
 
   def marker(assigns) do
-    # Build popup configuration if text or HTML provided
+    # A popup only for text or HTML that is given and not empty (#36)
     popup_config =
       cond do
-        assigns.popup_text ->
+        present?(assigns.popup_text) ->
           %{
             id: "#{assigns.id}-popup",
             text: assigns.popup_text,
@@ -110,7 +120,7 @@ defmodule MaplibreX.Components.Marker do
             maxWidth: "240px"
           }
 
-        assigns.popup_html ->
+        present?(assigns.popup_html) ->
           %{
             id: "#{assigns.id}-popup",
             html: assigns.popup_html,
@@ -156,4 +166,6 @@ defmodule MaplibreX.Components.Marker do
   # Private helper to conditionally add keys to a map
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  defp present?(value), do: value not in [nil, false, ""]
 end

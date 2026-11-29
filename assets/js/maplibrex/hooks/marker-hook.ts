@@ -1,8 +1,19 @@
 /**
  * MarkerHook - Hook for the Marker component
- * 
- * Manages map markers with support for drag & drop,
- * popups, y eventos personalizados.
+ *
+ * Manages a map marker, its drag and drop and its popup, and pushes the
+ * marker's events.
+ *
+ * The marker is added once its map is registered (`MapManager.whenReady`),
+ * from the config the element carries by then, so it does not depend on the
+ * map being rendered first. Markers and their popups are DOM overlays, not
+ * part of the map style: a style change leaves them alone, and their updates
+ * apply at once.
+ *
+ * The popup follows the config (#36): a `popup` added after mount is attached
+ * to the marker, one no longer rendered is removed (closed if open), new text
+ * or HTML replaces its content in place, and a change to its options builds a
+ * new popup, open if the old one was.
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
@@ -11,9 +22,12 @@ import type { LiveViewHook, MarkerConfig } from '../types';
 import { MapManager } from '../core/map-manager';
 
 import { logger } from '../core/logger';
+import { isEqual } from '../core/managed-item';
 import { given } from '../core/options';
 import { type EventPusher, push } from '../core/push';
 import { throttle } from '../utils/debounce';
+
+type PopupConfig = NonNullable<MarkerConfig['popup']>;
 
 interface MarkerHookState {
   marker: maplibregl.Marker;
@@ -36,7 +50,7 @@ const DRAG_THROTTLE_MS = 50;
  * marker's popup that has no `offset` key the offset that puts it above the
  * pin, and one with `offset: undefined` covers the pin (#35).
  */
-function popupOptions(popupConfig: NonNullable<MarkerConfig['popup']>): maplibregl.PopupOptions {
+function popupOptions(popupConfig: PopupConfig): maplibregl.PopupOptions {
   return given({
     closeButton: popupConfig.closeButton !== false,
     closeOnClick: popupConfig.closeOnClick !== false,
@@ -45,16 +59,53 @@ function popupOptions(popupConfig: NonNullable<MarkerConfig['popup']>): maplibre
   });
 }
 
-function createPopup(popupConfig: NonNullable<MarkerConfig['popup']>): maplibregl.Popup {
-  const popup = new maplibregl.Popup(popupOptions(popupConfig));
+/** Give `popup` the text, or else the HTML, of `popupConfig`, replacing what it showed. */
+function setContent(popup: maplibregl.Popup, popupConfig: PopupConfig): void {
+  if (popupConfig.text != null) {
+    popup.setText(String(popupConfig.text));
+  } else if (popupConfig.html != null) {
+    popup.setHTML(String(popupConfig.html));
+  }
+}
 
-  if (popupConfig.text) {
-    popup.setText(popupConfig.text);
-  } else if (popupConfig.html) {
-    popup.setHTML(popupConfig.html);
+function createPopup(popupConfig: PopupConfig): maplibregl.Popup {
+  const popup = new maplibregl.Popup(popupOptions(popupConfig));
+  setContent(popup, popupConfig);
+  return popup;
+}
+
+/**
+ * Bring the marker's popup in line with `next`, the popup the new config
+ * renders, coming from `previous` (#36). MapLibre takes a popup's options
+ * at construction only, so new options mean a new popup.
+ */
+function updatePopup(state: MarkerHookState, next: PopupConfig | undefined, previous: PopupConfig | undefined): void {
+  if (!next) {
+    if (state.popup) {
+      // Closes it if it is open.
+      state.marker.setPopup(null);
+      state.popup = undefined;
+    }
+    return;
   }
 
-  return popup;
+  if (!state.popup || !previous || !isEqual(popupOptions(next), popupOptions(previous))) {
+    const wasOpen = state.popup?.isOpen() ?? false;
+    state.popup = createPopup(next);
+    // Removes the popup the marker had.
+    state.marker.setPopup(state.popup);
+    if (wasOpen) state.marker.togglePopup();
+    return;
+  }
+
+  if (next.text !== previous.text || next.html !== previous.html) {
+    setContent(state.popup, next);
+  }
+}
+
+function readConfig(el: HTMLElement): MarkerConfig | undefined {
+  const config = el.dataset.config;
+  return config ? JSON.parse(config) : undefined;
 }
 
 /**
@@ -119,11 +170,12 @@ function createMarker(
     push(hook, 'marker:drag_end', payload());
   });
 
+  // The popup is the one the marker has at the time of the click, which may
+  // have been added, replaced or removed since (#36); without one, MapLibre's
+  // togglePopup does nothing.
   marker.getElement().addEventListener('click', (e) => {
     e.stopPropagation();
-    if (popup) {
-      marker.togglePopup();
-    }
+    marker.togglePopup();
     push(hook, 'marker:clicked', payload());
   });
 
@@ -161,37 +213,26 @@ function recreateMarker(
 export const MarkerHook: LiveViewHook = {
   mounted(this: any) {
     const el = this.el as HTMLElement;
-    
+
     try {
-      const configStr = el.dataset.config;
-      if (!configStr) {
+      const config = readConfig(el);
+      if (!config) {
         console.error('[MaplibreX] No config found on marker element');
         return;
       }
 
-      const config: MarkerConfig = JSON.parse(configStr);
-      const map = MapManager.get(config.mapId || 'default');
+      // Right away when the map is registered, otherwise once it is, with
+      // the config the element carries by then.
+      this._maplibrex_marker_wait = MapManager.whenReady(config.mapId || 'default', (map) => {
+        this._maplibrex_marker_wait = undefined;
+        const current = readConfig(el) ?? config;
+        const popup = current.popup ? createPopup(current.popup) : undefined;
+        const { marker, isDragging, dispose } = createMarker(this, map, current, popup);
 
-      if (!map) {
-        console.error(`[MaplibreX] Map "${config.mapId}" not found for marker "${config.id}"`);
-        return;
-      }
-
-      const popup = config.popup ? createPopup(config.popup) : undefined;
-      const { marker, isDragging, dispose } = createMarker(this, map, config, popup);
-
-      // Save state
-      (this as any)._maplibrex_marker = {
-        marker,
-        isDragging,
-        dispose,
-        map,
-        config,
-        popup
-      };
-
-      logger.debug(`[MaplibreX] Marker "${config.id}" created`);
-
+        const state: MarkerHookState = { marker, isDragging, dispose, map, config: current, popup };
+        this._maplibrex_marker = state;
+        logger.debug(`[MaplibreX] Marker "${current.id}" created`);
+      });
     } catch (error) {
       console.error('[MaplibreX] Error mounting marker:', error);
     }
@@ -271,14 +312,7 @@ export const MarkerHook: LiveViewHook = {
         }
       }
 
-      // Update the popup if it changed
-      if (newConfig.popup && state.popup) {
-        if (newConfig.popup.text && newConfig.popup.text !== oldConfig.popup?.text) {
-          state.popup.setText(newConfig.popup.text);
-        } else if (newConfig.popup.html && newConfig.popup.html !== oldConfig.popup?.html) {
-          state.popup.setHTML(newConfig.popup.html);
-        }
-      }
+      updatePopup(state, newConfig.popup, oldConfig.popup);
 
       // Store the new configuration
       state.config = newConfig;
@@ -289,11 +323,16 @@ export const MarkerHook: LiveViewHook = {
   },
 
   destroyed(this: any) {
+    // A marker still waiting for its map is never added.
+    this._maplibrex_marker_wait?.();
+    this._maplibrex_marker_wait = undefined;
+
     const state: MarkerHookState | undefined = (this as any)._maplibrex_marker;
     if (!state) return;
+    this._maplibrex_marker = undefined;
 
     try {
-      // Remove the marker
+      // Remove the marker; MapLibre closes its popup with it.
       state.dispose();
       state.marker.remove();
       logger.debug(`[MaplibreX] Marker "${state.config.id}" destroyed`);

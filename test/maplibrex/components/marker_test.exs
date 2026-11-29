@@ -278,6 +278,54 @@ defmodule MaplibreX.Components.MarkerTest do
       assert html =~ ~s(&quot;rotationAlignment&quot;:&quot;map&quot;)
     end
 
+    test "an empty popup_text or popup_html gives no popup (#36)" do
+      for {text, html} <- [{"", nil}, {nil, ""}, {"", ""}] do
+        assigns = %{text: text, html: html}
+
+        html =
+          rendered_to_string(~H"""
+          <.marker id="m" map_id="map" lng_lat={[1, 2]} popup_text={@text} popup_html={@html} />
+          """)
+
+        refute html =~ "&quot;popup&quot;", "popup_text=#{inspect(text)} popup_html=#{inspect(html)}"
+      end
+    end
+
+    test "an empty popup_text gives way to popup_html (#36)" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.marker id="m" map_id="map" lng_lat={[1, 2]} popup_text="" popup_html="<b>Hi</b>" />
+        """)
+
+      assert html =~ ~s(&quot;html&quot;:&quot;&lt;b&gt;Hi&lt;/b&gt;&quot;)
+      refute html =~ ~s(&quot;text&quot;)
+    end
+
+    test "popup_text wins over popup_html when both are given" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.marker id="m" map_id="map" lng_lat={[1, 2]} popup_text="Plain" popup_html="<b>Hi</b>" />
+        """)
+
+      assert html =~ ~s(&quot;text&quot;:&quot;Plain&quot;)
+      refute html =~ ~s(&quot;html&quot;)
+    end
+
+    test "the docs describe popup_text and popup_html, and no popup slot (#36)" do
+      {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(MaplibreX.Components.Marker)
+
+      {_, _, _, %{"en" => doc}, _} =
+        Enum.find(docs, &match?({{:function, :marker, 1}, _, _, _, _}, &1))
+
+      assert doc =~ "`popup_text`"
+      assert doc =~ "`popup_html`"
+      refute doc =~ "## Slots"
+    end
+
     test "marker is hidden by default with display:none" do
       assigns = %{
         id: "test-marker",
