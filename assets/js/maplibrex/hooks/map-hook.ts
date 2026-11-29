@@ -69,11 +69,15 @@ export const MapHook: LiveViewHook = {
       const config: MapConfig = JSON.parse(configStr);
       const mapId = config.id;
 
-      // Create the map instance
+      // Create the map instance. Without a `center` or `zoom`, it opens at the
+      // configured defaults the component sends (#25); `bounds`, which
+      // MapLibre fits after jumping to the centre and zoom, still wins. With
+      // no default either, it gets `undefined`, never `null`: MapLibre throws
+      // on a null centre, and leaves an undefined one to the style.
       const map = new maplibregl.Map({
         container: el,
-        center: config.center,
-        zoom: config.zoom,
+        center: config.center ?? config.defaultCenter ?? undefined,
+        zoom: config.zoom ?? config.defaultZoom ?? undefined,
         style: config.style as any,
         minZoom: config.minZoom,
         maxZoom: config.maxZoom,

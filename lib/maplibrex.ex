@@ -38,6 +38,11 @@ defmodule MaplibreX do
         default_center: [0, 0],
         default_zoom: 10
 
+  A `<.map>` given no `style`, `center` or `zoom`, or `nil`, uses these. With
+  `default_center: nil` and `default_zoom: nil`, such a map opens at the camera
+  of its style instead, or at MapLibre's own default (`[0, 0]`, zoom 0) when
+  the style has none.
+
   ## Events
 
   Components push these to your LiveView:
@@ -105,7 +110,7 @@ defmodule MaplibreX do
 
   Defaults to `#{inspect(@default_center)}`.
   """
-  @spec default_center() :: [number()]
+  @spec default_center() :: [number()] | nil
   def default_center do
     Application.get_env(:maplibrex, :default_center, @default_center)
   end
@@ -115,7 +120,7 @@ defmodule MaplibreX do
 
   Defaults to `#{@default_zoom}`.
   """
-  @spec default_zoom() :: number()
+  @spec default_zoom() :: number() | nil
   def default_zoom do
     Application.get_env(:maplibrex, :default_zoom, @default_zoom)
   end

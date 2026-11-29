@@ -780,6 +780,26 @@ describe('FakeMap camera', () => {
     expect(map.getCenter()).toEqual({ lng: 1, lat: 2 });
   });
 
+  it('throws for a null centre, as MapLibre’s jumpTo in the constructor does', () => {
+    expect(() => new MapLibreMap({ container: document.createElement('div'), center: null })).toThrow(
+      '`LngLatLike` argument must be specified as a LngLat instance'
+    );
+  });
+
+  it('leaves the camera alone for an undefined centre and zoom', () => {
+    const map = new MapLibreMap({ container: document.createElement('div'), center: undefined, zoom: undefined });
+
+    expect(camera(map)).toEqual({ center: [0, 0], zoom: 5, bearing: 0, pitch: 0 });
+  });
+
+  it('opens on bounds rather than on the centre and zoom, as MapLibre fits them after the jump', () => {
+    const map = new MapLibreMap({ container: document.createElement('div'), center: [10, 10], zoom: 3, bounds: [[0, 0], [2, 4]] });
+
+    expect(map.getCenter()).toEqual({ lng: 1, lat: 2 });
+    // Fitted inside the constructor, not through the spy.
+    expect(map.fitBounds).not.toHaveBeenCalled();
+  });
+
   it('jumpTo moves the camera at once and fires movestart, move, the events of what changed, and moveend', () => {
     const map = new FakeMap();
     const fired = recordEvents(map, MOVE_EVENTS);

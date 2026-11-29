@@ -111,9 +111,15 @@ defmodule MaplibreX.Components.Map do
   ## Attributes
 
   * `id` (required) - Unique identifier for the map
-  * `center` - Map center coordinates as `[longitude, latitude]`. Defaults to `[0, 0]`
-  * `zoom` - Initial zoom level, fractional values allowed. Defaults to `10`
-  * `style` - Map style URL or style object. Defaults to MaplibreX config
+  * `center` - Map center coordinates as `[longitude, latitude]`. Without it,
+    or with `nil`, the map opens at the configured `default_center`, `[0, 0]`
+    unless configured (see `MaplibreX`). A new value after mount moves the
+    map there; `nil` after mount leaves the map where it is
+  * `zoom` - Zoom level, fractional values allowed. Without it, or with `nil`,
+    the map opens at the configured `default_zoom`, `10` unless configured.
+    After mount it behaves as `center`
+  * `style` - Map style URL or style object. Without it, or with `nil`, the
+    configured `default_style`. A new value after mount replaces the style
   * `min_zoom` - Minimum zoom level. Optional
   * `max_zoom` - Maximum zoom level. Optional
   * `min_pitch` - Minimum pitch in degrees. Optional
@@ -122,7 +128,8 @@ defmodule MaplibreX.Components.Map do
     view that wants a steeper camera has to raise this
   * `bearing` - Initial bearing (rotation). Defaults to `0`
   * `pitch` - Initial pitch (tilt). Defaults to `0`
-  * `bounds` - Fit map to bounds `[[west, south], [east, north]]`. Optional
+  * `bounds` - Fit map to bounds `[[west, south], [east, north]]`. Optional.
+    The map opens on them, whatever `center` and `zoom` say
   * `max_bounds` - Maximum bounds the map can be panned to. Optional
   * `interactive` - Whether the map is interactive. Defaults to `true`
   * `attribution_control` - Show attribution control. Defaults to `true`
@@ -171,25 +178,24 @@ defmodule MaplibreX.Components.Map do
   slot :inner_block, required: false
 
   def map(assigns) do
-    # Set defaults from config if not provided
-    assigns =
-      assigns
-      |> assign_new(:center, fn -> MaplibreX.default_center() end)
-      |> assign_new(:zoom, fn -> MaplibreX.default_zoom() end)
-      |> assign_new(:style, fn -> MaplibreX.default_style() end)
-
-    # Build configuration object
+    # The attributes default to nil, so the configured defaults are filled in
+    # here (#25). The style is resolved at once. The camera defaults travel in
+    # their own keys: MapHook opens the map at them, while `center` and `zoom`
+    # stay nil, so that after mount a camera value the app does not give
+    # leaves the map where the user put it.
     config =
       %{
         id: assigns.id,
         center: assigns.center,
         zoom: assigns.zoom,
-        style: assigns.style,
+        style: if(is_nil(assigns.style), do: MaplibreX.default_style(), else: assigns.style),
         bearing: assigns.bearing,
         pitch: assigns.pitch,
         interactive: assigns.interactive,
         attributionControl: assigns.attribution_control
       }
+      |> put_default(:defaultCenter, assigns.center, &MaplibreX.default_center/0)
+      |> put_default(:defaultZoom, assigns.zoom, &MaplibreX.default_zoom/0)
       |> maybe_put(:minZoom, assigns.min_zoom)
       |> maybe_put(:maxZoom, assigns.max_zoom)
       |> maybe_put(:minPitch, assigns.min_pitch)
@@ -343,4 +349,8 @@ defmodule MaplibreX.Components.Map do
   # Private helper to conditionally add keys to a map
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  # The configured default under `key`, only when the attribute is not given.
+  defp put_default(config, key, nil, default), do: maybe_put(config, key, default.())
+  defp put_default(config, _key, _given, _default), do: config
 end

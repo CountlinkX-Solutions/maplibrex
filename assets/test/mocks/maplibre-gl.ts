@@ -826,10 +826,9 @@ export class FakeMap extends Emitter {
   setPitch = vi.fn((pitch: number, eventData?: object) => this.moveCamera({ pitch }, eventData));
   flyTo = vi.fn((options: CameraTarget, eventData?: object) => this.moveCamera(options, eventData));
   easeTo = vi.fn((options: CameraTarget, eventData?: object) => this.moveCamera(options, eventData));
-  fitBounds = vi.fn((bounds: [LngLatLike, LngLatLike], _options?: object, eventData?: object) => {
-    const [sw, ne] = bounds.map(toLngLat);
-    return this.moveCamera({ center: [(sw.lng + ne.lng) / 2, (sw.lat + ne.lat) / 2] }, eventData);
-  });
+  fitBounds = vi.fn((bounds: [LngLatLike, LngLatLike], _options?: object, eventData?: object) =>
+    this.moveCamera({ center: centreOf(bounds) }, eventData)
+  );
   zoomIn = vi.fn((_options?: object, eventData?: object) => this.moveCamera({ zoom: this.zoom + 1 }, eventData));
   zoomOut = vi.fn((_options?: object, eventData?: object) => this.moveCamera({ zoom: this.zoom - 1 }, eventData));
   rotateTo = vi.fn((bearing: number, _options?: object, eventData?: object) =>
@@ -926,6 +925,12 @@ function toLngLat(value: LngLatLike): { lng: number; lat: number } {
   return Array.isArray(value) ? { lng: value[0], lat: value[1] } : { lng: value.lng, lat: value.lat };
 }
 
+/** The centre of `[southwest, northeast]` bounds. */
+function centreOf(bounds: [LngLatLike, LngLatLike]): [number, number] {
+  const [sw, ne] = bounds.map(toLngLat);
+  return [(sw.lng + ne.lng) / 2, (sw.lat + ne.lat) / 2];
+}
+
 /**
  * What `new maplibregl.Map(options)` builds when MapHook creates a map: a
  * FakeMap in `options.container` showing `options.style` (a style URL stands
@@ -933,18 +938,30 @@ function toLngLat(value: LngLatLike): { lng: number; lat: number } {
  * (`center`, `zoom`, `bearing`, `pitch`; FakeMap's own for any it leaves
  * out). `options` keeps what it was given. Exported as `Map`, the name
  * MapHook uses.
+ *
+ * As in maplibre-gl 5 and 6 (`ui/map.ts`), the constructor jumps to the
+ * camera, so a `center` of `null` throws (`LngLat.convert(null)`) where
+ * `undefined` leaves the centre alone, and then fits `bounds` when given:
+ * the bounds win over `center` and `zoom`. Like `fitBounds`, the fit only
+ * centres the bounds, and it does not go through the `fitBounds` spy.
  */
 class MapLibreMap extends FakeMap {
   constructor(public options: Record<string, any> = {}) {
     super(options.container, { loaded: false });
-    const { center, zoom, bearing, pitch } = options;
-    if (center != null) {
+    const { center, zoom, bearing, pitch, bounds } = options;
+    if (center === null) {
+      throw new Error(
+        '`LngLatLike` argument must be specified as a LngLat instance, an object {lng: <lng>, lat: <lat>}, an object {lon: <lng>, lat: <lat>}, or an array of [<lng>, <lat>]'
+      );
+    }
+    if (center !== undefined) {
       const { lng, lat } = toLngLat(center);
       this.center = [lng, lat];
     }
     if (zoom != null) this.zoom = zoom;
     if (bearing != null) this.bearing = bearing;
     if (pitch != null) this.pitch = pitch;
+    if (bounds) this.center = centreOf(bounds);
     this.finishStyleLoad(options.style && typeof options.style === 'object' ? options.style : undefined);
   }
 }

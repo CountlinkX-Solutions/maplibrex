@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `<.map>` without `center`, `zoom` or `style` ignored the configured
+  defaults, `default_center`, `default_zoom` and `default_style` ([#25]).
+  Without `center` the map did not appear at all: MapLibre 5 and 6 throw in
+  the map constructor when given a null centre. Without `zoom` it opened at
+  zoom 0, and without `style` it had no style. Now such a map opens at the
+  configured centre and zoom, `[0, 0]` and 10 unless configured, with the
+  configured style; `nil` counts as not given. A map with `bounds` still
+  opens on its bounds. After mount, a `center` or `zoom` that is not given,
+  or becomes `nil`, leaves the map where it is, as before. A `style` that
+  becomes `nil` now switches to the configured default style, where the map
+  was given no style before. With `default_center: nil` and
+  `default_zoom: nil` in the configuration, such a map opens at the camera
+  of its style instead.
+
 ## [0.2.1] - 2026-11-26
 
 Component attributes, hook names, event names and payload keys are
@@ -426,6 +442,7 @@ First public release.
 [#18]: https://github.com/CountlinkX-Solutions/maplibrex/issues/18
 [#20]: https://github.com/CountlinkX-Solutions/maplibrex/issues/20
 [#23]: https://github.com/CountlinkX-Solutions/maplibrex/issues/23
+[#25]: https://github.com/CountlinkX-Solutions/maplibrex/issues/25
 [#26]: https://github.com/CountlinkX-Solutions/maplibrex/issues/26
 [#28]: https://github.com/CountlinkX-Solutions/maplibrex/issues/28
 [#41]: https://github.com/CountlinkX-Solutions/maplibrex/issues/41

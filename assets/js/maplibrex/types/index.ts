@@ -42,8 +42,12 @@ export interface MaplibreXConfig {
  * Map component configuration
  */
 export interface MapConfig extends MaplibreXConfig {
-  center: [number, number];
-  zoom: number;
+  /** `null` when the app gives none: after mount, the map stays where it is. */
+  center: [number, number] | null;
+  zoom: number | null;
+  /** The configured defaults the map opens at when `center` or `zoom` is null (#25). */
+  defaultCenter?: [number, number];
+  defaultZoom?: number;
   style: string | object;
   minZoom?: number;
   maxZoom?: number;
