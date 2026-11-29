@@ -215,6 +215,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `lng_lat` the LiveView no longer gives takes the position away, so a
   later toggle no longer reopens the popup where it was. A marker's popup
   takes its position from the marker and is unchanged.
+- A `<.popup>`'s slot existed twice in the page ([#66]): the hook copied
+  the HTML of the component's hidden element into the MapLibre popup, so
+  every id in it was there twice, a `<label for>` or a `JS` command aimed
+  at an id found the hidden copy, and a `phx-hook` element in it was
+  mounted twice, once on each copy, the visible one never updated. The
+  popup now shows the slot's own elements: they move into the MapLibre
+  popup while it is open and back into the component's element when it
+  closes, and LiveView patches them where they are. Ids are unique, and
+  `phx-click`, forms (`phx-change`, `phx-submit`), `phx-hook` elements and
+  JS commands in a popup work, through re-renders, the popup closing and
+  reopening, a basemap switch and a rejoin; an input being typed in keeps
+  its focus when the popup re-renders. A popup removed from the page takes
+  its content along (hooks in it are destroyed); when the map goes first,
+  the content goes back into the popup's element, still patched, its hooks
+  alive. Visible changes: in the MapLibre popup the slot's children are
+  inside a `<maplibrex-popup-body>` element and the component's
+  `[data-popup-content]` element, both `display: contents`, so the layout
+  is the same but a child selector such as `.maplibregl-popup-content > p`
+  no longer matches them; `[data-popup-content]` is rendered with
+  `style="display: contents;"`; while the popup is open its slot is not in
+  the component's element, where a `<maplibrex-popup-placeholder>` takes
+  its place; the library defines those two custom elements. In browsers
+  without `Node.moveBefore`, an `<iframe>` or a playing video in a popup
+  restarts when the popup re-renders. In a LiveComponent, as before,
+  bindings in a popup need `phx-target={@myself}` unless the map is in the
+  same component, since the popup shows its content inside the map's
+  element. `Phoenix.LiveViewTest` still finds the content where the
+  component renders it.
 
 ## [0.2.1] - 2026-11-26
 
@@ -654,6 +682,7 @@ First public release.
 [#56]: https://github.com/CountlinkX-Solutions/maplibrex/issues/56
 [#57]: https://github.com/CountlinkX-Solutions/maplibrex/issues/57
 [#65]: https://github.com/CountlinkX-Solutions/maplibrex/issues/65
+[#66]: https://github.com/CountlinkX-Solutions/maplibrex/issues/66
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67
 [#68]: https://github.com/CountlinkX-Solutions/maplibrex/issues/68
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD

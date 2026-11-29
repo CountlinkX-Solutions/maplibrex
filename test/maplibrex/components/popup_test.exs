@@ -198,6 +198,21 @@ defmodule MaplibreX.Components.PopupTest do
       assert html =~ ~s(id="content-popup-content")
     end
 
+    test "the slot's element lays its children out as the popup's own content (#66)" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.popup id="info" map_id="test-map" lng_lat={[-74.5, 40]}>
+          <button id="more" phx-click="more">More</button>
+        </.popup>
+        """)
+
+      assert html =~ ~s(<div id="info-content" data-popup-content style="display: contents;">)
+      # Rendered once: the hook shows these very elements in the MapLibre popup.
+      assert length(Regex.scan(~r/id="more"/, html)) == 1
+    end
+
     test "popup container has display: none style" do
       assigns = %{
         id: "hidden-popup",
@@ -237,6 +252,16 @@ defmodule MaplibreX.Components.PopupTest do
         assert function_exported?(MaplibreX.Components.Popup, name, arity),
                "the docs call Popup.#{name}/#{arity}, which does not exist"
       end
+    end
+
+    test "say that the slot's elements are shown, and how to reach a LiveComponent from them (#66)" do
+      {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(MaplibreX.Components.Popup)
+
+      {_, _, _, %{"en" => doc}, _} =
+        Enum.find(docs, &match?({{:function, :popup, 1}, _, _, _, _}, &1))
+
+      assert doc =~ "exists once in the page"
+      assert doc =~ "phx-target={@myself}"
     end
 
     test "say that the default anchor lets MapLibre choose" do

@@ -2,7 +2,8 @@
  * PopupHook keeps a MapLibre popup for a `<.popup>`: its options, content
  * (the component's slot), position and open state follow the component's
  * config after mount (#37), it waits for its map, and it pushes
- * `popup:opened` and `popup:closed`.
+ * `popup:opened` and `popup:closed`. The popup shows the slot's own
+ * elements (#66; popup-content.test.ts covers that in a real LiveView).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
@@ -30,11 +31,15 @@ function mount(config: Record<string, unknown> = base, html = 'Hello'): MountedH
   return mountHook(PopupHook, config, slot(html));
 }
 
-/** Re-render the slot with `html` and the config with `config`, then run `updated()`. */
+/** Re-render the config with `config` and the slot with `html`, as LiveView patches them. */
 function rerender(m: MountedHook, config: Record<string, unknown>, html?: string): void {
-  if (html !== undefined) m.el.querySelector('[data-popup-content]')!.innerHTML = html;
-  m.update(config);
+  m.update(config, (el) => {
+    if (html !== undefined) el.querySelector('[data-popup-content]')!.innerHTML = html;
+  });
 }
+
+/** What `popup` shows: the HTML of the slot element in it, while it is on the map (#66). */
+const shownHTML = (popup: Popup) => popup.getElement()?.querySelector('[data-popup-content]')?.innerHTML;
 
 const pushes = (m: MountedHook) => m.hook.pushEvent.mock.calls.map(([name]: [string]) => name);
 const latest = () => Popup.instances[Popup.instances.length - 1];
@@ -95,17 +100,28 @@ describe('after mount, the popup follows its config', () => {
     expect(Popup.instances[0].isOpen()).toBe(true);
   });
 
-  it('shows new slot content, and leaves unchanged content alone', () => {
+  it('shows the slot element itself, with the content LiveView patched into it (#66)', () => {
     const m = mount();
     const popup = Popup.instances[0];
-    expect(popup.html).toBe('Hello');
+    const slotEl = document.getElementById('tip-content')!;
+    expect(shownHTML(popup)).toBe('Hello');
+    expect(popup.getElement()!.contains(slotEl)).toBe(true);
 
     rerender(m, { ...base, lngLat: [3, 4] });
-    expect(popup.setHTML).toHaveBeenCalledTimes(1);
-
     rerender(m, base, '<b>Bye</b>');
-    expect(popup.html).toBe('<b>Bye</b>');
-    expect(popup.setHTML).toHaveBeenCalledTimes(2);
+
+    expect(shownHTML(popup)).toBe('<b>Bye</b>');
+    expect(document.getElementById('tip-content')).toBe(slotEl);
+    expect(document.querySelectorAll('[data-popup-content]')).toHaveLength(1);
+    expect(popup.setDOMContent).toHaveBeenCalledTimes(1);
+    expect(popup.setHTML).not.toHaveBeenCalled();
+  });
+
+  it('keeps the slot in the popup element while closed', () => {
+    const m = mount({ ...base, open: false });
+
+    expect(m.el.querySelector('#tip-content')).not.toBeNull();
+    expect(Popup.instances[0].getElement()).toBeUndefined();
   });
 
   it('closes and opens with `open`, pushing popup:closed and popup:opened', () => {
@@ -180,7 +196,7 @@ describe('after mount, the popup follows its config', () => {
     expect(Popup.instances).toHaveLength(2);
     const second = Popup.instances[1];
     expect(second.options[option]).toBe(value);
-    expect(second.html).toBe('Changed');
+    expect(shownHTML(second)).toBe('Changed');
     expect(second.lngLat).toEqual([1, 2]);
     expect(first.isOpen()).toBe(false);
     expect(second.isOpen()).toBe(true);
@@ -224,7 +240,7 @@ describe('the map', () => {
     expect(popup.isOpen()).toBe(true);
     expect(popup.map).toBe(lateMap);
     expect(popup.lngLat).toEqual([3, 4]);
-    expect(popup.html).toBe('Later');
+    expect(shownHTML(popup)).toBe('Later');
     expect(pushes(m)).toEqual([]);
   });
 
@@ -241,7 +257,8 @@ describe('the map', () => {
     const config = (lngLat: number[]) => JSON.stringify({ ...base, mapId: 'tpl', lngLat });
     const html = (lngLat: number[], content: string) =>
       `<div id="tip" phx-hook="PopupHook" data-config='${config(lngLat)}'>${slot(content)}</div>` +
-      '<div id="tpl" phx-hook="MapHook"></div>';
+      // As `<.map>` renders it: LiveView leaves MapLibre's DOM, popups included, alone.
+      '<div id="tpl" phx-hook="MapHook" phx-update="ignore"></div>';
     const view = renderLiveView(html([1, 2], 'Hello'));
 
     const popup = Popup.instances[0];
@@ -250,7 +267,7 @@ describe('the map', () => {
 
     view.render(html([3, 4], 'Moved'));
     expect(popup.lngLat).toEqual([3, 4]);
-    expect(popup.html).toBe('Moved');
+    expect(shownHTML(popup)).toBe('Moved');
   });
 
   it('a basemap switch leaves the popup open, and changes during it apply at once', () => {
@@ -260,7 +277,7 @@ describe('the map', () => {
     changeStyle(map as never, 'https://example.com/style.json');
     rerender(m, { ...base, lngLat: [3, 4] }, 'During');
     expect(popup.lngLat).toEqual([3, 4]);
-    expect(popup.html).toBe('During');
+    expect(shownHTML(popup)).toBe('During');
 
     map.respondToStyleRequest();
     expect(popup.isOpen()).toBe(true);
@@ -278,6 +295,41 @@ describe('destroyed()', () => {
     expect(popup.isOpen()).toBe(false);
     expect(popup.listenerCount('open') + popup.listenerCount('close')).toBe(0);
     expect(pushes(m)).toEqual([]);
+  });
+
+  it('brings the slot back into the element, which is all that is left of the popup (#66)', () => {
+    const m = mount();
+    const slotEl = document.getElementById('tip-content')!;
+
+    m.hook.destroyed();
+
+    expect(m.el.contains(slotEl)).toBe(true);
+    expect(m.el.querySelector('maplibrex-popup-placeholder')).toBeNull();
+    expect(map.getContainer().querySelector('.maplibregl-popup')).toBeNull();
+  });
+});
+
+describe('a LiveView patch (#66)', () => {
+  it('finds the slot in the element: beforeUpdate brings it home, updated shows it again', () => {
+    const m = mount();
+    const slotEl = document.getElementById('tip-content')!;
+
+    m.hook.beforeUpdate();
+    expect(m.el.contains(slotEl)).toBe(true);
+
+    m.hook.updated();
+    expect(Popup.instances[0].getElement()!.contains(slotEl)).toBe(true);
+    expect(m.el.querySelector('maplibrex-popup-placeholder')).not.toBeNull();
+  });
+
+  it('a patch that never runs updated() leaves the slot shown again right after', async () => {
+    const m = mount();
+    const slotEl = document.getElementById('tip-content')!;
+
+    m.hook.beforeUpdate();
+    await Promise.resolve();
+
+    expect(Popup.instances[0].getElement()!.contains(slotEl)).toBe(true);
   });
 });
 

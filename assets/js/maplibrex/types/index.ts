@@ -11,6 +11,7 @@ import type { Map } from 'maplibre-gl';
  */
 export interface LiveViewHook {
   mounted(this: HookContext): void;
+  beforeUpdate?(this: HookContext): void;
   updated?(this: HookContext): void;
   destroyed?(this: HookContext): void;
   disconnected?(this: HookContext): void;
