@@ -352,10 +352,11 @@ defmodule MaplibreX.Components.Map do
     the layers, sources and terrain of the map's components come back on the
     new style, and changes to them that arrive while it loads (in the same
     update, say) are applied once it is in place
-  * `min_zoom` - Minimum zoom level. Optional: without it, MapLibre's
-    default, -2. A new value after mount applies at once and, when the map
-    is outside the new range, zooms it into the range (which pushes
-    `map:moved`); no longer giving it restores the default, -2
+  * `min_zoom` - Minimum zoom level. Optional: without it, 0. A new value
+    after mount applies at once and, when the map is outside the new range,
+    zooms it into the range (which pushes `map:moved`); no longer giving it
+    goes back to 0. MapLibre's own default is -2, at which a globe is
+    about 30 pixels wide: give `min_zoom={-2}` for it
   * `max_zoom` - Maximum zoom level. Optional. After mount as `min_zoom`; no
     longer giving it restores MapLibre's default, 22
   * `min_pitch` - Minimum pitch in degrees. Optional. After mount as

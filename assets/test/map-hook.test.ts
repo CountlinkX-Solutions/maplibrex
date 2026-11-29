@@ -281,22 +281,34 @@ describe('MapHook.updated() applies the zoom and pitch limits and max_bounds (#2
     expect(map.getZoom()).toBe(8);
   });
 
+  // [key, setter, getter, a value, the limit of a map without it]. Without
+  // one, a map has the limit it had at mount in 0.2.x: maxZoom 22, minPitch
+  // 0 and maxPitch 60, MapLibre's defaults, and minZoom 0, not MapLibre's
+  // -2, which shrinks a globe to a few pixels and leaves a mercator map's
+  // zoom-out button dead below about -0.5 (#59).
   const LIMITS = [
-    ['minZoom', 'setMinZoom', (map: FakeMap) => map.getMinZoom(), 4, -2],
+    ['minZoom', 'setMinZoom', (map: FakeMap) => map.getMinZoom(), 4, 0],
     ['maxZoom', 'setMaxZoom', (map: FakeMap) => map.getMaxZoom(), 12, 22],
     ['minPitch', 'setMinPitch', (map: FakeMap) => map.getMinPitch(), 10, 0],
     ['maxPitch', 'setMaxPitch', (map: FakeMap) => map.getMaxPitch(), 85, 60]
   ] as const;
 
-  // MapLibre merges the options over its defaults, so a limit passed as
-  // `undefined` is undefined, and its transform makes that 0 for minZoom
-  // where the default is -2: the value the map gets when min_zoom is no
-  // longer given after mount (#59).
-  it.each(LIMITS)('opens a map without %s at MapLibre’s default, the one it gets back after an update', (key, _setter, get, _value, reset) => {
+  it.each(LIMITS)('opens a map without %s with the limit it gets back when the limit goes after mount', (_key, _setter, get, _value, absent) => {
     const { map } = mountMap();
 
-    expect((map as unknown as { options: Record<string, unknown> }).options).not.toHaveProperty(key);
-    expect(get(map)).toBe(reset);
+    expect(get(map)).toBe(absent);
+  });
+
+  it('gives a map with min_zoom -2 that minimum, at mount and after an update, and 0 once it goes (#59)', () => {
+    const { m, map } = mountMap({ minZoom: -2 });
+    expect(map.getMinZoom()).toBe(-2);
+
+    m.update(configFor({ minZoom: 3 }));
+    m.update(configFor({ minZoom: -2 }));
+    expect(map.getMinZoom()).toBe(-2);
+
+    m.update(configFor());
+    expect(map.getMinZoom()).toBe(0);
   });
 
   it.each(LIMITS)('applies a new %s', (key, setter, get, value) => {
@@ -308,13 +320,13 @@ describe('MapHook.updated() applies the zoom and pitch limits and max_bounds (#2
     expect(get(map)).toBe(value);
   });
 
-  it.each(LIMITS)('puts %s back to MapLibre’s default when it is no longer given', (key, setter, get, value, reset) => {
+  it.each(LIMITS)('puts %s back to the limit of a map without it when it is no longer given', (key, setter, get, value, absent) => {
     const { m, map } = mountMap({ [key]: value });
 
     m.update(configFor());
 
-    expect(map[setter]).toHaveBeenCalledWith(null);
-    expect(get(map)).toBe(reset);
+    expect(map[setter]).toHaveBeenCalledTimes(1);
+    expect(get(map)).toBe(absent);
   });
 
   it.each([
