@@ -288,6 +288,17 @@ describe('MapHook.updated() applies the zoom and pitch limits and max_bounds (#2
     ['maxPitch', 'setMaxPitch', (map: FakeMap) => map.getMaxPitch(), 85, 60]
   ] as const;
 
+  // MapLibre merges the options over its defaults, so a limit passed as
+  // `undefined` is undefined, and its transform makes that 0 for minZoom
+  // where the default is -2: the value the map gets when min_zoom is no
+  // longer given after mount (#59).
+  it.each(LIMITS)('opens a map without %s at MapLibre’s default, the one it gets back after an update', (key, _setter, get, _value, reset) => {
+    const { map } = mountMap();
+
+    expect((map as unknown as { options: Record<string, unknown> }).options).not.toHaveProperty(key);
+    expect(get(map)).toBe(reset);
+  });
+
   it.each(LIMITS)('applies a new %s', (key, setter, get, value) => {
     const { m, map } = mountMap();
 
