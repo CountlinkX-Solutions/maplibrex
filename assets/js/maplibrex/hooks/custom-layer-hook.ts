@@ -266,7 +266,9 @@ class CustomLayer {
 
   /** Merge `uniforms`, pushed by the server, over the current ones. */
   push(uniforms: unknown): void {
-    if (typeof uniforms !== 'object' || uniforms === null || Array.isArray(uniforms)) {
+    // A push without uniforms has always been ignored.
+    if (uniforms == null) return;
+    if (typeof uniforms !== 'object' || Array.isArray(uniforms)) {
       console.warn(`[MaplibreX] update_uniforms_${this.config.id} needs a map of uniforms, got:`, uniforms);
       return;
     }
