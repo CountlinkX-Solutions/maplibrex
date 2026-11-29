@@ -12,7 +12,9 @@
  *   `setCoordinates`, `setData`, ...), and otherwise replaces the source (#3);
  * - it puts the source back, as currently desired, after a style change
  *   drops it (#4), which `styledata` reports; in the common case (the source
- *   is on the map) that costs one `getSource` lookup;
+ *   is on the map) that costs one `getSource` lookup. It also adds it to the
+ *   map rendered again under its map id after its map is removed (#82; see
+ *   ManagedItem), with the component's listeners;
  * - `destroy()` removes the source it added, or, while layers still use it,
  *   waits until none does (#18);
  * - while the map hook changes the style (#51), it leaves the map alone: an
@@ -254,6 +256,14 @@ export class ManagedSource extends ManagedItem {
     // An owner on another map (one since replaced under the same id) leaves nothing here.
     if (inherited?.map === map) this.takeOver(map, inherited);
     super.attach(map);
+  }
+
+  /** The map was removed (#82): the component's listeners and the source's state there go with it. */
+  protected mapRemoved(): void {
+    this.detachListeners();
+    // A source with this id on the next map is taken to have the desired specification, as at mount.
+    this.applied = this.desired;
+    this.refused = false;
   }
 
   protected reconcile(): void {

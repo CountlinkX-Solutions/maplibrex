@@ -2,10 +2,17 @@
  * ManagedItem - what ManagedLayer and ManagedSource share: something a
  * component keeps on a map for as long as the component lives
  *
- * An item waits for its map to be registered (`MapManager.whenReady`, #17),
- * then listens for the map events after which it may have to act, and calls
- * its `reconcile()` on each of them. `waitForStyle()` lets it wait for the
- * style to accept sources and layers (`whenStyleReady`, #12).
+ * An item waits for its map to be registered (#17), then listens for the map
+ * events after which it may have to act, and calls its `reconcile()` on each
+ * of them. `waitForStyle()` lets it wait for the style to accept sources and
+ * layers (`whenStyleReady`, #12).
+ *
+ * It follows the map registered under its map id (`followMap`): when that
+ * map is removed, the item drops what it kept for it (`mapRemoved()`, for
+ * the subclass), and starts again on the map registered in its place, the
+ * one an element rendered again under the same id brings (#82), from its
+ * desired state as it is then. `onFirstAdd` and the like still run once per
+ * item: the item is put back, not added anew.
  *
  * `whilePaused()` lets one item change several things on a map at once
  * without the other items reacting to the events those changes fire halfway.
@@ -32,7 +39,7 @@
 
 import type { Map } from 'maplibre-gl';
 
-import { MapManager } from './map-manager';
+import { MapManager, followMap } from './map-manager';
 import { afterStyleChange } from './style-change';
 import { whenStyleReady } from './style-ready';
 
@@ -94,10 +101,10 @@ export function isEqual(a: unknown, b: unknown): boolean {
 }
 
 export abstract class ManagedItem {
-  /** The map, once it is registered. */
+  /** The map, while one is registered under the map id. */
   protected map?: Map;
   protected destroyed = false;
-  private cancelMapWait: () => void = () => {};
+  private stopFollowing: () => void = () => {};
   private cancelStyleWait?: () => void;
   /** Cancels the wait for a style change to settle, while the item waits for one. */
   private cancelSettleWait?: () => void;
@@ -118,13 +125,41 @@ export abstract class ManagedItem {
   ) {}
 
   /**
-   * Start waiting for the map. Called by the subclass constructor once its
+   * Start following the map. Called by the subclass constructor once its
    * own fields are set: `attach()`, and so `reconcile()`, runs right away when
    * the map is already registered.
    */
   protected start(): void {
-    this.cancelMapWait = MapManager.whenReady(this.mapId, (map) => this.attach(map));
+    this.stopFollowing = followMap(this.mapId, (map) => {
+      this.attach(map);
+      // Stopped (`cancelWaits`), the item leaves the map to its own `destroy()`.
+      return (mapRemoved) => {
+        if (mapRemoved) this.leave(map);
+      };
+    });
   }
+
+  /** `map` was removed: forget it and what the item kept for it, until the next map. */
+  private leave(map: Map): void {
+    for (const [type, listener] of this.mapListeners) map.off(type as never, listener);
+    this.mapListeners = [];
+    this.cancelStyleWait?.();
+    this.cancelStyleWait = undefined;
+    this.cancelSettleWait?.();
+    this.cancelSettleWait = undefined;
+    // The next map gets the desired state, the held change's included.
+    this.heldChange = undefined;
+    this.mapRemoved(map);
+    this.map = undefined;
+  }
+
+  /**
+   * The item's map, still `this.map`, was removed, with its style: drop what
+   * the item kept for that map (listeners on it, state of what is on it), so
+   * that the next map starts from the desired state. Nothing to undo on the
+   * map itself. For subclasses; nothing here.
+   */
+  protected mapRemoved(_map: Map): void {}
 
   protected attach(map: Map): void {
     this.map = map;
@@ -150,9 +185,13 @@ export abstract class ManagedItem {
     return true;
   }
 
-  /** Cancel the waits for the map, for its style and for a style change, and drop the change that waits. */
+  /**
+   * Stop following the map (from here on, the item stays on the map it has,
+   * if any, for the subclass to finish with), cancel the waits for its style
+   * and for a style change, and drop the change that waits.
+   */
   protected cancelWaits(): void {
-    this.cancelMapWait();
+    this.stopFollowing();
     this.cancelStyleWait?.();
     this.cancelStyleWait = undefined;
     this.cancelSettleWait?.();
@@ -219,9 +258,9 @@ export abstract class ManagedItem {
     change?.();
   }
 
-  /** Whether `map` is still the registered map: its own hook removes it first when it goes. */
+  /** Whether `map` is still the registered map: its own hook unregisters it before removing it. */
   protected isRegistered(map: Map): boolean {
-    return MapManager.has(this.mapId) && MapManager.get(this.mapId) === map;
+    return MapManager.isRegistered(this.mapId, map);
   }
 
   /** Whether this item added `object`, its layer or source as MapLibre holds it now. */

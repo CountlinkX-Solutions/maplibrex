@@ -632,6 +632,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MapManager.unregister(mapId, map)` takes the map as an optional second
   argument, for that check, and `MapManager.isRegistered(mapId, map)` is
   new.
+- Layers, sources and terrain were not added to a `<.map>` rendered again
+  under the same id while their components stayed on the page ([#82]): a
+  map behind `:if` turned off and on, or an element LiveView replaced,
+  came back with its style only. They waited for their map once, at mount,
+  and stayed with the map that was removed. Now every layer and source
+  component (`geojson_layer` and `custom_layer` included), `terrain` and
+  the terrain of a `terrain_control` follow the map registered under their
+  `map_id`: they are put on the new map as they are rendered then, with
+  their click and hover events and the source events, which no longer
+  come from the removed map. `layer:added`, `source:added`,
+  `layer:source_loaded` and `terrain:enabled` are not pushed again for the
+  new map, as for a style change that puts them back, and the removed map
+  pushes no `layer:removed`, `source:removed` or `terrain:disabled`.
 
 ### Documentation
 

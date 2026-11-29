@@ -38,8 +38,40 @@ const NAVIGATION = component('nav', 'NavigationControlHook', {
   visualizePitch: false
 });
 
+const SOURCE = component('places', 'VectorTileSourceHook', { id: 'places', url: 'https://tiles.example.com/places.json' });
+
+const circles = (radius: number) =>
+  component('points', 'CircleLayerHook', {
+    id: 'points',
+    sourceId: 'places',
+    sourceLayer: 'place',
+    paint: { 'circle-radius': radius },
+    layout: {}
+  });
+
+const DOTS = component('dots', 'GeoJSONLayerHook', {
+  id: 'dots',
+  source: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+  layer: { id: 'dots', type: 'circle', source: 'dots-source', paint: { 'circle-color': '#e11d48' } }
+});
+
+const DEM = component('dem', 'RasterDEMSourceHook', { id: 'dem', url: 'https://tiles.example.com/dem.json' });
+const TERRAIN = component('terrain', 'TerrainHook', { sourceId: 'dem', exaggeration: 1.5 });
+
+/** An animated custom layer: it asks its map for continuous repaint. */
+const SWIRL = component('swirl', 'CustomLayerHook', {
+  id: 'swirl',
+  type: 'particle_system',
+  preset: 'ocean_currents',
+  uniforms: { u_time: 0 }
+});
+
 /** The map registered under `m`. */
 const registered = () => MapManager.get('m') as unknown as FakeMap;
+
+/** The names of the events pushed so far that start with `prefix`. */
+const pushedNames = (lv: LiveViewHarness, prefix: string) =>
+  lv.pushes.map(([name]) => name).filter((name) => name.startsWith(prefix));
 
 /** The two ways LiveView renders the map again: each takes the page from `mapElement() + rest` to a new map. */
 const RECREATIONS: [string, (lv: LiveViewHarness, rest: string) => void][] = [
@@ -85,5 +117,89 @@ describe.each(RECREATIONS)('a map rendered again under its id, by %s (#82)', (_n
 
     expect(registered()).not.toBe(first);
     expect(registered().controlPositions['top-left'].querySelectorAll('.maplibregl-ctrl-zoom-in')).toHaveLength(1);
+  });
+
+  it('gets the sources and layers of the components that outlived the old one, as they are rendered now', () => {
+    const lv = renderLiveView(mapElement() + SOURCE + circles(6) + DOTS, { realMapHook: true });
+    const first = registered();
+    expect(first.getLayer('points')).toMatchObject({ paint: { 'circle-radius': 6 } });
+
+    // The layer's paint changes in the same re-render, or while there is no map.
+    recreate(lv, SOURCE + circles(9) + DOTS);
+
+    const map = registered();
+    expect(map).not.toBe(first);
+    expect(map.getSource('places')).toBeDefined();
+    expect(map.getLayer('points')).toMatchObject({ type: 'circle', source: 'places', paint: { 'circle-radius': 9 } });
+    expect(map.getSource('dots-source')).toBeDefined();
+    expect(map.getLayer('dots')).toMatchObject({ type: 'circle', source: 'dots-source' });
+    // Each component pushed its first add once, as before.
+    expect(pushedNames(lv, 'layer:added')).toHaveLength(1);
+    expect(pushedNames(lv, 'source:added')).toHaveLength(1);
+    expect(pushedNames(lv, 'source:removed')).toEqual([]);
+  });
+
+  it('keeps a layer’s feature events and a source’s events, now from the new map only', () => {
+    const lv = renderLiveView(mapElement() + SOURCE + circles(6), { realMapHook: true });
+    const first = registered();
+
+    recreate(lv, SOURCE + circles(6));
+    const map = registered();
+    lv.pushes.splice(0);
+    const feature = { id: 1, properties: {} };
+    first.emit('click', 'points', { features: [feature] });
+    first.emit('sourcedata', { sourceId: 'places', dataType: 'source' });
+    expect(lv.pushes).toEqual([]);
+
+    map.emit('click', 'points', { features: [feature], lngLat: { lng: 0, lat: 0 } });
+    map.emit('sourcedata', { sourceId: 'places', dataType: 'source' });
+
+    expect(pushedNames(lv, 'layer:feature_clicked')).toHaveLength(1);
+    expect(pushedNames(lv, 'source:data')).toHaveLength(1);
+    expect(first.listenerKeys().filter((key) => key.endsWith(':points'))).toEqual([]);
+  });
+
+  it('gets the terrain of the component that outlived the old one, pushing no second terrain:enabled', () => {
+    const lv = renderLiveView(mapElement() + DEM + TERRAIN, { realMapHook: true });
+    const first = registered();
+    expect(first.getTerrain()).toMatchObject({ source: 'dem', exaggeration: 1.5 });
+
+    recreate(lv, DEM + TERRAIN);
+
+    expect(registered()).not.toBe(first);
+    expect(registered().getTerrain()).toMatchObject({ source: 'dem', exaggeration: 1.5 });
+    expect(pushedNames(lv, 'terrain:')).toEqual(['terrain:enabled']);
+  });
+
+  it('gets a terrain control switched on, which sets its terrain there, and a <.terrain> standing by for it', () => {
+    const control = component('relief', 'TerrainControlHook', {
+      id: 'relief',
+      position: 'top-left',
+      terrainSourceId: 'dem',
+      exaggeration: 2,
+      enabled: true
+    });
+    const lv = renderLiveView(mapElement() + DEM + TERRAIN + control, { realMapHook: true });
+    const first = registered();
+    expect(first.getTerrain()).toMatchObject({ source: 'dem', exaggeration: 2 });
+
+    recreate(lv, DEM + TERRAIN + control);
+
+    const map = registered();
+    expect(map).not.toBe(first);
+    expect(map.controlPositions['top-left'].children).toHaveLength(1);
+    expect(map.getTerrain()).toMatchObject({ source: 'dem', exaggeration: 2 });
+  });
+
+  it('gets the custom layer that outlived the old one, animating there', () => {
+    const lv = renderLiveView(mapElement() + SWIRL, { realMapHook: true });
+    const first = registered();
+    expect(first.getLayer('swirl')).toBeDefined();
+
+    recreate(lv, SWIRL);
+
+    expect(registered()).not.toBe(first);
+    expect(registered().getLayer('swirl')).toBeDefined();
+    expect(registered().repaint).toBe(true);
   });
 });

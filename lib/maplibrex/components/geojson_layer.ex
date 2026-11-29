@@ -147,7 +147,8 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   * `layer:feature_mouseenter` - Fired when mouse enters a feature
   * `layer:feature_mouseleave` - Fired when mouse leaves a feature
   * `layer:source_loaded` - Fired once, with `sourceId`, the first time the
-    layer's own source has loaded
+    layer's own source has loaded (not again on a map rendered again with
+    the same id)
 
   Every event identifies the layer with `"layer_id"`, the same key the other
   layer components use. `"layerId"` carries the same value and is kept for
