@@ -137,6 +137,8 @@ export interface ManagedControlOptions {
   label: string;
   /** The corner for a config without a valid `position`. */
   defaultPosition: ControlPosition;
+  /** Whether the control starts on the map; `true` unless given. See `setShown`. */
+  shown?: boolean;
 }
 
 /** The managed controls on each map, for the corner order. */
@@ -149,6 +151,8 @@ export class ManagedControl<C extends ManagedControlConfig, K extends IControl> 
   private stopListening?: () => void;
   private readonly stopFollowing: () => void;
   private destroyed = false;
+  /** Whether the control is wanted on the map; see `setShown`. */
+  private shown: boolean;
 
   /**
    * Start keeping the control `config` describes on map `config.mapId`.
@@ -163,6 +167,7 @@ export class ManagedControl<C extends ManagedControlConfig, K extends IControl> 
     private readonly options: ManagedControlOptions
   ) {
     this.config = config;
+    this.shown = options.shown ?? true;
     this.stopFollowing = followMap(config.mapId, (map) => this.attach(map));
   }
 
@@ -188,7 +193,7 @@ export class ManagedControl<C extends ManagedControlConfig, K extends IControl> 
     this.config = config;
     const map = this.map;
     const slot = this.slot;
-    if (!map) return;
+    if (!map || !this.shown) return;
     if (!slot) {
       // The control could not be added with the config before.
       this.add(map);
@@ -206,6 +211,23 @@ export class ManagedControl<C extends ManagedControlConfig, K extends IControl> 
     this.behaviour.update?.(slot.control, config, prev);
   }
 
+  /**
+   * Put the control on the map, or take it off and keep it off, while the
+   * component keeps following the map and its config: a control shown again
+   * is a new one, with the config as it is then, in its place.
+   */
+  setShown(shown: boolean): void {
+    if (this.destroyed || shown === this.shown) return;
+    this.shown = shown;
+    const map = this.map;
+    if (!map) return;
+    if (shown) {
+      this.add(map);
+    } else {
+      this.remove(map);
+    }
+  }
+
   /** Take the control off the map and stop following it. Idempotent. */
   destroy(): void {
     if (this.destroyed) return;
@@ -221,7 +243,7 @@ export class ManagedControl<C extends ManagedControlConfig, K extends IControl> 
       managedOn.set(map, managed);
     }
     managed.add(this);
-    this.add(map);
+    if (this.shown) this.add(map);
 
     return (mapRemoved) => {
       if (mapRemoved) {

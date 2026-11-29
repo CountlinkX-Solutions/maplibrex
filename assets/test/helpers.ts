@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import { Socket } from 'phoenix';
 import { LiveSocket } from 'phoenix_live_view';
 import { MapManager } from '../js/maplibrex/core/map-manager';
+import { Attribution } from '../js/maplibrex/core/attribution';
 import { MapHooks } from '../js/maplibrex';
 import { FakeMap, type FakeMapOptions, resetMocks } from './mocks/maplibre-gl';
 
@@ -279,6 +280,7 @@ export function mountHook(
 export function resetEnvironment(): void {
   boundListeners.splice(0).forEach(([type, listener, options]) => window.removeEventListener(type, listener, options));
   MapManager.clear();
+  Attribution.clear();
   resetMocks();
   document.body.innerHTML = '';
 }

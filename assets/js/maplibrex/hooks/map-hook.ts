@@ -16,6 +16,7 @@ import { announceStyleChanges, changeStyle } from '../core/style-change';
 import { InitialFlight } from '../core/initial-flight';
 import { MapProjection } from '../core/map-projection';
 import { Curtain } from '../core/curtain';
+import { Attribution } from '../core/attribution';
 
 import { logger } from '../core/logger';
 
@@ -30,8 +31,10 @@ interface MapHookState {
   rawConfig: string;
   /** Whether the `data-config` last checked by `styleChangeComing` carries a new style. */
   checked?: { rawConfig: string; newStyle: boolean };
-  /** The attribution control the hook added, while `attributionControl` is on. */
+  /** The attribution control the hook added, while it is shown. */
   attribution?: maplibregl.AttributionControl;
+  /** Withdraws the map's own attribution control, offered while `attributionControl` is on (#58). */
+  withdrawAttribution?: () => void;
   /** The opening flight of a map with `fly` (#56), once the map is created. */
   flight?: InitialFlight;
   /** Puts the config's `projection` on the map, and on every new style (#68). */
@@ -146,17 +149,31 @@ function setInteractive(map: maplibregl.Map, interactive: boolean): void {
 }
 
 /**
- * Add or remove the attribution control (#26). The hook adds its own instead
- * of MapLibre's, which MapLibre does not expose, so that it can remove it;
- * `{}` gives it the options MapLibre's had. There is never more than one.
+ * Offer or withdraw the map's own attribution control (#26). The hook adds
+ * its own instead of MapLibre's, which MapLibre does not expose, so that it
+ * can remove it; `{}` gives it the options MapLibre's had. An
+ * `<.attribution_control>` on the map takes its place while it is there, so
+ * that the map shows one attribution control (#58; see core/attribution.ts).
  */
-function setAttribution(state: MapHookState, show: boolean): void {
-  if (show && !state.attribution) {
-    state.attribution = new maplibregl.AttributionControl({});
-    state.map.addControl(state.attribution);
-  } else if (!show && state.attribution) {
-    state.map.removeControl(state.attribution);
-    state.attribution = undefined;
+function setAttribution(state: MapHookState, mapId: string, offered: boolean): void {
+  if (offered && !state.withdrawAttribution) {
+    state.withdrawAttribution = Attribution.offerOwn(mapId, {
+      label: `the attribution control of map "${mapId}"`,
+      show: () => {
+        if (state.attribution) return;
+        state.attribution = new maplibregl.AttributionControl({});
+        state.map.addControl(state.attribution);
+      },
+      hide: () => {
+        if (!state.attribution) return;
+        state.map.removeControl(state.attribution);
+        state.attribution = undefined;
+      }
+    });
+  } else if (!offered && state.withdrawAttribution) {
+    const withdraw = state.withdrawAttribution;
+    state.withdrawAttribution = undefined;
+    withdraw();
   }
 }
 
@@ -291,7 +308,7 @@ export const MapHook: LiveViewHook = {
       const state: MapHookState = { map, dispatcher, config, rawConfig: configStr, flight, curtain };
       (this as any)._maplibrex = state;
       announceStyleChanges(map, () => styleChangeComing(el, state));
-      setAttribution(state, config.attributionControl !== false);
+      setAttribution(state, mapId, config.attributionControl !== false);
       // The projection the config asks for goes on once the style accepts it,
       // which is before the first idle, so before an opening flight, and back
       // on each new style. MapLibre fires no move event for it, so the flight
@@ -429,7 +446,7 @@ export const MapHook: LiveViewHook = {
           if (interactive !== (oldConfig.interactive !== false)) setInteractive(state.map, interactive);
         },
         () => {
-          if (attribution !== (oldConfig.attributionControl !== false)) setAttribution(state, attribution);
+          if (attribution !== (oldConfig.attributionControl !== false)) setAttribution(state, newConfig.id, attribution);
         }
       ];
       for (const step of steps) {
@@ -457,6 +474,9 @@ export const MapHook: LiveViewHook = {
       state.flight?.end();
       state.projection?.destroy();
       state.curtain?.destroy();
+      // An <.attribution_control> waiting for the map's own to go has
+      // nothing left to wait for.
+      setAttribution(state, mapId, false);
 
       // Tear down the event dispatcher
       state.dispatcher.cleanup();
