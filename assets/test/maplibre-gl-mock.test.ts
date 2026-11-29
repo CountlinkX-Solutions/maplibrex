@@ -499,10 +499,74 @@ describe('FakeMap setStyle', () => {
     expect(fired).toEqual([]);
   });
 
-  it('treats a style URL as a style with no sources or layers', () => {
+  // MapLibre's `_diffStyle` fetches a style URL before it diffs to it; the
+  // current style stays, and accepts changes, until the response arrives.
+  it('fetches a style URL first: the current style stays until respondToStyleRequest() diffs to it', () => {
+    const map = mapWithRuntimeContent();
+    const fired = recordEvents(map, ['styledataloading', 'styledata']);
+
+    map.setStyle('https://example.com/style.json');
+
+    expect(map.getLayersOrder()).toEqual(['water', 'roads', 'points']);
+    expect(fired).toEqual([]);
+    expect(() => map.setPaintProperty('points', 'circle-radius', 4)).not.toThrow();
+
+    map.respondToStyleRequest(basemap);
+
+    expect(map.getStyle()).toEqual(basemap);
+    expect(fired).toEqual(['styledata']);
+  });
+
+  it('treats a fetched style URL without a given document as a style with no sources or layers', () => {
     const map = mapWithRuntimeContent();
 
     map.setStyle('https://example.com/style.json');
+    map.respondToStyleRequest();
+
+    expect(map.getStyle()).toEqual({ version: 8, sources: {}, layers: [] });
+  });
+
+  it('drops the style URL request still in flight when setStyle is called again, as MapLibre aborts it', () => {
+    const map = mapWithRuntimeContent();
+
+    map.setStyle('https://example.com/a.json');
+    map.setStyle(basemap);
+
+    expect(map.getStyle()).toEqual(basemap);
+    expect(() => map.respondToStyleRequest()).toThrow('no style URL is being fetched');
+  });
+
+  it('fires an error event and keeps the current style when the style URL request fails', () => {
+    const map = mapWithRuntimeContent();
+    const errors: string[] = [];
+    map.on('error', (e: { error: Error }) => errors.push(e.error.message));
+
+    map.setStyle('https://example.com/style.json');
+    map.failStyleRequest('Failed to fetch');
+
+    expect(errors).toEqual(['Failed to fetch']);
+    expect(map.getLayersOrder()).toEqual(['water', 'roads', 'points']);
+    expect(() => map.respondToStyleRequest()).toThrow('no style URL is being fetched');
+  });
+
+  it('rebuilds from scratch when the fetched style would change the terrain', () => {
+    const map = mapWithRuntimeTerrain();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    map.setStyle('https://example.com/style.json');
+    expect(map.getTerrain()).toEqual({ source: 'dem' });
+    map.respondToStyleRequest(basemap);
+
+    expect(map.getStyle()).toBeUndefined();
+    map.finishStyleLoad();
+    expect(map.getStyle()).toEqual(basemap);
+    expect(map.getTerrain()).toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  // Not fetched: the URL is the map's first style, which the constructor loads.
+  it('loads a style URL given to the constructor as a style with no sources or layers', () => {
+    const map = new MapLibreMap({ container: document.createElement('div'), style: 'https://example.com/style.json' });
 
     expect(map.getStyle()).toEqual({ version: 8, sources: {}, layers: [] });
   });
@@ -721,6 +785,106 @@ describe('FakeMap setStyle', () => {
       expect(map.getStyle()).toEqual(next);
       vi.restoreAllMocks();
     });
+  });
+});
+
+describe('FakeMap styleLog', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetEnvironment();
+  });
+
+  const DEM = { type: 'raster-dem', url: 'dem.json' };
+
+  it('lists the layer, source and terrain calls made on the map, in order', () => {
+    const map = new FakeMap();
+
+    map.addSource('dem', DEM);
+    map.addLayer({ id: 'shade', type: 'hillshade', source: 'dem' });
+    map.setPaintProperty('shade', 'hillshade-exaggeration', 0.8);
+    map.setLayoutProperty('shade', 'visibility', 'none');
+    map.setFilter('shade', null);
+    map.setLayerZoomRange('shade', 2, 12);
+    map.moveLayer('shade');
+    map.setTerrain({ source: 'dem' });
+    map.setTerrain(null);
+    map.removeLayer('shade');
+    map.removeSource('dem');
+
+    expect(map.styleLog).toEqual([
+      'addSource dem',
+      'addLayer shade',
+      'setPaintProperty shade',
+      'setLayoutProperty shade',
+      'setFilter shade',
+      'setLayerZoomRange shade',
+      'moveLayer shade',
+      'setTerrain dem',
+      'setTerrain null',
+      'removeLayer shade',
+      'removeSource dem'
+    ]);
+  });
+
+  it('lists a call even when MapLibre refuses it', () => {
+    const map = new FakeMap(undefined, { loaded: false });
+
+    expect(() => map.setPaintProperty('shade', 'hillshade-exaggeration', 0.8)).toThrow(NOT_LOADED);
+
+    expect(map.styleLog).toEqual(['setPaintProperty shade']);
+  });
+
+  it('marks a diffed style ready at once, before the styledata that follows it', () => {
+    const map = new FakeMap();
+    map.on('styledata', () => map.addSource('dem', DEM));
+
+    map.setStyle({ version: 8, sources: {}, layers: [{ id: 'bg', type: 'background' }] });
+
+    expect(map.styleLog).toEqual(['setStyle', 'ready', 'addSource dem']);
+  });
+
+  it('marks a style ready even when the diff changes nothing', () => {
+    const map = new FakeMap();
+
+    map.setStyle({ version: 8, sources: {}, layers: [] });
+
+    expect(map.styleLog).toEqual(['setStyle', 'ready']);
+  });
+
+  it('marks a fetched style URL ready only once the response is diffed in', () => {
+    const map = new FakeMap();
+
+    map.setStyle('https://example.com/style.json');
+    map.addSource('dem', DEM);
+    map.respondToStyleRequest();
+
+    expect(map.styleLog).toEqual(['setStyle', 'addSource dem', 'ready']);
+  });
+
+  it('marks a rebuilt style ready only once it has loaded, and not the initial load', () => {
+    const map = new FakeMap(undefined, { loaded: false });
+    map.finishStyleLoad();
+    map.addSource('dem', DEM);
+    map.setTerrain({ source: 'dem' });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    map.styleLog.length = 0;
+
+    // The terrain makes the diff fail: MapLibre rebuilds the style.
+    map.setStyle({ version: 8, sources: {}, layers: [] });
+    expect(() => map.addSource('dem', DEM)).toThrow(NOT_LOADED);
+    map.finishStyleLoad();
+
+    expect(map.styleLog).toEqual(['setStyle', 'addSource dem', 'ready']);
+  });
+
+  it('marks one ready for a style change that replaced another still in progress', () => {
+    const map = new FakeMap();
+
+    map.setStyle('https://example.com/a.json');
+    map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+    map.finishStyleLoad();
+
+    expect(map.styleLog).toEqual(['setStyle', 'setStyle', 'ready']);
   });
 });
 
