@@ -26,9 +26,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changes before or during the flight wins, and the map goes there at once.
   The map's own `map:moved`, rendered back by the LiveView, does not cut
   it. It ends with one `map:moved` where the map lands; there is no new
-  event. `fly` is read at mount only, and the projection is left to the
-  style (the flight looks best on a globe). Off by default: a map without
-  `fly` renders and behaves exactly as before.
+  event. `fly` is read at mount only, and leaves the projection alone (the
+  flight looks best on a globe: see `projection` below). Off by default: a
+  map without `fly` renders and behaves exactly as before.
+- A `projection` attribute for `<.map>` ([#68]), so that a map can be a
+  globe with any basemap: `<.map projection="globe" />`. It takes the name
+  of one of MapLibre's projections, as a string or an atom (`"globe"`,
+  `"mercator"`, `"vertical-perspective"`; names are not checked, MapLibre
+  warns about one it does not know and draws mercator), or a map, passed
+  to MapLibre as its projection specification, for an expression. The map
+  sets it with `map.setProjection` once its style has loaded, and again on
+  every new style (a new `style`, `set_style/2`, `map:set_style`), since
+  MapLibre 5 and 6 replace it with the new style's own projection on every
+  style change. It follows the attribute after mount; without it again,
+  the map goes back to the projection its style declares, or mercator.
+  With `fly`, the projection is in place before the flight starts. Any
+  other value raises an `ArgumentError`. Without `projection` (or with
+  `nil` or `false`) the style decides, exactly as before, and the map makes
+  no projection call.
 
 ### Fixed
 
@@ -602,6 +617,7 @@ First public release.
 [#51]: https://github.com/CountlinkX-Solutions/maplibrex/issues/51
 [#56]: https://github.com/CountlinkX-Solutions/maplibrex/issues/56
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67
+[#68]: https://github.com/CountlinkX-Solutions/maplibrex/issues/68
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0

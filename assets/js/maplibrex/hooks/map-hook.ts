@@ -14,6 +14,7 @@ import { isEqual } from '../core/managed-item';
 import { CAMERA_FIELDS, type CameraField, cameraOf, sameCameraValue } from '../core/camera-reports';
 import { announceStyleChanges, changeStyle } from '../core/style-change';
 import { InitialFlight } from '../core/initial-flight';
+import { MapProjection } from '../core/map-projection';
 
 import { logger } from '../core/logger';
 
@@ -32,6 +33,8 @@ interface MapHookState {
   attribution?: maplibregl.AttributionControl;
   /** The opening flight of a map with `fly` (#56), once the map is created. */
   flight?: InitialFlight;
+  /** Puts the config's `projection` on the map, and on every new style (#68). */
+  projection?: MapProjection;
   cleanup?: () => void;
 }
 
@@ -281,6 +284,11 @@ export const MapHook: LiveViewHook = {
       (this as any)._maplibrex = state;
       announceStyleChanges(map, () => styleChangeComing(el, state));
       setAttribution(state, config.attributionControl !== false);
+      // The projection the config asks for goes on once the style accepts it,
+      // which is before the first idle, so before an opening flight, and back
+      // on each new style. MapLibre fires no move event for it, so the flight
+      // does not take it for a move (#68).
+      state.projection = new MapProjection(map, mapId, () => state.config.projection);
 
       // A camera command, before or during the opening flight, wins over it
       // (#56). These listeners run before the commands' own, below.
@@ -397,6 +405,12 @@ export const MapHook: LiveViewHook = {
         () => {
           if (!isEqual(newConfig.style, oldConfig.style)) changeStyle(state.map, newConfig.style as any);
         },
+        // After the style: a style change there has already asked for the
+        // new projection, which it reads from `state.config` (#68); asking
+        // again sets nothing twice.
+        () => {
+          if (changed(newConfig, oldConfig, 'projection')) state.projection?.update();
+        },
         () => {
           if (interactive !== (oldConfig.interactive !== false)) setInteractive(state.map, interactive);
         },
@@ -423,8 +437,10 @@ export const MapHook: LiveViewHook = {
     try {
       const mapId = state.config.id;
 
-      // No opening flight from now on, and none of its listeners left (#56)
+      // No opening flight from now on, and none of its listeners left (#56),
+      // nor a projection still waiting for the style (#68)
       state.flight?.end();
+      state.projection?.destroy();
 
       // Tear down the event dispatcher
       state.dispatcher.cleanup();
