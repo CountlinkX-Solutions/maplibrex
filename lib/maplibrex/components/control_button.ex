@@ -110,8 +110,12 @@ defmodule MaplibreX.Components.ControlButton do
     value, or new slot content, is shown at once
   * `tooltip` - Tooltip text shown on hover, also the button's accessible
     name. A new value applies at once
-  * `active` - Whether the button is in active state (for styling). Defaults to `false`.
-    The button gets the `maplibregl-ctrl-active` class, which `maplibrex.css`
+  * `active` - Whether the button is in active state, for a button that
+    toggles something. Given (`true` or `false`), it makes the button a
+    toggle button: the `<button>` has `aria-pressed="true"` or
+    `aria-pressed="false"`, as `terrain_control`'s has. Left out (or `nil`),
+    the button is not a toggle and has no `aria-pressed`; it looks inactive.
+    An active button gets the `maplibregl-ctrl-active` class, which `maplibrex.css`
     gives a tinted background, kept while the button is hovered or pressed
     (`--maplibrex-control-active-background` sets it, and
     `--maplibrex-control-active-hover-background` its hover shade). A new
@@ -151,7 +155,8 @@ defmodule MaplibreX.Components.ControlButton do
   - Either `icon` attribute OR slot content should be provided (not both)
   - If both are provided, slot content takes precedence
   - The button integrates with MapLibre's control system
-  - Active state adds visual styling to indicate button state
+  - Active state adds visual styling to indicate button state, and
+    `aria-pressed` for assistive technology
   - Compatible with any icon library (Heroicons, FontAwesome, etc.)
   """
   attr :id, :string, required: true
@@ -159,7 +164,8 @@ defmodule MaplibreX.Components.ControlButton do
   attr :position, :string, default: "top-right"
   attr :icon, :string, default: nil
   attr :tooltip, :string, default: nil
-  attr :active, :boolean, default: false
+  # nil, not false: a button given no `active` is not a toggle.
+  attr :active, :boolean, default: nil
   attr :class, :string, default: ""
   attr :rest, :global
 
@@ -189,12 +195,15 @@ defmodule MaplibreX.Components.ControlButton do
       mapId: assigns.map_id,
       position: assigns.position,
       tooltip: assigns.tooltip,
-      active: assigns.active,
+      active: assigns.active == true,
       hasSlot: has_slot,
       icon: assigns.icon
     }
 
-    assigns = assign(assigns, :config, Jason.encode!(config))
+    assigns =
+      assigns
+      |> assign(:config, Jason.encode!(config))
+      |> assign(:pressed, if(is_boolean(assigns.active), do: to_string(assigns.active)))
 
     ~H"""
     <div
@@ -211,6 +220,7 @@ defmodule MaplibreX.Components.ControlButton do
         class={"maplibregl-ctrl-icon #{@class}"}
         title={@tooltip}
         aria-label={@tooltip}
+        aria-pressed={@pressed}
       >
         <%= if @inner_block != nil && length(@inner_block) > 0 do %>
           <%= render_slot(@inner_block) %>

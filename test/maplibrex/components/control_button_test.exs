@@ -133,6 +133,36 @@ defmodule MaplibreX.Components.ControlButtonTest do
       assert html =~ ~s(&quot;active&quot;:false)
     end
 
+    test "an active button says it is pressed, an inactive one that it is not" do
+      assigns = %{}
+
+      pressed =
+        rendered_to_string(~H"""
+        <.control_button id="on" map_id="test-map" icon="⭐" active={true} />
+        """)
+
+      not_pressed =
+        rendered_to_string(~H"""
+        <.control_button id="off" map_id="test-map" icon="⭐" active={false} />
+        """)
+
+      assert pressed =~ ~r/<button id="on-button"[^>]* aria-pressed="true"/
+      assert not_pressed =~ ~r/<button id="off-button"[^>]* aria-pressed="false"/
+      refute pressed =~ ~r/<div id="on"[^>]* aria-pressed/
+    end
+
+    test "a button without active is not a toggle: no aria-pressed" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.control_button id="plain" map_id="test-map" icon="X" />
+        """)
+
+      refute html =~ "aria-pressed"
+      assert html =~ ~s(&quot;active&quot;:false)
+    end
+
     test "renders with custom class" do
       assigns = %{
         id: "btn",
