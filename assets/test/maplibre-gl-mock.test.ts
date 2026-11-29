@@ -2196,6 +2196,64 @@ describe('FakeMap controls', () => {
       ]);
     });
 
+    it("carries a browser's position and error as maplibre-gl 5 copies them, and neither as 6 does (#91)", async () => {
+      const map = new FakeMap();
+      const control = new GeolocateControl({});
+      map.addControl(control);
+      await settle();
+      const events: any[] = [];
+      control.on('geolocate', (event) => events.push(event));
+      control.on('error', (event) => events.push(event));
+
+      control.locate({ latitude: 1, longitude: 2 }, 5);
+      control.fail(1, 'User denied Geolocation');
+      GeolocateControl.eventData = 'Object.entries';
+      control.locate({ latitude: 1, longitude: 2 }, 5);
+      control.fail(1, 'User denied Geolocation');
+
+      const [position5, error5, position6, error6] = events;
+      expect([position5.type, position5.coords.latitude, position5.coords.longitude, position5.timestamp]).toEqual(['geolocate', 1, 2, 5]);
+      expect(Object.keys(position5.coords)).toEqual([]);
+      expect([error5.type, error5.code, error5.message]).toEqual(['error', 1, 'User denied Geolocation']);
+      expect(position6).toEqual({ type: 'geolocate' });
+      expect(error6).toEqual({ type: 'error' });
+    });
+
+    it('hands positions and errors to its private _onSuccess and _onError, and fires outofmaxbounds outside the max bounds', async () => {
+      const map = new FakeMap();
+      const control = new GeolocateControl({});
+      map.addControl(control);
+      await settle();
+      const fired: string[] = [];
+      for (const type of ['geolocate', 'outofmaxbounds', 'error']) control.on(type, () => fired.push(type));
+      const onSuccess = vi.spyOn(control, '_onSuccess');
+      const onError = vi.spyOn(control, '_onError');
+
+      map.setMaxBounds([[0, 0], [10, 10]]);
+      control.locate({ latitude: 1, longitude: 2 });
+      control.locate({ latitude: 20, longitude: 2 });
+      control.fail(2, 'Position unavailable');
+
+      expect(fired).toEqual(['geolocate', 'outofmaxbounds', 'error']);
+      expect(onSuccess).toHaveBeenCalledTimes(2);
+      expect(onError).toHaveBeenCalledTimes(1);
+    });
+
+    it('without privateCallbacks has no _onSuccess and _onError, and handles positions all the same', async () => {
+      GeolocateControl.privateCallbacks = false;
+      const map = new FakeMap();
+      const control = new GeolocateControl({});
+      map.addControl(control);
+      await settle();
+      const fired: string[] = [];
+      control.on('geolocate', () => fired.push('geolocate'));
+
+      control.locate({ latitude: 1, longitude: 2 });
+
+      expect([control._onSuccess, control._onError]).toEqual([undefined, undefined]);
+      expect(fired).toEqual(['geolocate']);
+    });
+
     it('stops listening to the map when removed', async () => {
       const map = new FakeMap();
       const control = new GeolocateControl({ trackUserLocation: true });
