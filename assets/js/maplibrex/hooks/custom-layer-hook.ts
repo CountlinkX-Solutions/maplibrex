@@ -28,9 +28,11 @@
  * a re-render: they are merged over the current ones and kept until the
  * `uniforms` attribute changes.
  *
- * With `u_time` in its uniforms the layer animates: the map renders every
- * frame (`map.repaint`), and `u_time` is the time since mount, in seconds,
- * whatever value it is given.
+ * With `u_time` in its uniforms the layer animates: `u_time` is the time
+ * since mount, in seconds, whatever value it is given, and the layer asks
+ * for continuous repaint (core/repaint.ts), so the map renders every frame
+ * while at least one animated layer is on it, and goes back to the
+ * `map.repaint` the application had when the last one stops (#81).
  *
  * WebGL resources. A ParticleLayer compiles its program and fills its buffer
  * in `onAdd`, and deletes them in `onRemove`. MapLibre calls neither when it
@@ -48,6 +50,7 @@ import type { CustomLayerConfig, ShaderProgram } from '../types/custom-webgl';
 import { logger } from '../core/logger';
 import { type DesiredLayer, ManagedLayer, isEqual } from '../core/managed-layer';
 import { MapManager } from '../core/map-manager';
+import { requestRepaint } from '../core/repaint';
 import { PARTICLE_SYSTEM_PRESETS } from '../shaders/particle-system';
 import { customWebGLManager } from '../utils/custom-webgl-manager';
 
@@ -236,6 +239,8 @@ class CustomLayer {
   private managed?: ManagedLayer;
   /** The map the layer was last added to. */
   private map?: Map;
+  /** While the layer animates on a map: that map, and the end of its request for continuous repaint (#81). */
+  private repainting?: { map: Map; stop: (mapRemoved?: boolean) => void };
 
   constructor(config: CustomLayerConfig) {
     this.config = config;
@@ -278,11 +283,13 @@ class CustomLayer {
   destroy(): void {
     this.managed?.destroy();
     const map = this.map;
-    if (map && this.isRegistered(map)) {
-      if (animated(this.uniforms)) map.repaint = false;
-      this.layer?.release();
-    } else {
+    const mapRemoved = !map || !this.isRegistered(map);
+    this.repainting?.stop(mapRemoved);
+    this.repainting = undefined;
+    if (mapRemoved) {
       this.layer?.forget();
+    } else {
+      this.layer?.release();
     }
   }
 
@@ -322,18 +329,36 @@ class CustomLayer {
   }
 
   private setUniforms(uniforms: Uniforms): void {
-    const wasAnimated = animated(this.uniforms);
     this.uniforms = uniforms;
     const map = this.map;
     if (!map || !this.isRegistered(map)) return;
-    if (animated(uniforms) !== wasAnimated) map.repaint = animated(uniforms);
+    this.followAnimation(map);
     map.triggerRepaint();
   }
 
   /** The current layer is on `map` (again). */
   private added(map: Map): void {
     this.map = map;
-    if (animated(this.uniforms)) map.repaint = true;
+    this.followAnimation(map);
+  }
+
+  /**
+   * Ask for continuous repaint on `map` while the uniforms animate the layer,
+   * once however often the layer is added again, and stop asking when they
+   * no longer do (#81).
+   */
+  private followAnimation(map: Map): void {
+    if (this.repainting && this.repainting.map !== map) {
+      // A map rendered again under the same id: the one asked is gone.
+      this.repainting.stop(true);
+      this.repainting = undefined;
+    }
+    if (animated(this.uniforms) && !this.repainting) {
+      this.repainting = { map, stop: requestRepaint(map) };
+    } else if (!animated(this.uniforms) && this.repainting) {
+      this.repainting.stop();
+      this.repainting = undefined;
+    }
   }
 
   /** The uniforms for the next frame: `u_time`, when given, is the time since mount. */

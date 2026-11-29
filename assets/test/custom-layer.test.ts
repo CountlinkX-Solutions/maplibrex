@@ -333,6 +333,59 @@ describe('destroyed()', () => {
   });
 });
 
+describe('several animated custom layers on one map (#81)', () => {
+  /** An animated layer `id`: its uniforms have `u_time`. */
+  const animated = (id: string, uniforms: Record<string, unknown> = { u_time: 0, u_point_size: 3 }) => ({
+    ...configFor({ uniforms }),
+    id
+  });
+
+  it('the map keeps repainting while one of them is left, and stops when the last one goes', () => {
+    const map = mapWithBasemap();
+    const a = mountHook(CustomLayerHook, animated('a'));
+    const b = mountHook(CustomLayerHook, animated('b'));
+    expect(map.repaint).toBe(true);
+
+    b.destroy();
+    expect(map.repaint).toBe(true);
+
+    a.destroy();
+    expect(map.repaint).toBe(false);
+  });
+
+  it('one that stops animating leaves the others animating', () => {
+    const map = mapWithBasemap();
+    mountHook(CustomLayerHook, animated('a'));
+    const b = mountHook(CustomLayerHook, animated('b'));
+
+    b.update(animated('b', { u_point_size: 3 }));
+
+    expect(map.repaint).toBe(true);
+  });
+
+  it('a repaint the application turned on stays on when the last animated layer goes', () => {
+    const map = mapWithBasemap();
+    map.repaint = true;
+    const m = mountHook(CustomLayerHook, animated('a'));
+
+    m.destroy();
+
+    expect(map.repaint).toBe(true);
+  });
+
+  it('an animated layer added again after a style rebuild does not ask twice', () => {
+    const map = mapWithBasemap();
+    const m = mountHook(CustomLayerHook, animated('a'));
+    map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+    map.finishStyleLoad();
+    expect(map.getLayer('a')).toBeDefined();
+
+    m.destroy();
+
+    expect(map.repaint).toBe(false);
+  });
+});
+
 describe('custom layers in a LiveView', () => {
   const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const MAP = '<div id="map" phx-hook="MapHook" phx-update="ignore"></div>';
