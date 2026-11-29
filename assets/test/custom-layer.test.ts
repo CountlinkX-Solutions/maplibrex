@@ -18,10 +18,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
-import { CustomLayerHook } from '../js/maplibrex/hooks';
-import { FakeMap } from './mocks/maplibre-gl';
+import { CircleLayerHook, CustomLayerHook, MapHook, VectorTileSourceHook } from '../js/maplibrex/hooks';
+import { FakeMap, type StyleSpec } from './mocks/maplibre-gl';
 import type { FakeProgram } from './mocks/webgl';
-import { mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
+import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
 
 const ID = 'flow';
 const VERTEX =
@@ -344,5 +344,211 @@ describe('custom layers in a LiveView', () => {
     expect(map.getLayer(ID)).toBeUndefined();
     expect(map.gl.livePrograms()).toEqual([]);
     expect(error).not.toHaveBeenCalled();
+  });
+});
+
+describe('a custom layer after a style change (#27)', () => {
+  // Both styles have `labels`; only LIGHT has `land`, only DARK has `water`.
+  // Their `base` sources differ, so a diff removes every layer of LIGHT and
+  // adds DARK's above what is left: MapLibre's diff does not see custom
+  // layers, which stay where they were, under the whole new basemap.
+  const LIGHT_URL = 'https://tiles.example.com/light.json';
+  const DARK_URL = 'https://tiles.example.com/dark.json';
+  const LIGHT: StyleSpec = {
+    version: 8,
+    sources: { base: { type: 'vector', url: 'light-tiles.json' } },
+    layers: [
+      { id: 'land', type: 'fill', source: 'base' },
+      { id: 'labels', type: 'symbol', source: 'base' }
+    ]
+  };
+  const DARK: StyleSpec = {
+    version: 8,
+    sources: { base: { type: 'vector', url: 'dark-tiles.json' } },
+    layers: [
+      { id: 'water', type: 'fill', source: 'base' },
+      { id: 'labels', type: 'symbol', source: 'base' }
+    ]
+  };
+
+  const mapConfig = (style: StyleSpec | string) => ({ id: 'map', center: [0, 0], zoom: 5, style });
+
+  /** The real map hook showing `style`, and the map it made. */
+  function mapShowing(style: StyleSpec | string): { mapHook: MountedHook; map: FakeMap } {
+    const mapHook = mountHook(MapHook, mapConfig(style));
+    return { mapHook, map: MapManager.get('map') as unknown as FakeMap };
+  }
+
+  /** The map hook gets a new `style`, as LiveView re-renders it. */
+  function switchStyle(mapHook: MountedHook, style: StyleSpec | string): void {
+    mapHook.update(mapConfig(style));
+  }
+
+  /** How many times the custom layer was moved. */
+  const moves = (map: FakeMap) => map.moveLayer.mock.calls.filter(([id]: [string]) => id === ID).length;
+
+  it('a style diffed in at once: the layer is back on top', () => {
+    const { mapHook, map } = mapShowing(LIGHT);
+    mountHook(CustomLayerHook, configFor());
+    expect(map.getLayersOrder()).toEqual(['land', 'labels', ID]);
+
+    switchStyle(mapHook, DARK);
+
+    expect(map.getLayersOrder()).toEqual(['water', 'labels', ID]);
+    // The very layer: moved, not added again.
+    expect(map.gl.programs).toHaveLength(1);
+    expect(drawnUniforms(map)).toMatchObject({ u_speed: 1 });
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('a style URL fetched and diffed in: the layer stays in place while it is fetched, then is back on top', () => {
+    const { mapHook, map } = mapShowing(LIGHT);
+    mountHook(CustomLayerHook, configFor());
+
+    switchStyle(mapHook, DARK_URL);
+    expect(map.getLayersOrder()).toEqual(['land', 'labels', ID]);
+    map.respondToStyleRequest(DARK);
+
+    expect(map.getLayersOrder()).toEqual(['water', 'labels', ID]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('with a beforeId the new style has: the layer is back under it', () => {
+    const { mapHook, map } = mapShowing(LIGHT);
+    mountHook(CustomLayerHook, configFor({ beforeId: 'labels' }));
+    expect(map.getLayersOrder()).toEqual(['land', ID, 'labels']);
+
+    switchStyle(mapHook, DARK);
+
+    expect(map.getLayersOrder()).toEqual(['water', ID, 'labels']);
+  });
+
+  it('with a beforeId the new style lacks: on top, with a warning, and under it again with a style that has it', () => {
+    const { mapHook, map } = mapShowing(LIGHT);
+    mountHook(CustomLayerHook, configFor({ beforeId: 'land' }));
+    expect(map.getLayersOrder()).toEqual([ID, 'land', 'labels']);
+
+    switchStyle(mapHook, DARK);
+    expect(map.getLayersOrder()).toEqual(['water', 'labels', ID]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Layer "land" not found for the beforeId of custom layer "flow"'));
+
+    switchStyle(mapHook, LIGHT);
+    expect(map.getLayersOrder()).toEqual([ID, 'land', 'labels']);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('a style rebuilt from scratch: the layer is added again on top, and its earlier program and buffer are deleted', () => {
+    const { mapHook, map } = mapShowing(LIGHT);
+    mountHook(CustomLayerHook, configFor());
+    const [first] = map.gl.programs;
+    // With terrain on, the diff fails and MapLibre rebuilds the style.
+    map.addSource('dem', { type: 'raster-dem', tiles: ['https://dem.example.com/{z}/{x}/{y}.png'] });
+    map.setTerrain({ source: 'dem' });
+
+    switchStyle(mapHook, DARK);
+    expect(map.getLayer(ID)).toBeUndefined();
+    map.finishStyleLoad();
+
+    expect(map.getLayersOrder()).toEqual(['water', 'labels', ID]);
+    expect(map.gl.isDeleted(first)).toBe(true);
+    expect(map.gl.liveBuffers()).toHaveLength(1);
+    expect(drawnUniforms(map)).toMatchObject({ u_speed: 1 });
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('several style changes in a row: the layer is put back once, on the last style', () => {
+    const { mapHook, map } = mapShowing(LIGHT);
+    mountHook(CustomLayerHook, configFor());
+
+    switchStyle(mapHook, DARK_URL);
+    switchStyle(mapHook, LIGHT_URL);
+    map.respondToStyleRequest(DARK);
+
+    expect(map.getLayersOrder()).toEqual(['water', 'labels', ID]);
+    expect(moves(map)).toBe(1);
+
+    switchStyle(mapHook, LIGHT);
+    switchStyle(mapHook, DARK);
+    expect(map.getLayersOrder()).toEqual(['water', 'labels', ID]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['added before it', ['points', ID]],
+    ['added after it', [ID, 'points']]
+  ])('a circle layer %s keeps its place above the new basemap', (_when, order) => {
+    const { mapHook, map } = mapShowing(LIGHT);
+    const mountCircle = () => {
+      mountHook(VectorTileSourceHook, { id: 'places', mapId: 'map', url: 'https://tiles.example.com/places.json' });
+      mountHook(CircleLayerHook, { id: 'points', mapId: 'map', sourceId: 'places', sourceLayer: 'place', paint: {}, layout: {} });
+    };
+    for (const id of order) {
+      if (id === ID) mountHook(CustomLayerHook, configFor());
+      else mountCircle();
+    }
+    expect(map.getLayersOrder()).toEqual(['land', 'labels', ...order]);
+
+    switchStyle(mapHook, DARK);
+    expect(map.getLayersOrder()).toEqual(['water', 'labels', ...order]);
+
+    switchStyle(mapHook, DARK_URL);
+    map.respondToStyleRequest(LIGHT);
+    expect(map.getLayersOrder()).toEqual(['land', 'labels', ...order]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('removed during a style change: the layer leaves the new style once it is in place, with its program', () => {
+    const { mapHook, map } = mapShowing(LIGHT);
+    const m = mountHook(CustomLayerHook, configFor());
+
+    switchStyle(mapHook, DARK_URL);
+    m.destroy();
+    map.respondToStyleRequest(DARK);
+
+    expect(map.getLayersOrder()).toEqual(['water', 'labels']);
+    expect(map.gl.livePrograms()).toEqual([]);
+    expect(map.gl.liveBuffers()).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('a map removed during a style change takes the layer with it, and the layer leaves it as it is', () => {
+    const { mapHook, map } = mapShowing(LIGHT);
+    const m = mountHook(CustomLayerHook, configFor());
+
+    switchStyle(mapHook, DARK_URL);
+    mapHook.destroy();
+    const calls = map.gl.calls.length;
+    map.moveLayer.mockClear();
+    m.destroy();
+
+    expect(map.removeLayer).not.toHaveBeenCalledWith(ID);
+    expect(map.moveLayer).not.toHaveBeenCalled();
+    expect(map.gl.calls.slice(calls)).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  describe('in a LiveView, which runs the hooks’ updated() in document order', () => {
+    const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    const mapElement = (style: StyleSpec | string) =>
+      `<div id="map" phx-hook="MapHook" data-config="${attr(mapConfig(style))}" phx-update="ignore"></div>`;
+    const layerElement = `<div id="${ID}" phx-hook="CustomLayerHook" data-config="${attr(configFor())}" style="display:none;"></div>`;
+
+    it.each([
+      // What <.map> renders: its slot right after the map element.
+      ['after the map element', (style: StyleSpec | string) => mapElement(style) + layerElement],
+      ['before the map element', (style: StyleSpec | string) => layerElement + mapElement(style)]
+    ])('a custom layer rendered %s is back on top after a basemap switch', (_where, render) => {
+      const lv = renderLiveView(render(LIGHT), { realMapHook: true });
+      const map = MapManager.get('map') as unknown as FakeMap;
+      expect(map.getLayersOrder()).toEqual(['land', 'labels', ID]);
+
+      lv.render(render(DARK));
+      expect(map.getLayersOrder()).toEqual(['water', 'labels', ID]);
+
+      lv.render(render(LIGHT_URL));
+      map.respondToStyleRequest(LIGHT);
+      expect(map.getLayersOrder()).toEqual(['land', 'labels', ID]);
+      expect(error).not.toHaveBeenCalled();
+    });
   });
 });

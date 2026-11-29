@@ -56,6 +56,16 @@
  * stay in the order they were first added in: a layer put back (after a style
  * change, or re-added by `update()`) goes under the first of them added after
  * it that is in place, whatever order they come back in.
+ *
+ * A custom layer and style changes (#27). A style diff does not see custom
+ * layers (MapLibre leaves them out of the style it diffs): it neither removes
+ * one nor puts it back, and the new style's layers go above it, so it ends up
+ * under the whole new basemap. A ManagedLayer keeping a custom layer follows
+ * the map hook's style changes (`followStyleChanges`): from the start of
+ * each one the layer is out of place, so the layers put back first do not go
+ * under it, and once the change has settled it moves back to its place, as a
+ * layer put back would go. A style rebuilt from scratch drops it, and it is
+ * added again, as any layer.
  */
 
 import type { AddLayerObject, CustomLayerInterface, FilterSpecification, Map } from 'maplibre-gl';
@@ -64,6 +74,7 @@ import type { LayoutPropertyName, PaintPropertyName } from '../types';
 import { logger } from './logger';
 import { ManagedItem, isEqual } from './managed-item';
 import { ManagedSource } from './managed-source';
+import { followStyleChanges } from './style-change';
 import { isStyleReady } from './style-ready';
 
 export { isEqual };
@@ -192,6 +203,14 @@ export class ManagedLayer extends ManagedItem {
   private refused = false;
   /** Added on top because the `beforeId` layer was missing: moved under it once it appears. */
   private awaitingBeforeId = false;
+  /**
+   * A custom layer still where a style change of the map hook left it: a
+   * style diff does not see it, so it stays under the new style's layers
+   * until it is put back in place (#27).
+   */
+  private displaced = false;
+  /** Stops following the map hook's style changes; set for a custom layer. */
+  private unfollow?: () => void;
   /** The missing source and `beforeId` already warned about, so each is reported once. */
   private warnedSource?: string;
   private warnedBeforeId?: string;
@@ -284,6 +303,8 @@ export class ManagedLayer extends ManagedItem {
     for (const [type, listener] of this.attachedListeners) {
       map.off(type as never, this.id, listener);
     }
+    this.unfollow?.();
+    this.unfollow = undefined;
     const stack = stacks.get(map);
     if (stack?.includes(this)) stack.splice(stack.indexOf(this), 1);
     this.whenStyleSettles(() => this.removeFrom(map));
@@ -300,6 +321,23 @@ export class ManagedLayer extends ManagedItem {
     }
   }
 
+  protected attach(map: Map): void {
+    // A style diff does not see a custom layer: see the module comment.
+    if (this.desired.custom) this.unfollow = followStyleChanges(map, () => this.styleChanging());
+    super.attach(map);
+  }
+
+  /**
+   * The map hook has begun a style change: a custom layer goes back to its
+   * place once the change has settled, from wherever the new style leaves
+   * it, and is meanwhile out of place for the layers that come back first.
+   */
+  private styleChanging(): void {
+    if (this.destroyed) return;
+    this.displaced = true;
+    this.reconcileOnceSettled(false);
+  }
+
   /** Bring the map in line with the desired state: add the layer if it is missing and can be added. */
   protected reconcile(): void {
     const map = this.map;
@@ -311,7 +349,12 @@ export class ManagedLayer extends ManagedItem {
         // A layer the component did not add is taken over (#46); it still needs its listeners.
         if (!this.owns(layer)) this.tookOver('Layer', this.label);
         this.attachListeners(map);
-        this.moveUnderAwaitedLayer(map);
+        if (this.displaced) {
+          this.displaced = false;
+          map.moveLayer(this.id, this.placeBefore(map));
+        } else {
+          this.moveUnderAwaitedLayer(map);
+        }
         return;
       }
       if (this.refused) return;
@@ -348,6 +391,7 @@ export class ManagedLayer extends ManagedItem {
     }
     this.claim(layer);
     this.applied = this.desired;
+    this.displaced = false;
     // A custom layer object has no zoom range MapLibre reads (see DesiredLayer).
     if (custom && (spec.minzoom !== undefined || spec.maxzoom !== undefined)) {
       map.setLayerZoomRange(this.id, spec.minzoom as number, spec.maxzoom as number);
@@ -416,8 +460,14 @@ export class ManagedLayer extends ManagedItem {
     if (index === -1) return beforeId;
 
     for (const later of stack.slice(index + 1)) {
-      // One still waiting for its own `beforeId` sits on top, out of place.
-      if (later.desired.beforeId === this.desired.beforeId && !later.awaitingBeforeId && map.getLayer(later.id)) {
+      // One still waiting for its own `beforeId` sits on top, and one a style change left behind under the new
+      // style's layers, both out of place.
+      if (
+        later.desired.beforeId === this.desired.beforeId &&
+        !later.awaitingBeforeId &&
+        !later.displaced &&
+        map.getLayer(later.id)
+      ) {
         return later.id;
       }
     }

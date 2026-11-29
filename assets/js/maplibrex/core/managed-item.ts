@@ -198,7 +198,7 @@ export abstract class ManagedItem {
   }
 
   /** Reconcile now, or once the style change in progress (or, with `includeAnnounced`, announced) has settled. */
-  private reconcileOnceSettled(includeAnnounced: boolean): void {
+  protected reconcileOnceSettled(includeAnnounced: boolean): void {
     const map = this.map;
     if (map && this.waitForStyleChange(map, includeAnnounced)) return;
     this.reconcile();
