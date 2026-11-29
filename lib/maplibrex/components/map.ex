@@ -350,19 +350,20 @@ defmodule MaplibreX.Components.Map do
     the layers, sources and terrain of the map's components come back on the
     new style, and changes to them that arrive while it loads (in the same
     update, say) are applied once it is in place
-  * `min_zoom` - Minimum zoom level. Optional. A new value after mount
-    applies at once and, when the map is outside the new range, zooms it
-    into the range (which pushes `map:moved`); no longer giving it restores
-    MapLibre's default, -2 (a map created without `min_zoom` starts at 0)
+  * `min_zoom` - Minimum zoom level. Optional: without it, MapLibre's
+    default, -2. A new value after mount applies at once and, when the map
+    is outside the new range, zooms it into the range (which pushes
+    `map:moved`); no longer giving it restores the default, -2
   * `max_zoom` - Maximum zoom level. Optional. After mount as `min_zoom`; no
     longer giving it restores MapLibre's default, 22
   * `min_pitch` - Minimum pitch in degrees. Optional. After mount as
     `min_zoom`, for the pitch; no longer giving it restores MapLibre's
     default, 0
-  * `max_pitch` - Maximum pitch in degrees, 0-85. Optional. MapLibre caps pitch
-    at 60 by default and silently clamps anything above it, so a 3D terrain
-    view that wants a steeper camera has to raise this. After mount as
-    `min_pitch`; no longer giving it restores the default, 60
+  * `max_pitch` - Maximum pitch in degrees, up to 180 (MapLibre GL JS 5 and
+    6 refuse more). Optional. MapLibre caps pitch at 60 by default and
+    silently clamps anything above it, so a 3D terrain view that wants a
+    steeper camera has to raise this. After mount as `min_pitch`; no longer
+    giving it restores the default, 60
   * `bearing` - Bearing (rotation). Defaults to `0`. After mount it behaves
     as `center`
   * `pitch` - Pitch (tilt). Defaults to `0`. After mount it behaves as
@@ -448,7 +449,7 @@ defmodule MaplibreX.Components.Map do
   attr :min_zoom, :any, default: nil, doc: "number"
   attr :max_zoom, :any, default: nil, doc: "number"
   attr :min_pitch, :any, default: nil, doc: "number, degrees"
-  attr :max_pitch, :any, default: nil, doc: "number, degrees 0-85"
+  attr :max_pitch, :any, default: nil, doc: "number, degrees, up to 180"
   attr :bearing, :any, default: 0, doc: "number, degrees"
   attr :pitch, :any, default: 0, doc: "number, degrees"
   attr :bounds, :list, default: nil

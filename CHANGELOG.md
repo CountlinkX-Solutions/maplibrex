@@ -478,6 +478,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it. The component no longer sends a `tms` key. An app that gave
   `tms={true}` to a server that is in fact XYZ now sees its tiles flipped:
   drop `tms` there.
+- A `<.map>` without `min_zoom` let the user zoom out to 0, and to -2 once
+  a `min_zoom` given after mount was taken away again ([#59]): the hook
+  passed the limits it was not given to MapLibre as `undefined`, which
+  MapLibre copies over its defaults, and its transform makes an undefined
+  minimum zoom 0. Now the map is created only with the limits given, so a
+  map without `min_zoom` has MapLibre's default minimum, -2, at mount as
+  after an update. The other limits were not affected. Visible change: a
+  map without `min_zoom` can now be zoomed out two levels further, to -2;
+  give `min_zoom={0}` for the old minimum. The `max_pitch` docs gave its
+  range as 0-85; MapLibre GL JS 5 and 6 accept up to 180.
 
 ## [0.2.1] - 2026-11-26
 
@@ -926,6 +936,7 @@ First public release.
 [#56]: https://github.com/CountlinkX-Solutions/maplibrex/issues/56
 [#57]: https://github.com/CountlinkX-Solutions/maplibrex/issues/57
 [#58]: https://github.com/CountlinkX-Solutions/maplibrex/issues/58
+[#59]: https://github.com/CountlinkX-Solutions/maplibrex/issues/59
 [#65]: https://github.com/CountlinkX-Solutions/maplibrex/issues/65
 [#66]: https://github.com/CountlinkX-Solutions/maplibrex/issues/66
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67

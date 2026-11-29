@@ -17,6 +17,7 @@ import { InitialFlight } from '../core/initial-flight';
 import { MapProjection } from '../core/map-projection';
 import { Curtain } from '../core/curtain';
 import { Attribution } from '../core/attribution';
+import { given } from '../core/options';
 
 import { logger, requestDebug } from '../core/logger';
 
@@ -278,10 +279,15 @@ export const MapHook: LiveViewHook = {
         center: config.center ?? config.defaultCenter ?? undefined,
         zoom: config.zoom ?? config.defaultZoom ?? undefined,
         style: config.style as any,
-        minZoom: config.minZoom,
-        maxZoom: config.maxZoom,
-        minPitch: config.minPitch,
-        maxPitch: config.maxPitch,
+        // Only the limits given: MapLibre copies an undefined option over its
+        // default, and its transform then makes an undefined minZoom 0, not
+        // -2, the minimum the map gets when `min_zoom` goes after mount (#59).
+        ...given({
+          minZoom: config.minZoom,
+          maxZoom: config.maxZoom,
+          minPitch: config.minPitch,
+          maxPitch: config.maxPitch
+        }),
         bearing: config.bearing || 0,
         pitch: config.pitch || 0,
         bounds: config.bounds as any,
