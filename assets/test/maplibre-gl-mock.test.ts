@@ -14,6 +14,7 @@ import {
   Marker,
   NavigationControl,
   Popup,
+  REMOVED_STYLE,
   REMOVED_TWICE,
   ScaleControl
 } from './mocks/maplibre-gl';
@@ -1550,6 +1551,27 @@ describe('FakeMap removal', () => {
     expect(fired).toEqual(['remove with 0 layers']);
     expect(map.getSource('s')).toBeUndefined();
     expect(map.getLayer('l')).toBeUndefined();
+  });
+
+  it('keeps its terrain, as MapLibre does, and setTerrain throws from the remove event on, the style being gone', () => {
+    const map = new FakeMap();
+    map.addSource('dem', { type: 'raster-dem', tiles: [] });
+    const terrain = { source: 'dem', exaggeration: 1 };
+    map.setTerrain(terrain);
+    let thrown: unknown;
+    map.on('remove', () => {
+      try {
+        map.setTerrain(null);
+      } catch (error) {
+        thrown = error;
+      }
+    });
+
+    map.remove();
+
+    expect(map.getTerrain()).toBe(terrain);
+    expect(thrown).toEqual(new TypeError(REMOVED_STYLE));
+    expect(() => map.setTerrain(null)).toThrow(REMOVED_STYLE);
   });
 });
 

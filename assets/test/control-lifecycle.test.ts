@@ -5,10 +5,12 @@
  * it and otherwise by replacing the control where it was; a new `position`
  * moves it; a basemap switch leaves it alone; it takes its control and its
  * listeners off the map when it goes, and a map removed before it is no
- * error. Several controls in one corner keep the template's order.
+ * error and is left alone. Several controls in one corner keep the
+ * template's order.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
+import { ManagedControl } from '../js/maplibrex/core/managed-control';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import { changeStyle } from '../js/maplibrex/core/style-change';
 import {
@@ -484,5 +486,62 @@ describe('controls in one corner keep the order of the template (#3)', () => {
 
     expect(errors).not.toHaveBeenCalled();
     expect(document.querySelector('.maplibregl-ctrl')).toBeNull();
+  });
+});
+
+describe('ManagedControl tells what listen returned whether the map was removed', () => {
+  function managed(): { control: ManagedControl<any, any>; stops: unknown[] } {
+    const stops: unknown[] = [];
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const control = new ManagedControl(
+      el,
+      { id: 'c', mapId: 'map' },
+      {
+        create: () => ({ onAdd: () => document.createElement('div'), onRemove: () => {} }) as never,
+        listen: () => (mapRemoved: boolean) => stops.push(mapRemoved)
+      },
+      { label: 'test control', defaultPosition: 'top-left' }
+    );
+    return { control, stops };
+  }
+
+  it('true for a map removed first, which took the control and must be left alone', () => {
+    const map = registerMap('map');
+    const { control, stops } = managed();
+
+    map.remove();
+    MapManager.unregister('map');
+    control.destroy();
+
+    expect(stops).toEqual([true]);
+  });
+
+  it('false for a control that leaves a map that stays: destroyed, hidden or replaced', () => {
+    registerMap('map');
+    const { control, stops } = managed();
+
+    control.setShown(false);
+    control.setShown(true);
+    control.destroy();
+
+    expect(stops).toEqual([false, false]);
+  });
+});
+
+describe('a live navigation: the map hook is destroyed before the control components', () => {
+  it('a terrain control with its terrain on leaves the map alone when both go', () => {
+    const terrain = CASES.find(([name]) => name === 'TerrainControlHook')![1];
+    const lv = renderLiveView(MAP + rendered('TerrainControlHook', terrain, 'tc', 'top-left', { enabled: true }));
+    const map = MapManager.get('map') as unknown as FakeMap;
+    map.addSource('dem', { type: 'raster-dem', tiles: [] });
+    expect(map.getTerrain()).not.toBeNull();
+    // Rendered before the source, the terrain warned that it waits for it.
+    vi.mocked(console.warn).mockClear();
+
+    lv.render('');
+
+    expect(console.warn).not.toHaveBeenCalled();
+    expect(errors).not.toHaveBeenCalled();
   });
 });

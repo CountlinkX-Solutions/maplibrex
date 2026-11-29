@@ -11,6 +11,8 @@
  *   any order, and comes back after a style change; a new
  *   `terrain_source_id` or `exaggeration` applies to it;
  * - switched off, or with the control removed, the terrain it set goes off;
+ *   a map removed before the control, as a live navigation removes it, is
+ *   left as it is, its style being gone;
  * - while the control is on a map it decides that map's terrain
  *   (`claimTerrain`): a `<.terrain>` on the same map stands by, and its
  *   terrain comes back when the last terrain control leaves the map.
@@ -135,14 +137,18 @@ class TerrainSwitch {
     if (this.enabled) this.start();
   }
 
-  /** The control left its map: drop the terrain, quietly. */
-  detach(): void {
+  /**
+   * The control left its map: drop the terrain, quietly. A map removed first
+   * (`mapRemoved`), as a live navigation removes it, is left as it is: its
+   * style is gone, and `setTerrain` would throw.
+   */
+  detach(mapRemoved: boolean): void {
     this.attached = false;
     this.clicked = undefined;
     const terrain = this.terrain;
     this.terrain = undefined;
     try {
-      terrain?.destroy();
+      terrain?.destroy(mapRemoved);
     } catch (error) {
       console.warn('[MaplibreX] Could not disable terrain:', error);
     }
@@ -236,9 +242,11 @@ export const TerrainControlHook = createControlHook<TerrainControlConfig, Terrai
         // The control decides the terrain first, then keeps its own.
         const release = claimTerrain(map);
         terrainSwitch.attach();
-        return () => {
-          terrainSwitch.detach();
-          release();
+        return (mapRemoved) => {
+          terrainSwitch.detach(mapRemoved);
+          // A removed map has no terrain to hand back: released, it would
+          // have a `<.terrain>` standing by try to set its own on it.
+          if (!mapRemoved) release();
         };
       }
     };

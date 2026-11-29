@@ -21,7 +21,10 @@
  * - `destroy()` takes the control off the map, with the listeners it was
  *   given (`listen`). A map removed before it already took its controls
  *   (MapLibre's `Map.remove()` calls their `onRemove`), so nothing is
- *   removed twice.
+ *   removed twice, and what `listen` returned is told so: it must leave
+ *   that map as it is, whose style is gone (MapLibre's style methods throw
+ *   then, `setTerrain` among them). A live navigation removes the map
+ *   first: the map hook is destroyed before the control components.
  *
  * Controls are not part of the style: a style change (a basemap switch)
  * neither removes them nor needs them back, so a ManagedControl does not wait
@@ -125,9 +128,12 @@ export interface ControlBehaviour<C extends ManagedControlConfig, K extends ICon
   update?(control: K, next: C, prev: C): void;
   /**
    * Start listening to `control`, now on the map with `config`; return what
-   * stops. Called for every control created.
+   * stops. Called for every control created. What stops is called with
+   * `true` when the map was removed first (`Map.remove()` took the control
+   * off already, and the map's style is gone): it must then leave the map
+   * as it is, beyond taking listeners off it. With `false`, the map stays.
    */
-  listen?(control: K, config: C, place: ControlPlace): () => void;
+  listen?(control: K, config: C, place: ControlPlace): (mapRemoved: boolean) => void;
   /** Carry the state that matters over from `from` to `to`, its replacement, now on the map in its place. */
   handOver?(from: K, to: K, place: ControlPlace): void;
 }
@@ -148,7 +154,7 @@ export class ManagedControl<C extends ManagedControlConfig, K extends IControl> 
   private config: C;
   private map?: Map;
   private slot?: ControlSlot<K>;
-  private stopListening?: () => void;
+  private stopListening?: (mapRemoved: boolean) => void;
   private readonly stopFollowing: () => void;
   private destroyed = false;
   /** Whether the control is wanted on the map; see `setShown`. */
@@ -248,7 +254,7 @@ export class ManagedControl<C extends ManagedControlConfig, K extends IControl> 
     return (mapRemoved) => {
       if (mapRemoved) {
         // `Map.remove()` called the control's `onRemove` already.
-        this.forget();
+        this.forget(true);
       } else {
         this.remove(map);
       }
@@ -276,13 +282,16 @@ export class ManagedControl<C extends ManagedControlConfig, K extends IControl> 
 
   private remove(map: Map): void {
     const slot = this.slot;
-    this.forget();
+    this.forget(false);
     if (slot && map.hasControl(slot)) map.removeControl(slot);
   }
 
-  /** Drop the control and its listeners, leaving the map alone. */
-  private forget(): void {
-    this.stopListening?.();
+  /**
+   * Drop the control and its listeners, leaving the map alone; `mapRemoved`
+   * tells the listeners whether the map was removed (see `listen`).
+   */
+  private forget(mapRemoved: boolean): void {
+    this.stopListening?.(mapRemoved);
     this.stopListening = undefined;
     this.slot = undefined;
   }

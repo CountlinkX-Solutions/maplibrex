@@ -155,9 +155,12 @@ export class ManagedTerrain extends ManagedItem {
    * listener and turn the terrain off if it is still the one this class set.
    * Idempotent.
    *
+   * @param mapRemoved the map was removed (`Map.remove()`), and may still
+   *   be registered, as while its `remove` event fires: it is left as it is,
+   *   its style being gone
    * @returns whether it turned the terrain off
    */
-  destroy(): boolean {
+  destroy(mapRemoved = false): boolean {
     if (this.destroyed) return false;
     this.destroyed = true;
     this.stopWatching();
@@ -165,7 +168,7 @@ export class ManagedTerrain extends ManagedItem {
     const map = this.map;
     if (map) standingBy.get(map)?.delete(this);
     // A map removed by its own hook first has no style left to change.
-    if (!map || !this.isRegistered(map) || !this.applied || map.getTerrain() !== this.applied) return false;
+    if (mapRemoved || !map || !this.isRegistered(map) || !this.applied || map.getTerrain() !== this.applied) return false;
     map.setTerrain(null);
     logger.debug(`[MaplibreX] Terrain on map "${this.mapId}" disabled`);
     return true;
