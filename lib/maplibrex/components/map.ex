@@ -96,6 +96,75 @@ defmodule MaplibreX.Components.Map do
         <.map id="my-map" class="h-96" />
         <div class="absolute bottom-8 left-2 rounded bg-white p-2 shadow">Legend</div>
       </div>
+
+  ## Opening flight
+
+  A map given `fly` opens far out and, once its first render is complete
+  (MapLibre's first `idle` event), flies to its camera, the opening known
+  from Google Earth. It is off by default:
+
+      <.map id="map" center={[-9.14, 38.72]} zoom={11} fly />
+
+  `fly` is `true`, or a map of these options, each optional, with atom or
+  string keys (`nil` counts as not given, an unknown key raises):
+
+    * `from` - the camera the flight starts from: `center`
+      (`[longitude, latitude]`), `zoom`, `bearing` and `pitch`. Any of them
+      not given takes its default: `[80, -20]`, a point over the Indian Ocean
+      from which Africa and South Asia are in view, zoom `0.8`, bearing and
+      pitch `0`
+    * `duration` - how long the flight takes, in milliseconds. Defaults to
+      `2800` when `speed` is not given
+    * `speed` - MapLibre's flight speed instead, `1.2` unless given: the
+      flight then takes as long as its length needs at that speed. MapLibre
+      ignores the speed when a duration is given, so `duration` and `speed`
+      together raise an `ArgumentError`
+    * `curve` - MapLibre's flight curve, `1.42` unless given: how far the map
+      zooms out on the way. Goes with either `duration` or `speed`
+
+  For example:
+
+      <.map
+        id="map"
+        center={[-9.14, 38.72]}
+        zoom={11}
+        fly={%{from: %{center: [80, -20], zoom: 0.8}, duration: 2800}}
+      />
+
+  The flight lands where the map would have opened without `fly`: on its
+  `center`, `zoom`, `bearing` and `pitch`, or the configured `default_center`
+  and `default_zoom` when it has no `center` or `zoom`, or on its `bounds`,
+  fitted as the map opens on them. The starting camera is kept within
+  `min_zoom`, `max_zoom`, `min_pitch`, `max_pitch` and `max_bounds`. A map
+  that has no camera of its own and none configured (`default_center: nil`
+  and `default_zoom: nil`) opens at the camera of its style and does not fly.
+  The flight pushes no event of its own: like any move, it ends with one
+  `map:moved` where the map lands.
+
+  The flight runs once, when the map mounts, and gives way to everything
+  else:
+
+    * When the user's system asks for reduced motion
+      (`prefers-reduced-motion: reduce`), the map opens at its camera and
+      does not fly.
+    * The user moving the map, or a camera command (`fly_to/4`, `jump_to/4`,
+      `fit_bounds/3`, `zoom_in/1`, `zoom_out/1`, `reset_north/1`, or one
+      pushed from the server), stops the flight, or keeps it from starting,
+      and the map stays where they put it. It does not resume.
+    * A `center`, `zoom`, `bearing`, `pitch` or `bounds` the LiveView changes
+      before or during the flight wins: the flight is abandoned, and the map
+      goes at once where it would be without `fly`, with the new value. A
+      re-render that changes another attribute, or that renders back the
+      camera the map reported in `map:moved`, leaves the flight alone, and so
+      does a style change.
+    * `fly` is read when the map mounts only: changing it, adding it or
+      removing it later does nothing.
+
+  The flight leaves the projection to the style. It looks best on a globe:
+  give the map a style that declares one (MapLibre GL JS 5 and later), such
+  as a style object with `"projection" => %{"type" => "globe"}` in it:
+
+      <.map id="map" style={@globe_style} center={[-9.14, 38.72]} zoom={11} fly />
   """
 
   use Phoenix.Component
@@ -162,6 +231,11 @@ defmodule MaplibreX.Components.Map do
   * `attribution_control` - Show MapLibre's attribution control, in the
     bottom-right corner. Defaults to `true`. After mount, `false` removes it
     and `true` adds it back
+  * `fly` - Open the map with a camera flight: it starts far out and flies
+    to the map's camera once its first render is complete. `true`, or a map
+    of `from` (the starting camera), `duration` or `speed`, and `curve`; see
+    "Opening flight" in the module documentation. Off by default. Read when
+    the map mounts only: a change after mount does nothing
   * `class` - CSS classes for the map container. Read when the map mounts
     only: LiveView does not patch the attributes of the map element, which is
     `phx-update="ignore"`, except its `data-*` ones. Put classes that change
@@ -203,6 +277,11 @@ defmodule MaplibreX.Components.Map do
   attr :max_bounds, :list, default: nil
   attr :interactive, :boolean, default: true
   attr :attribution_control, :boolean, default: true
+
+  attr :fly, :any,
+    default: nil,
+    doc: "`true`, or a map of `:from`, `:duration` or `:speed`, and `:curve`; read at mount only"
+
   attr :class, :string, default: "maplibrex-map"
   attr :testid, :string, default: nil
   attr :rest, :global
@@ -235,6 +314,7 @@ defmodule MaplibreX.Components.Map do
       |> maybe_put(:maxPitch, assigns.max_pitch)
       |> maybe_put(:bounds, assigns.bounds)
       |> maybe_put(:maxBounds, assigns.max_bounds)
+      |> maybe_put(:fly, fly_config(assigns.fly, assigns.id))
 
     assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
 
@@ -386,4 +466,118 @@ defmodule MaplibreX.Components.Map do
   # The configured default under `key`, only when the attribute is not given.
   defp put_default(config, key, nil, default), do: maybe_put(config, key, default.())
   defp put_default(config, _key, _given, _default), do: config
+
+  # The opening flight (#56): the camera it starts from, a point over the
+  # Indian Ocean from which Africa and South Asia are in view (the values of
+  # the original proposal in #1), and how long it takes when neither a
+  # duration nor a speed is given.
+  @fly_from %{center: [80, -20], zoom: 0.8, bearing: 0, pitch: 0}
+  @fly_duration 2800
+
+  # `fly` as MapHook takes it: nil for no flight; otherwise the starting
+  # camera, with the defaults for what is not given, and either a duration or
+  # a speed (MapLibre ignores a speed given with a duration), plus the curve
+  # when given. Keys may be atoms or strings; a nil value counts as not given.
+  defp fly_config(fly, _id) when fly in [nil, false], do: nil
+  defp fly_config(true, id), do: fly_config(%{}, id)
+
+  defp fly_config(fly, id) when is_map(fly) and not is_struct(fly) do
+    options = take_options!(fly, [:from, :duration, :speed, :curve], "fly option", id)
+
+    timing =
+      options
+      |> Map.take([:duration, :speed, :curve])
+      |> Map.new(fn {key, value} -> {key, check_timing!(key, value, id)} end)
+
+    if Map.has_key?(timing, :duration) and Map.has_key?(timing, :speed) do
+      raise ArgumentError,
+            "#{tag(id)}: give either :duration or :speed, not both, in fly; " <>
+              "MapLibre ignores :speed when a :duration is given"
+    end
+
+    timing
+    |> default_duration()
+    |> Map.put(:from, fly_from(options[:from], id))
+  end
+
+  defp fly_config(other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: fly must be true, false, nil or a map, got: #{inspect(other)}"
+  end
+
+  # A flight given neither a duration nor a speed takes the default duration.
+  defp default_duration(%{speed: _} = timing), do: timing
+  defp default_duration(timing), do: Map.put_new(timing, :duration, @fly_duration)
+
+  defp fly_from(nil, _id), do: @fly_from
+
+  defp fly_from(from, id) when is_map(from) and not is_struct(from) do
+    given =
+      from
+      |> take_options!([:center, :zoom, :bearing, :pitch], "fly :from option", id)
+      |> Map.new(fn {key, value} -> {key, check_from!(key, value, id)} end)
+
+    Map.merge(@fly_from, given)
+  end
+
+  defp fly_from(other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: fly :from must be a map of :center, :zoom, :bearing and :pitch, got: #{inspect(other)}"
+  end
+
+  defp check_from!(:center, [lng, lat] = center, _id)
+       when is_number(lng) and is_number(lat) and lat >= -90 and lat <= 90,
+       do: center
+
+  defp check_from!(:center, other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: fly :from :center must be [longitude, latitude], " <>
+            "with the latitude between -90 and 90, got: #{inspect(other)}"
+  end
+
+  defp check_from!(_key, value, _id) when is_number(value), do: value
+
+  defp check_from!(key, other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: fly :from #{inspect(key)} must be a number, got: #{inspect(other)}"
+  end
+
+  defp check_timing!(:duration, value, _id) when is_number(value) and value >= 0, do: value
+
+  defp check_timing!(:duration, other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: fly :duration must be a number >= 0 (milliseconds), got: #{inspect(other)}"
+  end
+
+  defp check_timing!(_key, value, _id) when is_number(value) and value > 0, do: value
+
+  defp check_timing!(key, other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: fly #{inspect(key)} must be a number > 0, got: #{inspect(other)}"
+  end
+
+  # The entries of `map` under `keys`, given as atoms or strings, with atom
+  # keys; nil values are left out, and any other key raises.
+  defp take_options!(map, keys, what, id) do
+    Enum.reduce(map, %{}, fn {key, value}, options ->
+      case Enum.find(keys, &(&1 == key or Atom.to_string(&1) == key)) do
+        nil ->
+          raise ArgumentError,
+                "#{tag(id)}: unknown #{what} #{inspect(key)}; expected #{expected(keys)}"
+
+        _known when is_nil(value) ->
+          options
+
+        known ->
+          Map.put(options, known, value)
+      end
+    end)
+  end
+
+  defp expected(keys) do
+    {init, [last]} = keys |> Enum.map(&inspect/1) |> Enum.split(-1)
+    Enum.join(init, ", ") <> " or " <> last
+  end
+
+  defp tag(id), do: ~s(<.map id="#{id}">)
 end

@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An opening camera flight for `<.map>`, `fly` ([#56]), proposed by @tmbb
+  in [#1]: the map opens far out and, once its first render is complete,
+  flies to its camera, the opening known from Google Earth.
+  `<.map center={[-9.14, 38.72]} zoom={11} fly />` starts from `[80, -20]`
+  at zoom 0.8, over the Indian Ocean, and flies for 2800 ms;
+  `fly={%{from: %{center: ..., zoom: ..., bearing: ..., pitch: ...}, duration: ...}}`
+  changes either, and `speed` (instead of `duration`) and `curve` are
+  MapLibre's flight options. `duration` and `speed` together, an unknown
+  option or an invalid value raise an `ArgumentError`. The flight lands
+  where the map would open without `fly`: its `center`, `zoom`, `bearing`
+  and `pitch`, the configured defaults, or its `bounds`. It runs once per
+  mount and gives way: with `prefers-reduced-motion: reduce` the map opens
+  at its camera and does not fly; the user moving the map or a camera
+  command stops it, or keeps it from starting; a camera the LiveView
+  changes before or during the flight wins, and the map goes there at once.
+  The map's own `map:moved`, rendered back by the LiveView, does not cut
+  it. It ends with one `map:moved` where the map lands; there is no new
+  event. `fly` is read at mount only, and the projection is left to the
+  style (the flight looks best on a globe). Off by default: a map without
+  `fly` renders and behaves exactly as before.
+
 ### Fixed
 
 - A `<.map>` without `center`, `zoom` or `style` ignored the configured
@@ -467,6 +490,7 @@ First public release.
 - `maplibre-gl` and the `@deck.gl/*` packages are peer dependencies rather than
   bundled, so an application never loads two copies of MapLibre GL
 
+[#1]: https://github.com/CountlinkX-Solutions/maplibrex/pull/1
 [#2]: https://github.com/CountlinkX-Solutions/maplibrex/issues/2
 [#3]: https://github.com/CountlinkX-Solutions/maplibrex/issues/3
 [#4]: https://github.com/CountlinkX-Solutions/maplibrex/issues/4
@@ -493,6 +517,7 @@ First public release.
 [#49]: https://github.com/CountlinkX-Solutions/maplibrex/issues/49
 [#50]: https://github.com/CountlinkX-Solutions/maplibrex/issues/50
 [#51]: https://github.com/CountlinkX-Solutions/maplibrex/issues/51
+[#56]: https://github.com/CountlinkX-Solutions/maplibrex/issues/56
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0

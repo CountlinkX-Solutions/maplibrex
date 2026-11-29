@@ -60,6 +60,20 @@ export interface MapConfig extends MaplibreXConfig {
   controls?: string[];
   interactive?: boolean;
   attributionControl?: boolean;
+  /** The opening camera flight (#56), when the component has `fly`. Read when the map mounts only. */
+  fly?: FlightConfig;
+}
+
+/**
+ * The opening camera flight of a map (#56), as the component resolves `fly`:
+ * the camera the map starts from, and either a `duration` in milliseconds or
+ * a `speed`, with an optional `curve` (MapLibre's flyTo options).
+ */
+export interface FlightConfig {
+  from: { center: [number, number]; zoom: number; bearing: number; pitch: number };
+  duration?: number;
+  speed?: number;
+  curve?: number;
 }
 
 /**

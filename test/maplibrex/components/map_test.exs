@@ -85,6 +85,135 @@ defmodule MaplibreX.Components.MapTest do
     end
   end
 
+  describe "map/1 fly (#56)" do
+    @default_from %{"center" => [80, -20], "zoom" => 0.8, "bearing" => 0, "pitch" => 0}
+
+    test "a map without fly, or with fly false or nil, renders exactly as before" do
+      assigns = %{}
+
+      plain = rendered_to_string(~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} />")
+
+      refute Map.has_key?(config_of(plain), "fly")
+
+      assert rendered_to_string(~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} fly={false} />") ==
+               plain
+
+      assert rendered_to_string(~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} fly={nil} />") ==
+               plain
+    end
+
+    test "fly alone starts from the default camera and flies for 2800 ms" do
+      assigns = %{}
+
+      config =
+        config_of(rendered_to_string(~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} fly />"))
+
+      assert config["fly"] == %{"from" => @default_from, "duration" => 2800}
+      # The destination is the map's own camera, sent as before.
+      assert config["center"] == [-9.14, 38.72]
+      assert config["zoom"] == 11
+    end
+
+    test "a starting camera given in part takes the defaults for the rest" do
+      assigns = %{}
+
+      config =
+        config_of(
+          rendered_to_string(~H"""
+          <.map id="m" fly={%{from: %{center: [10, 20], pitch: 30}, duration: 4000}} />
+          """)
+        )
+
+      assert config["fly"] == %{
+               "from" => %{"center" => [10, 20], "zoom" => 0.8, "bearing" => 0, "pitch" => 30},
+               "duration" => 4000
+             }
+    end
+
+    test "string keys work as atom keys" do
+      assigns = %{fly: %{"from" => %{"zoom" => 2, "bearing" => -15}, "curve" => 1.6}}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' fly={@fly} />"))
+
+      assert config["fly"] == %{
+               "from" => %{"center" => [80, -20], "zoom" => 2, "bearing" => -15, "pitch" => 0},
+               "duration" => 2800,
+               "curve" => 1.6
+             }
+    end
+
+    test "speed, with or without curve, is sent without a duration, so that MapLibre uses it" do
+      assigns = %{}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' fly={%{speed: 0.8, curve: 1.6}} />"))
+
+      assert config["fly"] == %{"from" => @default_from, "speed" => 0.8, "curve" => 1.6}
+    end
+
+    test "an empty map or nil values take the defaults" do
+      assigns = %{}
+
+      empty = config_of(rendered_to_string(~H"<.map id='m' fly={%{}} />"))
+
+      nils =
+        config_of(
+          rendered_to_string(~H"""
+          <.map id="m" fly={%{from: nil, duration: nil, speed: nil}} />
+          """)
+        )
+
+      from_nils = config_of(rendered_to_string(~H"<.map id='m' fly={%{from: %{zoom: nil}}} />"))
+
+      assert empty["fly"] == %{"from" => @default_from, "duration" => 2800}
+      assert nils["fly"] == empty["fly"]
+      assert from_nils["fly"] == empty["fly"]
+    end
+
+    test "duration and speed together raise: MapLibre ignores speed when a duration is given" do
+      assigns = %{}
+
+      assert_raise ArgumentError, ~r/give either :duration or :speed, not both/, fn ->
+        rendered_to_string(~H"<.map id='m' fly={%{duration: 2000, speed: 1.2}} />")
+      end
+    end
+
+    test "unknown options raise, naming the map and the accepted keys" do
+      assigns = %{}
+
+      assert_raise ArgumentError,
+                   ~s(<.map id="m">: unknown fly option :zoom; expected :from, :duration, :speed or :curve),
+                   fn -> rendered_to_string(~H"<.map id='m' fly={%{zoom: 3}} />") end
+
+      assigns = %{fly: %{from: %{"roll" => 3}}}
+
+      assert_raise ArgumentError,
+                   ~s(<.map id="m">: unknown fly :from option "roll"; expected :center, :zoom, :bearing or :pitch),
+                   fn -> rendered_to_string(~H"<.map id='m' fly={@fly} />") end
+    end
+
+    test "invalid values raise with what was expected" do
+      assigns = %{}
+
+      for {fly, message} <- [
+            {"yes", ~r/fly must be true, false, nil or a map, got: "yes"/},
+            {%{from: [1, 2]}, ~r/fly :from must be a map/},
+            {%{from: %{center: [1]}}, ~r/fly :from :center must be \[longitude, latitude\]/},
+            {%{from: %{center: [1, 95]}}, ~r/fly :from :center must be \[longitude, latitude\]/},
+            {%{from: %{zoom: "1"}}, ~r/fly :from :zoom must be a number/},
+            {%{from: %{bearing: "north"}}, ~r/fly :from :bearing must be a number/},
+            {%{duration: -1}, ~r/fly :duration must be a number >= 0/},
+            {%{speed: 0}, ~r/fly :speed must be a number > 0/},
+            {%{curve: "1"}, ~r/fly :curve must be a number > 0/}
+          ] do
+        assigns = Map.put(assigns, :fly, fly)
+
+        assert_raise ArgumentError, message, fn ->
+          rendered_to_string(~H"<.map id='m' fly={@fly} />")
+        end
+      end
+    end
+  end
+
   describe "map/1 component" do
     test "renders map with required attributes" do
       assigns = %{

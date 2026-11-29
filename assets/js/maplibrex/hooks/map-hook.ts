@@ -13,6 +13,7 @@ import { createEventDispatcher } from '../core/event-dispatcher';
 import { isEqual } from '../core/managed-item';
 import { CAMERA_FIELDS, type CameraField, cameraOf, sameCameraValue } from '../core/camera-reports';
 import { announceStyleChanges, changeStyle } from '../core/style-change';
+import { InitialFlight } from '../core/initial-flight';
 
 import { logger } from '../core/logger';
 
@@ -26,6 +27,8 @@ interface MapHookState {
   checked?: { rawConfig: string; newStyle: boolean };
   /** The attribution control the hook added, while `attributionControl` is on. */
   attribution?: maplibregl.AttributionControl;
+  /** The opening flight of a map with `fly` (#56), once the map is created. */
+  flight?: InitialFlight;
   cleanup?: () => void;
 }
 
@@ -102,6 +105,11 @@ function applyLimits(map: maplibregl.Map, newConfig: MapConfig, oldConfig: MapCo
   }
 }
 
+/** Whether `bounds` changed to a new value; bounds no longer given do not count. */
+function newBounds(newConfig: MapConfig, oldConfig: MapConfig): boolean {
+  return !!newConfig.bounds && changed(newConfig, oldConfig, 'bounds');
+}
+
 /**
  * Fit the map to `bounds` when they changed to a new value (#26), at once
  * and with no padding: what MapLibre does with `bounds` when it creates the
@@ -109,7 +117,7 @@ function applyLimits(map: maplibregl.Map, newConfig: MapConfig, oldConfig: MapCo
  * to. Bounds no longer given change nothing.
  */
 function applyBounds(map: maplibregl.Map, newConfig: MapConfig, oldConfig: MapConfig): void {
-  if (newConfig.bounds && changed(newConfig, oldConfig, 'bounds')) {
+  if (newConfig.bounds && newBounds(newConfig, oldConfig)) {
     map.fitBounds(newConfig.bounds, { duration: 0 });
   }
 }
@@ -144,19 +152,34 @@ function setAttribution(state: MapHookState, show: boolean): void {
 }
 
 /**
- * Move the map to the camera values of `newConfig` that the server changed
- * since `oldConfig` (#49). A changed value is left alone when it is
- * - one the map itself reported in `map:moved` or `map:zoom_changed` and the
- *   server has not answered yet: the echo of a LiveView that keeps the
- *   camera in its assigns, which may arrive while the user is still moving
- *   the map (see core/camera-reports.ts);
- * - where the map already is, within the tolerance of `sameCameraValue`:
- *   moving it there would only fire another `map:moved`.
- * A value the server did not change is left alone too, even when the map is
- * elsewhere: a LiveView that sets only some of the camera (a zoom, say) and
- * leaves the rest to the user re-renders the others unchanged.
+ * The camera fields of `newConfig` the server set: the values it changed
+ * since `oldConfig` (#49). A value the server did not change does not count,
+ * even when the map is elsewhere: a LiveView that sets only some of the
+ * camera (a zoom, say) and leaves the rest to the user re-renders the others
+ * unchanged. Nor does a value the map itself reported in `map:moved` or
+ * `map:zoom_changed` and the server has not answered yet: the echo of a
+ * LiveView that keeps the camera in its assigns, which may arrive while the
+ * user is still moving the map (see core/camera-reports.ts).
  */
-function applyCamera(state: MapHookState, newConfig: MapConfig, oldConfig: MapConfig): void {
+function cameraSetByServer(state: MapHookState, newConfig: MapConfig, oldConfig: MapConfig): CameraField[] {
+  return CAMERA_FIELDS.filter((field) => {
+    const value = newConfig[field];
+    return (
+      value !== undefined &&
+      value !== null &&
+      !isEqual(value, oldConfig[field]) &&
+      !state.dispatcher.cameraReports.isEcho(field, value)
+    );
+  });
+}
+
+/**
+ * Move the map to the camera `fields` of `newConfig` the server set (see
+ * `cameraSetByServer`), except to a value where the map already is, within
+ * the tolerance of `sameCameraValue`: moving it there would only fire
+ * another `map:moved`.
+ */
+function applyCamera(state: MapHookState, newConfig: MapConfig, fields: CameraField[]): void {
   const camera = cameraOf(state.map);
   const set: Record<CameraField, (value: any) => unknown> = {
     center: (center) => state.map.setCenter(center),
@@ -165,11 +188,8 @@ function applyCamera(state: MapHookState, newConfig: MapConfig, oldConfig: MapCo
     pitch: (pitch) => state.map.setPitch(pitch)
   };
 
-  for (const field of CAMERA_FIELDS) {
+  for (const field of fields) {
     const value = newConfig[field];
-    if (value === undefined || value === null) continue;
-    if (isEqual(value, oldConfig[field])) continue;
-    if (state.dispatcher.cameraReports.isEcho(field, value)) continue;
     if (sameCameraValue(field, value, camera[field])) continue;
     set[field](value);
   }
@@ -214,6 +234,11 @@ export const MapHook: LiveViewHook = {
         attributionControl: false
       });
 
+      // With `fly`, the map now goes to its starting camera, before anything
+      // reports the camera to the LiveView, and flies back on its first idle
+      // (#56; see core/initial-flight.ts).
+      const flight = InitialFlight.prepare(map, config);
+
       // Register the map with the manager
       MapManager.register(mapId, map);
       MapManager.setDebug(config.debug || false);
@@ -222,10 +247,17 @@ export const MapHook: LiveViewHook = {
       const dispatcher = createEventDispatcher(this, map, mapId, true);
 
       // Stash state on the hook
-      const state: MapHookState = { map, dispatcher, config, rawConfig: configStr };
+      const state: MapHookState = { map, dispatcher, config, rawConfig: configStr, flight };
       (this as any)._maplibrex = state;
       announceStyleChanges(map, () => styleChangeComing(el, state));
       setAttribution(state, config.attributionControl !== false);
+
+      // A camera command, before or during the opening flight, wins over it
+      // (#56). These listeners run before the commands' own, below.
+      dispatcher.beforeCameraCommand = () => state.flight?.end();
+      for (const command of ['fly_to', 'jump_to', 'fit_bounds', 'zoom_in', 'zoom_out', 'reset_north']) {
+        el.addEventListener(`maplibrex:${command}`, () => state.flight?.end());
+      }
 
       // Listen for JS command events
       el.addEventListener('maplibrex:fly_to', ((e: CustomEvent) => {
@@ -305,19 +337,28 @@ export const MapHook: LiveViewHook = {
       const oldConfig: MapConfig = state.config;
       const interactive = newConfig.interactive !== false;
       const attribution = newConfig.attributionControl !== false;
+      const cameraFields = cameraSetByServer(state, newConfig, oldConfig);
+      const setsCamera = cameraFields.length > 0 || newBounds(newConfig, oldConfig);
       // Stored first: components the steps below set going (the style
       // change's own events) must not see this config as still to come.
       state.config = newConfig;
       state.rawConfig = configStr;
 
-      // Each step applies only what changed. The limits go first, so that a
-      // camera inside a new range is not cut to the old one, and the bounds
-      // after the camera: they win over a centre or zoom of the same update,
-      // as they do when the map is created. A step MapLibre refuses (a
-      // minimum above the maximum, say) is logged and does not stop the rest.
+      // Each step applies only what changed. A camera the server sets ends
+      // the opening flight first, and puts the map at its destination, so
+      // that the new values apply to where the map would be without `fly`
+      // (#56); `fly` itself is read at mount only. The limits go next, so
+      // that a camera inside a new range is not cut to the old one, and the
+      // bounds after the camera: they win over a centre or zoom of the same
+      // update, as they do when the map is created. A step MapLibre refuses
+      // (a minimum above the maximum, say) is logged and does not stop the
+      // rest.
       const steps: (() => void)[] = [
+        () => {
+          if (setsCamera) state.flight?.abandon();
+        },
         () => applyLimits(state.map, newConfig, oldConfig),
-        () => applyCamera(state, newConfig, oldConfig),
+        () => applyCamera(state, newConfig, cameraFields),
         () => applyBounds(state.map, newConfig, oldConfig),
         // Both configs come from JSON.parse, so a style object is a new
         // object on every update: compare by value, or every update
@@ -351,6 +392,9 @@ export const MapHook: LiveViewHook = {
 
     try {
       const mapId = state.config.id;
+
+      // No opening flight from now on, and none of its listeners left (#56)
+      state.flight?.end();
 
       // Tear down the event dispatcher
       state.dispatcher.cleanup();

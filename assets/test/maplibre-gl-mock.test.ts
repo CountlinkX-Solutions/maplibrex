@@ -3,7 +3,7 @@
  * MapLibre GL JS (checked against maplibre-gl 6.5.0's `ui/map.ts` and
  * `style/style.ts`) where layer and source lifecycle bugs live.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttributionControl, FakeMap, Map as MapLibreMap } from './mocks/maplibre-gl';
 import { registerMap, resetEnvironment } from './helpers';
 
@@ -1072,6 +1072,118 @@ describe('FakeMap camera', () => {
 
     map.userMove({ center: [5, 6] });
     expect(fired.slice(5)).toEqual(['move', 'rotateend', 'moveend']);
+  });
+
+  it('isMoving() is true during a gesture only, for a map whose flights end at once', () => {
+    const map = new FakeMap();
+
+    map.userMove({ center: [1, 2] }, { ended: false });
+    expect(map.isMoving()).toBe(true);
+    map.userMove({ center: [3, 4] });
+    expect(map.isMoving()).toBe(false);
+  });
+});
+
+describe('FakeMap animated flights', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    resetEnvironment();
+  });
+
+  function camera(map: FakeMap) {
+    const { lng, lat } = map.getCenter();
+    return { center: [lng, lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+  }
+
+  /** A map at [0, 0], zoom 2, whose flyTo animates. */
+  function animatedMap(): FakeMap {
+    const map = new FakeMap();
+    map.jumpTo({ center: [0, 0], zoom: 2 });
+    map.animateFlights = true;
+    return map;
+  }
+
+  it('flies over the duration, as MapLibre animates flyTo: movestart and zoomstart first, move on every frame, moveend at the end', () => {
+    const map = animatedMap();
+    const fired = recordEvents(map, ['movestart', 'zoomstart', 'rotatestart', 'move', 'zoomend', 'rotateend', 'moveend']);
+
+    map.flyTo({ center: [10, 20], zoom: 6, bearing: 40, duration: 1000 });
+    expect(fired).toEqual(['movestart', 'zoomstart', 'rotatestart']);
+    expect(map.isMoving()).toBe(true);
+
+    vi.advanceTimersByTime(500);
+    const halfway = camera(map);
+    expect(halfway.center[0]).toBeGreaterThan(0);
+    expect(halfway.center[0]).toBeLessThan(10);
+    expect(halfway.zoom).toBeGreaterThan(2);
+    expect(halfway.zoom).toBeLessThan(6);
+    expect(fired).not.toContain('moveend');
+    expect(fired.filter((type) => type === 'move').length).toBeGreaterThan(1);
+
+    vi.advanceTimersByTime(500);
+    expect(camera(map)).toEqual({ center: [10, 20], zoom: 6, bearing: 40, pitch: 0 });
+    expect(fired.slice(-3)).toEqual(['zoomend', 'rotateend', 'moveend']);
+    expect(fired.filter((type) => type === 'moveend')).toHaveLength(1);
+    expect(map.isMoving()).toBe(false);
+  });
+
+  it('takes a nominal second when MapLibre would work the duration out from speed and curve', () => {
+    const map = animatedMap();
+
+    map.flyTo({ center: [10, 20], speed: 0.8, curve: 1.6 });
+    vi.advanceTimersByTime(999);
+    expect(map.isMoving()).toBe(true);
+    vi.advanceTimersByTime(1);
+
+    expect(map.getCenter()).toEqual({ lng: 10, lat: 20 });
+    expect(map.isMoving()).toBe(false);
+  });
+
+  it('ends a flight of duration 0 at once', () => {
+    const map = animatedMap();
+    const fired = recordEvents(map, ['moveend']);
+
+    map.flyTo({ center: [10, 20], duration: 0 });
+
+    expect(map.getCenter()).toEqual({ lng: 10, lat: 20 });
+    expect(fired).toEqual(['moveend']);
+  });
+
+  it.each([
+    ['stop()', (m: FakeMap) => m.stop()],
+    ['jumpTo', (m: FakeMap) => m.jumpTo({ pitch: 10 })],
+    ['setCenter', (m: FakeMap) => m.setCenter([50, 50])],
+    ['another flyTo', (m: FakeMap) => m.flyTo({ center: [-10, -20], duration: 1000 })],
+    ['a gesture', (m: FakeMap) => m.userMove({ center: [50, 50] })]
+  ] as const)('%s stops a flight where it is, with its moveend, as MapLibre stops animations', (name, interrupt) => {
+    const map = animatedMap();
+    map.flyTo({ center: [10, 20], zoom: 6, duration: 1000 }, { origin: 'flight' });
+    vi.advanceTimersByTime(500);
+    const ends: any[] = [];
+    map.on('moveend', (e) => ends.push(e));
+
+    interrupt(map);
+    const stoppedAt = camera(map);
+    vi.advanceTimersByTime(2000);
+
+    // The flight's own moveend comes first, with the flight's event data.
+    expect(ends[0]).toEqual({ type: 'moveend', origin: 'flight' });
+    expect(ends.filter((e) => e.origin === 'flight')).toHaveLength(1);
+    // Nothing moves the map after the interruption has ended, but a new flight.
+    if (name !== 'another flyTo') expect(camera(map)).toEqual(stoppedAt);
+    expect(map.isMoving()).toBe(false);
+  });
+
+  it('stop() on a map that is not flying fires nothing', () => {
+    const map = animatedMap();
+    const fired = recordEvents(map, ['moveend']);
+
+    map.stop();
+
+    expect(fired).toEqual([]);
   });
 });
 
