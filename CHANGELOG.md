@@ -608,6 +608,21 @@ comes with a fix: each item names its issue, and that issue's entry under
   `showAccuracyCircle`, but take it away only when that option is true;
   the circle stayed, 1px wide, following every move of the map. The hook
   now takes it off the map with the control.
+- On maplibre-gl 6, `<.geolocate_control>` threw on every position and
+  reported errors without their code and message ([#91]):
+  `geolocate:location_found` and `geolocate:user_location_updated` never
+  reached the LiveView, and `geolocate:location_error` came with `code` and
+  `message` undefined. maplibre-gl 6 copies a position or an error onto the
+  control's event with `Object.entries`, which takes only an object's own
+  properties, and a browser keeps `coords`, `timestamp`, `code` and
+  `message` on the prototype; maplibre-gl 5 copied them with `for...in`,
+  which finds them. The hook now takes the position or the error from the
+  event when it has them, as on 5, and otherwise from what the browser
+  handed the control's `_onSuccess` and `_onError` callbacks, which fire
+  the event; it asks the browser for nothing more. The three events carry
+  the same payloads on 5 and 6. On a MapLibre whose control has neither
+  callback and whose events carry nothing, the event is not pushed and the
+  console gets one warning.
 - `<.terrain_control enabled={true}>` failed at mount and left terrain on
   when removed ([#19]). It set the terrain while the control was added,
   usually before the style had loaded and the DEM source was there, so
@@ -1301,6 +1316,7 @@ First public release.
 [#80]: https://github.com/CountlinkX-Solutions/maplibrex/issues/80
 [#81]: https://github.com/CountlinkX-Solutions/maplibrex/issues/81
 [#82]: https://github.com/CountlinkX-Solutions/maplibrex/issues/82
+[#91]: https://github.com/CountlinkX-Solutions/maplibrex/issues/91
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1

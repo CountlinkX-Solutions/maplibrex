@@ -44,6 +44,11 @@
  * - `geolocate:tracking_started` and `geolocate:tracking_stopped`
  *   (`trackuserlocationstart`, `trackuserlocationend`);
  * - `geolocate:location_error`, with `code` and `message` (`error`).
+ *
+ * maplibre-gl 6 copies a position or an error onto the control's event with
+ * `Object.entries`, which misses a browser's `coords`, `timestamp`, `code`
+ * and `message`: they are on the prototype (#91). Where the event has none,
+ * they are taken from the control's private callbacks (see `hold`).
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
@@ -141,6 +146,34 @@ function removeAccuracyCircle(control: Control): void {
   if (typeof circle?.remove === 'function') circle.remove();
 }
 
+/**
+ * Hold what the browser hands `control`'s private `name` callback in
+ * `held.current` while the callback runs (#91). MapLibre GL JS 5 and 6 give
+ * the browser's geolocation calls `_onSuccess` and `_onError`, read when
+ * `trigger()` makes the call, and those fire the control's `geolocate`,
+ * `outofmaxbounds` or `error` event before they return. A control without
+ * the callback (a later MapLibre) is left as it is.
+ *
+ * @returns a function that puts the control's own callback back
+ */
+function hold(control: Control, name: '_onSuccess' | '_onError', held: { current?: any }): () => void {
+  const callbacks = control as unknown as Record<string, unknown>;
+  const callback = callbacks[name];
+  if (typeof callback !== 'function') return () => {};
+  const holding = (value: unknown) => {
+    held.current = value;
+    try {
+      return callback.call(control, value);
+    } finally {
+      held.current = undefined;
+    }
+  };
+  callbacks[name] = holding;
+  return () => {
+    if (callbacks[name] === holding) callbacks[name] = callback;
+  };
+}
+
 export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Control>({
   name: 'geolocate control',
   defaultPosition: 'top-right',
@@ -170,17 +203,33 @@ export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Co
     },
 
     listen(control, config) {
+      // The position and the error: the event's on maplibre-gl 5, the ones
+      // the control's callbacks were handed on 6 (#91).
+      const position: { current?: GeolocationPosition } = {};
+      const error: { current?: GeolocationPositionError } = {};
+      const release = [hold(control, '_onSuccess', position), hold(control, '_onError', error)];
+      let warned = false;
+      const unreadable = (type: string, what: string) => {
+        if (warned) return;
+        warned = true;
+        logger.warn(
+          `[MaplibreX] Geolocate control "${config.id}": MapLibre's "${type}" event carries no ${what}, and the control's callbacks held none: not pushed (warned once, #91)`
+        );
+      };
+
       const handlers: Record<string, (event: any) => void> = {
         geolocate: (e) => {
+          const located = e?.coords ? e : position.current;
+          if (!located?.coords) return unreadable('geolocate', 'position');
           const coords = {
-            latitude: e.coords.latitude,
-            longitude: e.coords.longitude,
-            accuracy: e.coords.accuracy,
-            altitude: e.coords.altitude,
-            altitudeAccuracy: e.coords.altitudeAccuracy,
-            heading: e.coords.heading,
-            speed: e.coords.speed,
-            timestamp: e.timestamp
+            latitude: located.coords.latitude,
+            longitude: located.coords.longitude,
+            accuracy: located.coords.accuracy,
+            altitude: located.coords.altitude,
+            altitudeAccuracy: located.coords.altitudeAccuracy,
+            heading: located.coords.heading,
+            speed: located.coords.speed,
+            timestamp: located.timestamp
           };
           push(hook, 'geolocate:location_found', { coords });
           if (control.options.trackUserLocation) push(hook, 'geolocate:user_location_updated', { coords });
@@ -198,14 +247,17 @@ export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Co
           logger.debug(`[MaplibreX] Geolocate control "${config.id}": Tracking stopped`);
         },
         error: (e) => {
-          const error = { code: e.code, message: e.message };
-          push(hook, 'geolocate:location_error', error);
-          console.error(`[MaplibreX] Geolocate control "${config.id}": Error`, error);
+          const failed = e?.code !== undefined ? e : error.current;
+          if (failed?.code === undefined) return unreadable('error', 'error');
+          const payload = { code: failed.code, message: failed.message };
+          push(hook, 'geolocate:location_error', payload);
+          console.error(`[MaplibreX] Geolocate control "${config.id}": Error`, payload);
         }
       };
       for (const [type, handler] of Object.entries(handlers)) control.on(type as never, handler);
       return () => {
         for (const [type, handler] of Object.entries(handlers)) control.off(type as never, handler);
+        release.forEach((put) => put());
         setUpWaits.get(control)?.();
         setUpWaits.delete(control);
         removeAccuracyCircle(control);

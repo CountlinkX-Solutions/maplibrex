@@ -9,6 +9,8 @@
  *   from the control's own `geolocate` event, for every position while the
  *   control tracks the user: not the map's centre on `moveend`, which a pan
  *   by hand also fired.
+ * - The positions and errors reach the LiveView on maplibre-gl 6 as on 5
+ *   (#91), though 6's events carry neither from a browser.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';
@@ -208,6 +210,109 @@ describe('geolocate:user_location_updated reports the located position (#40)', (
 
     expect(pushed(m, 'geolocate:location_found')).toHaveLength(1);
     expect(pushed(m, 'geolocate:user_location_updated')).toEqual([]);
+  });
+});
+
+describe('positions and errors on maplibre-gl 5 and 6 (#91)', () => {
+  // maplibre-gl 6 copies a position or an error onto the control's event
+  // with `Object.entries`, which misses a browser's `coords`, `timestamp`,
+  // `code` and `message`: they are on the prototype. maplibre-gl 5 copied
+  // them with `for...in`, which finds them.
+  async function mounted(
+    eventData: typeof GeolocateControl.eventData,
+    extra: Record<string, unknown> = {}
+  ): Promise<{ m: MountedHook; map: ReturnType<typeof registerMap>; control: GeolocateControl }> {
+    GeolocateControl.eventData = eventData;
+    const map = registerMap('map');
+    const m = mountHook(GeolocateControlHook, config({ trackUserLocation: false, ...extra }));
+    await settle();
+    return { m, map, control: GeolocateControl.instances[0] };
+  }
+
+  describe.each(['for...in', 'Object.entries'] as const)('with event data copied by %s', (eventData) => {
+    it('geolocate:location_found carries the coordinates and timestamp', async () => {
+      const { m, control } = await mounted(eventData);
+
+      control.locate(COORDS, 1700000000000);
+
+      expect(pushed(m, 'geolocate:location_found')).toEqual([{ coords: { ...COORDS, timestamp: 1700000000000 } }]);
+    });
+
+    it('geolocate:user_location_updated carries each position while the control tracks', async () => {
+      const { m, control } = await mounted(eventData, { trackUserLocation: true });
+      control.trigger();
+
+      control.locate(COORDS, 1700000000000);
+      control.locate({ ...COORDS, latitude: 40.42 }, 1700000001000);
+
+      expect(pushed(m, 'geolocate:user_location_updated')).toEqual([
+        { coords: { ...COORDS, timestamp: 1700000000000 } },
+        { coords: { ...COORDS, latitude: 40.42, timestamp: 1700000001000 } }
+      ]);
+      expect(pushed(m, 'geolocate:tracking_started')).toHaveLength(1);
+    });
+
+    it('geolocate:location_error carries the code and message', async () => {
+      const { m, control } = await mounted(eventData);
+
+      control.fail(1, 'User denied Geolocation');
+
+      expect(pushed(m, 'geolocate:location_error')).toEqual([{ code: 1, message: 'User denied Geolocation' }]);
+    });
+
+    it('a position outside the max bounds pushes nothing; the next one inside pushes its own', async () => {
+      const { m, map, control } = await mounted(eventData);
+      map.setMaxBounds([[-10, 35], [5, 44]]);
+
+      control.locate({ ...COORDS, latitude: 50 }, 1700000000000);
+      control.locate(COORDS, 1700000001000);
+
+      expect(pushed(m, 'geolocate:location_found')).toEqual([{ coords: { ...COORDS, timestamp: 1700000001000 } }]);
+    });
+  });
+
+  describe('where neither the event nor the control gives them', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    it("maplibre-gl 6 without the control's private callbacks: nothing pushed, one warning, no error", async () => {
+      GeolocateControl.privateCallbacks = false;
+      const { m, control } = await mounted('Object.entries', { trackUserLocation: true });
+      control.trigger();
+
+      control.locate(COORDS);
+      control.locate(COORDS);
+      control.fail(1, 'User denied Geolocation');
+
+      expect(pushed(m, 'geolocate:location_found')).toEqual([]);
+      expect(pushed(m, 'geolocate:user_location_updated')).toEqual([]);
+      expect(pushed(m, 'geolocate:location_error')).toEqual([]);
+      expect(pushed(m, 'geolocate:tracking_started')).toHaveLength(1);
+      expect(console.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("maplibre-gl 5 without the control's private callbacks still pushes, from the event", async () => {
+      GeolocateControl.privateCallbacks = false;
+      const { m, control } = await mounted('for...in');
+
+      control.locate(COORDS, 1700000000000);
+      control.fail(1, 'User denied Geolocation');
+
+      expect(pushed(m, 'geolocate:location_found')).toEqual([{ coords: { ...COORDS, timestamp: 1700000000000 } }]);
+      expect(pushed(m, 'geolocate:location_error')).toEqual([{ code: 1, message: 'User denied Geolocation' }]);
+      expect(console.warn).not.toHaveBeenCalled();
+    });
+
+    it('an event fired outside the callbacks does not get the position they last had', async () => {
+      const { m, control } = await mounted('Object.entries');
+      control.locate(COORDS);
+
+      control.emit('geolocate', { type: 'geolocate' });
+
+      expect(pushed(m, 'geolocate:location_found')).toHaveLength(1);
+      expect(console.warn).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

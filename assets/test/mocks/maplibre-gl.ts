@@ -2159,6 +2159,20 @@ export class AttributionControl extends BuiltInControl {
 type WatchState = 'OFF' | 'WAITING_ACTIVE' | 'ACTIVE_LOCK' | 'ACTIVE_ERROR' | 'BACKGROUND' | 'BACKGROUND_ERROR';
 
 /**
+ * An object as a browser's Geolocation API hands one over, a
+ * `GeolocationPosition` (and its `coords`) or a `GeolocationPositionError`:
+ * its values are getters on its prototype, so it has no own properties.
+ * `for...in` finds them, `Object.entries` does not (#91).
+ */
+function browserObject<T extends object>(values: T): T {
+  const prototype = {};
+  for (const [key, value] of Object.entries(values)) {
+    Object.defineProperty(prototype, key, { get: () => value, enumerable: true, configurable: true });
+  }
+  return Object.create(prototype) as T;
+}
+
+/**
  * MapLibre's GeolocateControl, as maplibre-gl 5 and 6 behave:
  *
  * - `options` are MapLibre's defaults with the given ones copied on top,
@@ -2173,10 +2187,18 @@ type WatchState = 'OFF' | 'WAITING_ACTIVE' | 'ACTIVE_LOCK' | 'ACTIVE_ERROR' | 'B
  *   `userlocationfocus` as MapLibre does, and a `movestart` the control did
  *   not cause (no `geolocateSource`) while it follows the user moves it to
  *   the background (`trackuserlocationend`, then `userlocationlostfocus`).
- * - `locate(coords)` is a position from the browser (`_onSuccess`): the
- *   tracking state follows, the markers below are placed there, then
- *   `geolocate` fires with `coords` and `timestamp`. Tests may also `emit`
- *   events directly.
+ * - `locate(coords)` is a position from the browser, and `fail(code,
+ *   message)` an error, each an object with its values on its prototype,
+ *   as a browser's are, handed to MapLibre's private `_onSuccess` /
+ *   `_onError`, the callbacks `trigger()` gives the browser. A position
+ *   outside the map's `maxBounds` fires `outofmaxbounds`; any other moves
+ *   the tracking state, places the markers below, then fires `geolocate`.
+ *   An error fires `error`. Each event carries the position or the error
+ *   as `eventData` copies it: maplibre-gl 5 finds `coords` and `timestamp`,
+ *   `code` and `message`, 6 none of them (#91). Without `privateCallbacks`
+ *   (a later MapLibre) there are no `_onSuccess` and `_onError`, and the
+ *   control handles positions and errors all the same. Tests may also
+ *   `emit` events directly.
  * - With `showUserLocation`, the set-up creates two markers, the location
  *   dot and the accuracy circle, the circle whatever `showAccuracyCircle`
  *   says, and every position puts both on the map. `onRemove` takes the dot
@@ -2188,7 +2210,19 @@ export class GeolocateControl extends BuiltInControl {
   static instances: GeolocateControl[] = [];
   /** Whether the browser lets the page locate the user; `resetMocks()` sets it back to true. */
   static supported = true;
+  /**
+   * How MapLibre copies a position or an error onto the control's event:
+   * maplibre-gl 5 with `for...in` (`extend`), 6 with `Object.entries`
+   * (`setEventData`); `resetMocks()` sets it back to 5's.
+   */
+  static eventData: 'for...in' | 'Object.entries' = 'for...in';
+  /** Whether the control has MapLibre's private `_onSuccess` and `_onError`; `resetMocks()` sets it back to true. */
+  static privateCallbacks = true;
   options: Record<string, any>;
+  /** MapLibre's private callback for a position, which `trigger()` hands the browser. */
+  _onSuccess?: (position: GeolocationPosition) => void = (position) => this.succeed(position);
+  /** MapLibre's private callback for an error, which `trigger()` hands the browser. */
+  _onError?: (error: GeolocationPositionError) => void = (error) => this.failed(error);
   /** MapLibre's internal tracking state; undefined until set up, and for a control that does not track. */
   _watchState?: WatchState;
   /** MapLibre's location dot; created by the set-up, with `showUserLocation` only. */
@@ -2214,6 +2248,10 @@ export class GeolocateControl extends BuiltInControl {
     );
     this.button.className = 'maplibregl-ctrl-geolocate';
     this.button.type = 'button';
+    if (!GeolocateControl.privateCallbacks) {
+      delete this._onSuccess;
+      delete this._onError;
+    }
     GeolocateControl.instances.push(this);
   }
   onAdd(map: FakeMap): HTMLElement {
@@ -2248,9 +2286,26 @@ export class GeolocateControl extends BuiltInControl {
     }
     return true;
   });
-  /** A position from the browser, as MapLibre's `_onSuccess` takes it. */
+  /** A position from the browser, handed to `_onSuccess`. */
   locate(coords: Record<string, unknown>, timestamp = 1700000000000): void {
+    const position = browserObject({ coords: browserObject(coords), timestamp }) as unknown as GeolocationPosition;
+    if (this._onSuccess) this._onSuccess(position);
+    else this.succeed(position);
+  }
+  /** An error from the browser, handed to `_onError`. */
+  fail(code: number, message: string): void {
+    const error = browserObject({ code, message }) as unknown as GeolocationPositionError;
+    if (this._onError) this._onError(error);
+    else this.failed(error);
+  }
+  /** What MapLibre's `_onSuccess` does. */
+  private succeed(position: GeolocationPosition): void {
     if (!this.map) return;
+    if (this.outOfMaxBounds(position)) {
+      // MapLibre also shows its error state and takes the markers away.
+      this.fire('outofmaxbounds', position);
+      return;
+    }
     if (this.options.trackUserLocation) {
       if (this._watchState === 'BACKGROUND' || this._watchState === 'BACKGROUND_ERROR') {
         this._watchState = 'BACKGROUND';
@@ -2259,11 +2314,34 @@ export class GeolocateControl extends BuiltInControl {
       }
     }
     if (this.options.showUserLocation && this._watchState !== 'OFF') {
-      const lngLat: [number, number] = [Number(coords.longitude), Number(coords.latitude)];
+      const lngLat: [number, number] = [position.coords.longitude, position.coords.latitude];
       this._accuracyCircleMarker?.setLngLat(lngLat).addTo(this.map);
       this._userLocationDotMarker?.setLngLat(lngLat).addTo(this.map);
     }
-    this.emit('geolocate', { type: 'geolocate', coords, timestamp });
+    this.fire('geolocate', position);
+  }
+  /** What MapLibre's `_onError` does, beyond the tracking state. */
+  private failed(error: GeolocationPositionError): void {
+    if (!this.map) return;
+    this.fire('error', error);
+  }
+  /** MapLibre's `_isOutOfMapMaxBounds`. */
+  private outOfMaxBounds({ coords }: GeolocationPosition): boolean {
+    const bounds = this.map?.getMaxBounds();
+    if (!bounds) return false;
+    const [sw, ne] = bounds.map(toLngLat);
+    return coords.longitude < sw.lng || coords.longitude > ne.lng || coords.latitude < sw.lat || coords.latitude > ne.lat;
+  }
+  /** Fire `type` with `data` copied onto the event as `eventData` says. */
+  private fire(type: string, data: object): void {
+    const event: Record<string, unknown> = {};
+    if (GeolocateControl.eventData === 'for...in') {
+      for (const key in data) event[key] = (data as Record<string, unknown>)[key];
+    } else {
+      for (const [key, value] of Object.entries(data)) event[key] = value;
+    }
+    event.type = type;
+    this.emit(type, event);
   }
   private finishSetUp(): void {
     if (!this.map) return;
@@ -2310,6 +2388,8 @@ export function resetMocks(): void {
   AttributionControl.instances = [];
   GeolocateControl.instances = [];
   GeolocateControl.supported = true;
+  GeolocateControl.eventData = 'for...in';
+  GeolocateControl.privateCallbacks = true;
   FullscreenControl.instances = [];
   MapLibreMap.deferStyleLoad = false;
   MapLibreMap.failToCreate = undefined;
