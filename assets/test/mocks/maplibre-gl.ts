@@ -29,6 +29,9 @@
  *   drop it without calling its `onRemove`. `renderFrame()` draws it.
  * - `renderFrame()` throws MapLibre's render-loop `TypeError` while terrain
  *   is on and a style rebuilt from scratch is still loading (#51, #78).
+ * - On a globe the camera works as MapLibre's (#74): a centre given without
+ *   a zoom changes the zoom by the latitude, and a new zoom limit leaves a
+ *   "globe" map's zoom past it until the next camera change.
  *
  * `styleLog` lists the style calls made on the map, with a mark where a style
  * that `setStyle` asked for is in place, so a test can tell which calls were
@@ -1197,9 +1200,10 @@ export class FakeMap extends Emitter {
     this.endFlight();
 
     const start = { center: this.center, zoom: this.zoom, bearing: this.bearing, pitch: this.pitch };
+    const center = options.center === undefined ? start.center : ([toLngLat(options.center).lng, toLngLat(options.center).lat] as [number, number]);
     const target = {
-      center: options.center === undefined ? start.center : ([toLngLat(options.center).lng, toLngLat(options.center).lat] as [number, number]),
-      zoom: options.zoom ?? start.zoom,
+      center,
+      zoom: options.zoom ?? (options.center === undefined ? start.zoom : this.zoomForCentre(start.center[1], center[1])),
       bearing: options.bearing ?? start.bearing,
       pitch: options.pitch ?? start.pitch
     };
@@ -1255,8 +1259,9 @@ export class FakeMap extends Emitter {
   }
 
   easeTo = vi.fn((options: CameraTarget, eventData?: object) => this.moveCamera(options, eventData));
+  // MapLibre works the zoom out from the bounds, so it is never a centre alone.
   fitBounds = vi.fn((bounds: [LngLatLike, LngLatLike], _options?: object, eventData?: object) =>
-    this.moveCamera({ center: centreOf(bounds) }, eventData)
+    this.moveCamera({ center: centreOf(bounds), zoom: this.zoom }, eventData)
   );
   zoomIn = vi.fn((_options?: object, eventData?: object) => this.moveCamera({ zoom: this.zoom + 1 }, eventData));
   zoomOut = vi.fn((_options?: object, eventData?: object) => this.moveCamera({ zoom: this.zoom - 1 }, eventData));
@@ -1312,10 +1317,22 @@ export class FakeMap extends Emitter {
    * The rest of MapLibre's limit setters: the camera moves into the new
    * range, and when that changes the zoom (or pitch), `zoomstart`, `zoom`,
    * `zoomend` (or the pitch ones) fire, then `movestart`, `move` and `moveend`.
+   *
+   * Except for the zoom of a "globe" map (#74): MapLibre's GlobeTransform
+   * constrains its zoom with its inner transforms
+   * (`GlobeTransform.defaultConstrain` -> `currentTransform.defaultConstrain`),
+   * which get the new limit only on their next `_calcMatrices`, after
+   * `TransformHelper.setMinZoom` / `setMaxZoom` have constrained the zoom
+   * with the old one; `setZoom` then finds the zoom unchanged and returns.
+   * So the zoom stays where it is, with no event, until the next camera
+   * change constrains it (maplibre-gl 5.24.0 and 6.5.0: `geo/transform_helper.ts`
+   * `setMinZoom`/`setMaxZoom`/`setZoom`, `geo/projection/globe_transform.ts`
+   * `defaultConstrain` and `_calcMatrices`, `ui/map.ts` `setMaxZoom`).
    */
   private setLimit(name: keyof Limits, value: number): this {
     this.limits[name] = value;
     const kind = name === 'minZoom' || name === 'maxZoom' ? 'zoom' : 'pitch';
+    if (kind === 'zoom' && this.drawn === 'globe') return this;
     const constrained = kind === 'zoom' ? this.constrainZoom(this.zoom) : this.constrainPitch(this.pitch);
     if (constrained !== this[kind]) {
       this[kind] = constrained;
@@ -1372,17 +1389,50 @@ export class FakeMap extends Emitter {
   }
 
   /**
+   * Whether MapLibre's camera works as on a globe (#74): with the
+   * "vertical-perspective" projection, and with the "globe" one below zoom
+   * 12, where its transition to mercator ends (`createProjectionFromName`
+   * interpolates "vertical-perspective" at 11 to "mercator" at 12;
+   * `GlobeCameraHelper.currentHelper` takes the vertical perspective one
+   * while `transitionState > 0`). Simplification: a projection expression
+   * counts as "globe".
+   */
+  private get globeCamera(): boolean {
+    return this.drawn === 'vertical-perspective' || (this.drawn === 'globe' && this.zoom < 12);
+  }
+
+  /**
+   * The zoom a centre alone moves the camera to from latitude `fromLat` to
+   * `toLat`: the same, unless the camera works as on a globe, where
+   * MapLibre's VerticalPerspectiveCameraHelper (`handleJumpToCenterZoom`,
+   * `handleEaseTo`, `handleFlyTo`, `handleMapControlsPan`) adds
+   * `getZoomAdjustment(fromLat, toLat)`, log2(cos(toLat) / cos(fromLat)), to
+   * keep the planet's apparent size (maplibre-gl 5.24.0 and 6.5.0,
+   * `geo/projection/vertical_perspective_camera_helper.ts`, `globe_utils.ts`).
+   */
+  private zoomForCentre(fromLat: number, toLat: number): number {
+    if (!this.globeCamera) return this.zoom;
+    const scale = (lat: number) => Math.cos((lat * Math.PI) / 180);
+    return this.zoom + Math.log2(scale(toLat) / scale(fromLat));
+  }
+
+  /**
    * Set the camera fields `target` gives, kept within the limits and max
    * bounds as MapLibre's transform keeps them; returns the kinds of change
-   * (`zoom`, `rotate`, `pitch`) it made.
+   * (`zoom`, `rotate`, `pitch`) it made. A centre given alone keeps the zoom
+   * (see `zoomForCentre` for a globe), constrained: MapLibre constrains the
+   * zoom on every centre change, so one a "globe" map left past a new limit
+   * (see `setLimit`) comes into the range then.
    */
   protected applyCamera(target: CameraTarget): ('zoom' | 'rotate' | 'pitch')[] {
     const changed: ('zoom' | 'rotate' | 'pitch')[] = [];
+    const fromLat = this.center[1];
     if (target.center !== undefined) {
       const { lng, lat } = toLngLat(target.center);
       this.center = this.constrainCenter([lng, lat]);
     }
-    const zoom = target.zoom === undefined ? undefined : this.constrainZoom(target.zoom);
+    const asked = target.zoom ?? (target.center === undefined ? undefined : this.zoomForCentre(fromLat, this.center[1]));
+    const zoom = asked === undefined ? undefined : this.constrainZoom(asked);
     if (zoom !== undefined && zoom !== this.zoom) {
       this.zoom = zoom;
       changed.push('zoom');
