@@ -5,9 +5,9 @@
  * the map's zoom enters and leaves the component's range: it hides the
  * content with `display: none` outside the range and shows it inside.
  *
- * It follows its map through `followMap` (core/managed-control.ts), as the
+ * It follows its map through `followMap` (core/map-manager.ts), as the
  * controls do (#3): it starts once the map is registered, in any template
- * order, and again on the next map registered under the id. A new `min` or
+ * order, and again on the map registered under the id in its place (#82). A new `min` or
  * `max` applies at once and to every zoom after it, and `destroyed()` stops
  * listening to the map.
  */
@@ -16,8 +16,8 @@ import type { Map } from 'maplibre-gl';
 
 import type { HookContext, LiveViewHook, ZoomRangeConfig } from '../types';
 import { renderedChild } from '../core/content-control';
-import { followMap } from '../core/managed-control';
 import { logger } from '../core/logger';
+import { followMap } from '../core/map-manager';
 import { readConfig } from './map-control-hook';
 
 interface ZoomRangeState {

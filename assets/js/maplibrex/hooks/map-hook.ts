@@ -548,13 +548,15 @@ export const MapHook: LiveViewHook = {
       // Tear down the event dispatcher
       state.dispatcher.cleanup();
 
-      // Remove the map
+      // Unregister the map, then remove it: what follows the map id finds it
+      // gone as the map fires `remove`, and moves to the map registered in
+      // its place, if any. That map stays registered: LiveView mounts an
+      // element that replaces this one under the same id before it destroys
+      // this one (#82).
+      MapManager.unregister(mapId, state.map);
       if (state.map && typeof state.map.remove === 'function') {
         state.map.remove();
       }
-
-      // Unregister from the manager
-      MapManager.unregister(mapId);
 
       logger.debug(`[MaplibreX] Map "${mapId}" destroyed`);
 

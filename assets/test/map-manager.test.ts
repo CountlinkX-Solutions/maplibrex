@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MapManager, requireMap, useMap } from '../js/maplibrex/core/map-manager';
+import { MapManager, followMap, requireMap, useMap } from '../js/maplibrex/core/map-manager';
 import { FakeMap } from './mocks/maplibre-gl';
 import { resetEnvironment } from './helpers';
 
@@ -31,6 +31,114 @@ describe('MapManager registry', () => {
     expect(MapManager.has('a')).toBe(false);
     expect(MapManager.get('a')).toBeUndefined();
     expect(() => requireMap('a')).toThrow('Map with id "a" not found');
+  });
+
+  it('unregisters a map given with its id only while it is the one registered (#82)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = fakeMap();
+    const second = fakeMap();
+    MapManager.register('a', first);
+    // A map element LiveView replaced in one patch: the new one is mounted first.
+    MapManager.register('a', second);
+    warn.mockClear();
+
+    expect(MapManager.unregister('a', first)).toBe(false);
+    expect(MapManager.get('a')).toBe(second);
+    expect(MapManager.unregister('a', second)).toBe(true);
+    expect(MapManager.has('a')).toBe(false);
+    // Already gone: nothing to say.
+    expect(MapManager.unregister('a', second)).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('followMap (#3, #82)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetEnvironment();
+  });
+
+  /** Follow map id `a`, recording each attach and detach. */
+  function follow(calls: string[], names: Map<unknown, string>) {
+    return followMap('a', (map) => {
+      calls.push(`attach ${names.get(map)}`);
+      return (mapRemoved) => calls.push(`detach ${names.get(map)}${mapRemoved ? ' (removed)' : ''}`);
+    });
+  }
+
+  it('follows a map unregistered and removed, then a new one under the id, as MapHook goes and comes', () => {
+    const first = new FakeMap();
+    const second = new FakeMap();
+    const calls: string[] = [];
+    MapManager.register('a', first as never);
+    follow(calls, new Map<unknown, string>([[first, 'first'], [second, 'second']]));
+
+    MapManager.unregister('a', first as never);
+    first.remove();
+    expect(calls).toEqual(['attach first', 'detach first (removed)']);
+
+    MapManager.register('a', second as never);
+    expect(calls).toEqual(['attach first', 'detach first (removed)', 'attach second']);
+  });
+
+  it('moves to the map registered in its place before its own map is removed, as in a one-patch replacement', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = new FakeMap();
+    const second = new FakeMap();
+    const calls: string[] = [];
+    MapManager.register('a', first as never);
+    follow(calls, new Map<unknown, string>([[first, 'first'], [second, 'second']]));
+
+    MapManager.register('a', second as never);
+    MapManager.unregister('a', first as never);
+    first.remove();
+
+    expect(calls).toEqual(['attach first', 'detach first (removed)', 'attach second']);
+  });
+
+  it('waits for the next map when its map is removed while still registered', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = new FakeMap();
+    const second = new FakeMap();
+    const calls: string[] = [];
+    MapManager.register('a', first as never);
+    follow(calls, new Map<unknown, string>([[first, 'first'], [second, 'second']]));
+
+    first.remove();
+    MapManager.unregister('a');
+    MapManager.register('a', second as never);
+
+    expect(calls).toEqual(['attach first', 'detach first (removed)', 'attach second']);
+  });
+
+  it('hears of the removal before the listeners its attach added to the map', () => {
+    const map = new FakeMap();
+    const calls: string[] = [];
+    MapManager.register('a', map as never);
+    followMap('a', (m) => {
+      (m as unknown as FakeMap).on('remove', () => calls.push('own listener'));
+      return () => calls.push('detach');
+    });
+
+    map.remove();
+
+    expect(calls).toEqual(['detach', 'own listener']);
+  });
+
+  it('detaches with `false` when stopped, takes its listener off the map and attaches no more', () => {
+    const first = new FakeMap();
+    const calls: string[] = [];
+    MapManager.register('a', first as never);
+    const stop = follow(calls, new Map<unknown, string>([[first, 'first']]));
+
+    stop();
+    stop();
+    MapManager.unregister('a', first as never);
+    first.remove();
+    MapManager.register('a', fakeMap());
+
+    expect(calls).toEqual(['attach first', 'detach first']);
+    expect(first.listenerKeys()).toEqual([]);
   });
 });
 

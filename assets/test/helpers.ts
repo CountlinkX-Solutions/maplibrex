@@ -145,15 +145,17 @@ export function renderLiveView(
   document.body.appendChild(root);
 
   const FakeMapHook = {
-    mounted(this: { el: HTMLElement }) {
-      registerMap(this.el.id, this.el);
+    mounted(this: { el: HTMLElement; map?: FakeMap }) {
+      this.map = registerMap(this.el.id, this.el);
     },
-    // As MapHook does: the map goes with its element, removed before it is
-    // unregistered, so it is still registered while `remove` fires.
-    destroyed(this: { el: HTMLElement }) {
-      const map = MapManager.get(this.el.id) as unknown as FakeMap | undefined;
-      map?.remove();
-      MapManager.unregister(this.el.id);
+    // As MapHook does: the map goes with its element, unregistered first, and
+    // only if it is still the one registered under its id: an element that
+    // replaced this one in the same patch was mounted first (#82).
+    destroyed(this: { el: HTMLElement; map?: FakeMap }) {
+      const map = this.map;
+      if (!map) return;
+      MapManager.unregister(this.el.id, map as never);
+      map.remove();
     }
   };
   const hooks = { ...(realMapHook ? MapHooks : { ...MapHooks, MapHook: FakeMapHook }), ...extraHooks };

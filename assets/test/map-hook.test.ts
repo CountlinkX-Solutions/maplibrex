@@ -78,6 +78,34 @@ describe('MapHook', () => {
     });
     expect(map.getLayersOrder()).toEqual(['bg']);
   });
+
+  it('unregisters its map before removing it: what listens for the removal finds it gone (#82)', () => {
+    const { m, map } = mountMap();
+    let registeredWhileRemoved: boolean | undefined;
+    map.on('remove', () => {
+      registeredWhileRemoved = MapManager.has('map');
+    });
+
+    m.destroy();
+
+    expect(map.remove).toHaveBeenCalledTimes(1);
+    expect(registeredWhileRemoved).toBe(false);
+  });
+
+  it('leaves registered the map of an element that replaced its own under the same id (#82)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { m: old, map: oldMap } = mountMap();
+    // LiveView mounts the element that replaces a map element before it destroys the old one.
+    const { map: replacement } = mountMap();
+    expect(replacement).not.toBe(oldMap);
+
+    old.destroy();
+
+    expect(oldMap.remove).toHaveBeenCalledTimes(1);
+    expect(MapManager.get('map')).toBe(replacement);
+    expect(warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('unregister'), expect.anything());
+    warn.mockRestore();
+  });
 });
 
 /** Where the map is, as a config would give it. */

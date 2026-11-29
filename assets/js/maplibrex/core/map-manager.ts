@@ -1,10 +1,20 @@
 /**
  * MapManager - Singleton registry of live map instances
- * 
+ *
  * Inspired by svelte-maplibre's Context API, this manager keeps
  * a registry of every map instance active in the application, so that
  * multiple components (markers, popups, layers) can safely reach the
  * same map.
+ *
+ * A map element can be rendered again under the same id (#82): by `:if`, in
+ * two patches (the old map goes, then the new one comes), or by a patch that
+ * replaces the element, in which LiveView mounts the new element, so its map
+ * is registered, before it destroys the old one. MapHook unregisters its map
+ * before removing it, and only if it is still the one registered under its
+ * id (`unregister(mapId, map)`), so the registry ends up with the new map
+ * either way, and a map's `remove` listeners find it unregistered.
+ * Components follow the map registered under their map id through
+ * `followMap`, from one map to the next.
  */
 
 import type { Map } from 'maplibre-gl';
@@ -136,17 +146,27 @@ class MapManagerClass {
   }
 
   /**
-   * Remove a map from the registry
+   * Remove a map from the registry. With `map`, only if it is the map
+   * registered under `mapId`: a map registered in its place since (an element
+   * that replaced its own, #82) stays, and so does nothing at all, quietly.
+   *
+   * @returns whether a map was unregistered
    */
-  unregister(mapId: string): boolean {
+  unregister(mapId: string, map?: Map): boolean {
+    if (map !== undefined && this.maps[mapId] !== map) return false;
     if (!this.maps[mapId]) {
       this.log('warn', `Attempted to unregister non-existent map "${mapId}"`);
       return false;
     }
-    
+
     delete this.maps[mapId];
     this.log('info', `Map "${mapId}" unregistered`);
     return true;
+  }
+
+  /** Whether `map` is the map registered under `mapId`. */
+  isRegistered(mapId: string, map: Map): boolean {
+    return this.maps[mapId] === map;
   }
 
   /**
@@ -224,6 +244,63 @@ class MapManagerClass {
  * Singleton instance
  */
 export const MapManager = new MapManagerClass();
+
+/**
+ * Follow the map registered under `mapId`, from one map to the next (#3,
+ * #82): call `attach` with it as soon as it is registered (right away, if it
+ * is), and, when that map is removed (its `remove` event), call what
+ * `attach` returned with `true`, then `attach` again with the map registered
+ * under the id in its place: the one registered already, when an element
+ * replaced the map's own in one patch, or else the next one registered.
+ *
+ * The `remove` listener goes on the map before `attach` runs, so what
+ * `attach` returned hears of the removal before any listener `attach` added
+ * to the map (MapLibre's popup closes itself on its map's `remove`, say).
+ * A map removed while still registered (by code other than MapHook, which
+ * unregisters it first) is followed by the next map registered under the id.
+ *
+ * @returns a function that stops following: it calls what `attach` returned
+ *   with `false` (the component goes, its map stays) when attached, and stops
+ *   waiting otherwise. Idempotent.
+ */
+export function followMap(mapId: string, attach: (map: Map) => (mapRemoved: boolean) => void): () => void {
+  let stopped = false;
+  let cancelWait: () => void = () => {};
+  /** The map followed now; `detach` is set once `attach` has returned. */
+  let current: { map: Map; onRemove: () => void; detach?: (mapRemoved: boolean) => void } | undefined;
+
+  const follow = (map: Map): void => {
+    if (stopped) return;
+    const onRemove = (): void => {
+      // MapLibre calls every listener of an event as it stood when the event fired.
+      if (current?.map !== map) return;
+      const { detach } = current;
+      current = undefined;
+      map.off('remove', onRemove);
+      detach?.(true);
+      if (stopped) return;
+      cancelWait = MapManager.isRegistered(mapId, map)
+        ? MapManager.whenNextRegistered(mapId, follow)
+        : MapManager.whenReady(mapId, follow);
+    };
+    map.on('remove', onRemove);
+    const following: NonNullable<typeof current> = { map, onRemove };
+    current = following;
+    following.detach = attach(map);
+  };
+
+  cancelWait = MapManager.whenReady(mapId, follow);
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    cancelWait();
+    if (!current) return;
+    const { map, detach, onRemove } = current;
+    current = undefined;
+    map.off('remove', onRemove);
+    detach?.(false);
+  };
+}
 
 /**
  * Safely look up a map
