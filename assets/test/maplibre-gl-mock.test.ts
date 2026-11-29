@@ -119,6 +119,33 @@ describe('FakeMap load lifecycle', () => {
   it('refuses finishStyleLoad() when no style is loading', () => {
     expect(() => new FakeMap().finishStyleLoad()).toThrow(/no style is loading/);
   });
+
+  it('a style document that cannot be fetched fires an error about no source or tile, and the style stays loading', () => {
+    const map = new FakeMap(undefined, { loaded: false });
+    const fired = recordEvents(map, ['styledata', 'style.load', 'load']);
+    const errors: any[] = [];
+    map.on('error', (event) => errors.push(event));
+
+    map.failStyleLoad('Failed to fetch');
+
+    expect(errors).toEqual([{ type: 'error', error: new Error('Failed to fetch') }]);
+    expect(errors[0]).not.toHaveProperty('sourceId');
+    expect(fired).toEqual([]);
+    expect(() => map.listImages()).toThrow(NOT_LOADED);
+    expect(() => new FakeMap().failStyleLoad()).toThrow(/no style is loading/);
+  });
+
+  it('with Map.failToCreate, a new Map throws it after building its DOM, as maplibre-gl 5 does without WebGL', () => {
+    const container = document.createElement('div');
+    MapLibreMap.failToCreate = new Error('Failed to initialize WebGL');
+
+    expect(() => new MapLibreMap({ container })).toThrow('Failed to initialize WebGL');
+    expect(container.querySelector('.maplibregl-canvas-container')).not.toBeNull();
+
+    resetEnvironment();
+    expect(MapLibreMap.failToCreate).toBeUndefined();
+    expect(() => new MapLibreMap({ container })).not.toThrow();
+  });
 });
 
 describe("FakeMap refuses what MapLibre refuses", () => {

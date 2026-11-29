@@ -44,6 +44,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other value raises an `ArgumentError`. Without `projection` (or with
   `nil` or `false`) the style decides, exactly as before, and the map makes
   no projection call.
+- A loading curtain for `<.map>`, `curtain` ([#57]), proposed by @tmbb in
+  [#1]: an opaque cover with a loader over the map until its first render
+  is complete, so that the visitor does not see the tiles arrive and be
+  redrawn; it then fades out. `<.map curtain />` renders it inside the map
+  element, from the first paint; the map element keeps its `id`, hook and
+  class, and the JS commands still reach it.
+  `curtain={%{timeout: ..., label: ...}}` sets the longest it covers the map (8000 ms unless given:
+  the map is shown as it is if its first render has not completed by then)
+  and the status text for assistive technology ("Loading map"); an unknown
+  option or an invalid value raises an `ArgumentError`. It also lifts at
+  once when the style cannot be loaded. The `<:loader>` slot replaces the
+  built-in loader, a CSS ring. The styles are in `maplibrex.css`, and
+  applications restyle them with `--maplibrex-curtain-background` (`Canvas`
+  unless set, the page background of a light or dark `color-scheme`),
+  `--maplibrex-loader-color` and `--maplibrex-curtain-fade` (300 ms). While
+  the curtain covers the map, the map element has `aria-busy="true"`;
+  with `prefers-reduced-motion: reduce` there is no fade and the loader
+  does not turn. With `fly`, the flight starts once the curtain is gone.
+  `curtain` is read at mount only: the curtain never comes back, on a new
+  style or anything else, and it pushes no event. Off by default: a map
+  without `curtain` renders and behaves exactly as before, and the
+  `.maplibrex-map.loading` rules are unchanged.
 
 ### Fixed
 
@@ -616,6 +638,7 @@ First public release.
 [#50]: https://github.com/CountlinkX-Solutions/maplibrex/issues/50
 [#51]: https://github.com/CountlinkX-Solutions/maplibrex/issues/51
 [#56]: https://github.com/CountlinkX-Solutions/maplibrex/issues/56
+[#57]: https://github.com/CountlinkX-Solutions/maplibrex/issues/57
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67
 [#68]: https://github.com/CountlinkX-Solutions/maplibrex/issues/68
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD

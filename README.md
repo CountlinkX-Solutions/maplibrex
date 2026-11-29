@@ -231,6 +231,10 @@ With a `path:` dependency, use its path relative to `assets/css/app.css`
 instead: `../../../maplibrex/assets/css/maplibrex.css` for
 `path: "../maplibrex"`.
 
+`maplibrex.css` also draws the loading curtain of `<.map curtain>`: without
+it, the curtain does not cover the map (see "Loading curtain" in the
+`MaplibreX.Components.Map` documentation).
+
 ### 6. Import the components
 
 ```elixir

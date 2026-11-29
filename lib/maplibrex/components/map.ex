@@ -169,6 +169,9 @@ defmodule MaplibreX.Components.Map do
 
       <.map id="map" center={[-9.14, 38.72]} zoom={11} projection="globe" fly />
 
+  With `curtain` (see "Loading curtain"), the flight starts once the curtain
+  is gone, so that the visitor sees it from its start.
+
   ## Projection
 
   Without `projection`, the style decides the projection: the one it
@@ -202,6 +205,118 @@ defmodule MaplibreX.Components.Map do
   fully supported on vertical perspective projection" and, when the map has
   moved, does not bring the centre of the map onto the terrain's surface,
   as it does on a flat map.
+
+  ## Loading curtain
+
+  While a map draws for the first time, its tiles arrive and are redrawn at
+  one level of detail after another. A map given `curtain` hides that: an
+  opaque cover with a loader stands over the map until its first render is
+  complete (MapLibre's first `idle` event), then fades out. It is off by
+  default:
+
+      <.map id="map" center={[-9.14, 38.72]} zoom={11} curtain />
+
+  The curtain is rendered inside the map element, so it is there from the
+  first paint, before any JavaScript runs; the map element keeps its `id`,
+  its hook and its class, and MapLibre draws the map behind the curtain.
+  While the curtain covers the map, the map element has `aria-busy="true"`,
+  and the curtain is a `role="status"` with a text for assistive technology,
+  "Loading map". Once the map has rendered, `aria-busy` goes, the curtain at
+  once stops taking focus and pointer events (it becomes `inert`) and fades
+  out, and it is then hidden (`hidden`).
+
+  `curtain` is `true`, or a map of these options, each optional, with atom
+  or string keys (`nil` counts as not given, an unknown key raises):
+
+    * `timeout` - the longest the curtain covers the map, in milliseconds,
+      `8000` unless given. A map whose first render has not completed by
+      then (a tile server that does not answer, a network that is gone) is
+      shown as it is
+    * `label` - the status text for assistive technology, `"Loading map"`
+      unless given
+
+  For example:
+
+      <.map id="map" curtain={%{timeout: 5000, label: "Cargando el mapa"}} />
+
+  The curtain also lifts at once when the map's style cannot be loaded, or
+  MapLibre cannot create the map: such a map does not render, and the
+  curtain would only hide that. An error about a tile or a source leaves it
+  in place: the map still renders.
+
+  ### Your own loader
+
+  The `loader` slot replaces the built-in loader, a turning ring, with
+  markup of your own. The label is still there for assistive technology, so
+  mark your loader `aria-hidden="true"` unless it says something the label
+  does not:
+
+      <.map id="map" curtain>
+        <:loader>
+          <img src="/images/logo.svg" alt="" aria-hidden="true" class="size-12 motion-safe:animate-pulse" />
+        </:loader>
+      </.map>
+
+  Without `curtain`, the slot is ignored. Components for the map still go in
+  the default slot, which is rendered after the map element as always.
+
+  ### Styles
+
+  The curtain's styles are in the library's stylesheet, `maplibrex.css`
+  (see the README). Restyle the curtain with these CSS custom properties,
+  set on `:root`, on a wrapper or on the map element; the stylesheet never
+  sets them, so no `!important` is needed:
+
+    * `--maplibrex-curtain-background` - the curtain's background, `Canvas`
+      unless set: the background of a page in the color scheme the page
+      uses (its CSS `color-scheme`), white on a light page and near black
+      on a dark one, which follows a theme toggle that sets `color-scheme`.
+      A page that is dark without declaring `color-scheme` gets a white
+      curtain: set this property for it
+    * `--maplibrex-loader-color` - the colour of the built-in loader,
+      `#3498db` unless set
+    * `--maplibrex-curtain-fade` - how long the curtain fades out, `300ms`
+      unless set; `0s` for no fade
+
+  For example, for a dark basemap on a light page:
+
+  ```css
+  #map {
+    --maplibrex-curtain-background: #050810;
+    --maplibrex-loader-color: #f8fafc;
+  }
+  ```
+
+  With `prefers-reduced-motion: reduce`, the curtain does not fade and the
+  built-in loader does not turn: the curtain covers the map, then
+  disappears. For other changes, the curtain is `.maplibrex-curtain`, the
+  built-in loader `.maplibrex-loader` and the label
+  `.maplibrex-curtain-label`; while it fades out, the curtain is
+  `.maplibrex-curtain[inert]`, and once gone `.maplibrex-curtain[hidden]`.
+  The stylesheet stacks it above MapLibre's controls, which it covers too.
+
+  A page without the library's stylesheet has no cover: the curtain is then
+  an unstyled element at the top of the map element, under MapLibre's
+  canvas, and its label shows as plain text until the map draws over it.
+  It is hidden once the map has rendered, as always: `hidden` needs no
+  stylesheet.
+
+  ### With `fly` and `projection`
+
+  With `fly`, the flight starts once the curtain is gone, so that the
+  visitor sees it from its start. When the timeout lifts the curtain before
+  the map's first render, the flight still waits for that render, as it
+  does without a curtain. With `projection`, the map is already drawn in
+  its projection when the curtain lifts.
+
+  ### Once, at mount
+
+  The curtain is for the map's first render. `curtain` is read when the map
+  mounts only, like `fly`: adding, changing or removing it later does
+  nothing, and the curtain never comes back, on a new style or for anything
+  else. A map removed before its curtain is gone leaves no timer or listener
+  behind. The curtain pushes no event of its own: `map:loaded` and the
+  others are pushed when they would be without it.
   """
 
   use Phoenix.Component
@@ -281,6 +396,12 @@ defmodule MaplibreX.Components.Map do
     after mount applies at once; no longer giving it goes back to the
     projection the style declares, or mercator. See "Projection" in the
     module documentation
+  * `curtain` - Cover the map with a loader until its first render is
+    complete. `true`, or a map of `timeout` (milliseconds, `8000` unless
+    given) and `label` (the status text for assistive technology,
+    `"Loading map"` unless given); see "Loading curtain" in the module
+    documentation. Off by default. Read when the map mounts only: a change
+    after mount does nothing
   * `class` - CSS classes for the map container. Read when the map mounts
     only: LiveView does not patch the attributes of the map element, which is
     `phx-update="ignore"`, except its `data-*` ones. Put classes that change
@@ -307,6 +428,9 @@ defmodule MaplibreX.Components.Map do
     for this map. It is rendered right after the map element, as its
     sibling, not inside the map container: see "Nesting components" in the
     module documentation
+  * `loader` - Optional markup that replaces the built-in loader of the
+    curtain; ignored without `curtain`. See "Loading curtain" in the module
+    documentation
   """
   attr :id, :string, required: true
   attr :center, :list, default: nil
@@ -332,6 +456,10 @@ defmodule MaplibreX.Components.Map do
     doc:
       "a projection name, such as `\"globe\"` or `:globe`, or MapLibre's projection specification as a map"
 
+  attr :curtain, :any,
+    default: nil,
+    doc: "`true`, or a map of `:timeout` and `:label`; read at mount only"
+
   attr :class, :string, default: "maplibrex-map"
   attr :testid, :string, default: nil
   attr :rest, :global
@@ -339,7 +467,14 @@ defmodule MaplibreX.Components.Map do
 
   slot :inner_block, required: false
 
+  slot :loader,
+    doc: "replaces the curtain's built-in loader; ignored without `curtain`"
+
   def map(assigns) do
+    # The loading curtain (#57): its timeout goes to MapHook in the config,
+    # its label into the markup.
+    curtain = curtain_options(assigns.curtain, assigns.id)
+
     # The attributes default to nil, so the configured defaults are filled in
     # here (#25). The style is resolved at once. The camera defaults travel in
     # their own keys: MapHook opens the map at them, while `center` and `zoom`
@@ -366,8 +501,12 @@ defmodule MaplibreX.Components.Map do
       |> maybe_put(:maxBounds, assigns.max_bounds)
       |> maybe_put(:fly, fly_config(assigns.fly, assigns.id))
       |> maybe_put(:projection, projection_config(assigns.projection, assigns.id))
+      |> maybe_put(:curtain, curtain && Map.take(curtain, [:timeout]))
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
+    assigns =
+      assigns
+      |> assign(:config, Jason.encode!(Events.put(config, assigns.events)))
+      |> assign(:curtain_label, curtain && curtain.label)
 
     ~H"""
     <%!--
@@ -383,6 +522,12 @@ defmodule MaplibreX.Components.Map do
       The same rule means LiveView never patches anything inside the map
       element, so the slot is rendered right after it, as its sibling: nested
       components follow their assigns, mount and unmount like any other (#15).
+
+      The loading curtain (#57) is the one thing rendered inside it: it is
+      there from the first paint, before any JavaScript runs, MapLibre adds
+      its own elements after it without touching it, and LiveView leaves it,
+      and `aria-busy`, which is not a `data-*` attribute, to MapHook from
+      then on. Without `curtain` the element is empty, as before.
     --%>
     <div
       id={@id}
@@ -391,8 +536,9 @@ defmodule MaplibreX.Components.Map do
       data-config={@config}
       data-testid={@testid || "maplibrex-map-#{@id}"}
       class={@class}
+      aria-busy={@curtain_label && "true"}
       {@rest}
-    ></div><%= render_slot(@inner_block) %>
+    ><div :if={@curtain_label} class="maplibrex-curtain" role="status"><%= if @loader == [] do %><span class="maplibrex-loader" aria-hidden="true"></span><% else %><%= render_slot(@loader) %><% end %><span class="maplibrex-curtain-label"><%= @curtain_label %></span></div></div><%= render_slot(@inner_block) %>
     """
   end
 
@@ -537,6 +683,46 @@ defmodule MaplibreX.Components.Map do
     raise ArgumentError,
           "#{tag(id)}: projection must be a name, as a string or an atom, " <>
             "or a map (MapLibre's projection specification), got: #{inspect(other)}"
+  end
+
+  # The loading curtain (#57): the longest it covers the map when the map's
+  # first render never completes (a tile server that does not answer, say),
+  # and the status it gives assistive technology.
+  @curtain_timeout 8000
+  @curtain_label "Loading map"
+
+  # `curtain` resolved: nil for none; otherwise its timeout, which MapHook
+  # takes in the config, and its label, which stays in the markup. Keys may
+  # be atoms or strings; a nil value counts as not given.
+  defp curtain_options(curtain, _id) when curtain in [nil, false], do: nil
+  defp curtain_options(true, id), do: curtain_options(%{}, id)
+
+  defp curtain_options(curtain, id) when is_map(curtain) and not is_struct(curtain) do
+    options = take_options!(curtain, [:timeout, :label], "curtain option", id)
+
+    %{
+      timeout: curtain_timeout(Map.get(options, :timeout, @curtain_timeout), id),
+      label: curtain_label(Map.get(options, :label, @curtain_label), id)
+    }
+  end
+
+  defp curtain_options(other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: curtain must be true, false, nil or a map, got: #{inspect(other)}"
+  end
+
+  defp curtain_timeout(timeout, _id) when is_number(timeout) and timeout > 0, do: timeout
+
+  defp curtain_timeout(other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: curtain :timeout must be a number > 0 (milliseconds), got: #{inspect(other)}"
+  end
+
+  defp curtain_label(label, _id) when is_binary(label) and label != "", do: label
+
+  defp curtain_label(other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: curtain :label must be a non-empty string, got: #{inspect(other)}"
   end
 
   # The opening flight (#56): the camera it starts from, a point over the

@@ -67,6 +67,19 @@ export interface MapConfig extends MaplibreXConfig {
    * projection specification. Left out, the style decides.
    */
   projection?: string | object;
+  /**
+   * The loading curtain (#57), when the component has `curtain`: it renders
+   * the curtain inside the map element. Read when the map mounts only.
+   */
+  curtain?: CurtainConfig;
+}
+
+/**
+ * The loading curtain of a map (#57), as the component resolves `curtain`:
+ * the longest it covers the map, in milliseconds.
+ */
+export interface CurtainConfig {
+  timeout?: number;
 }
 
 /**

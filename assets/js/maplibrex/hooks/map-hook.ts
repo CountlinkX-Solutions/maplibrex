@@ -15,6 +15,7 @@ import { CAMERA_FIELDS, type CameraField, cameraOf, sameCameraValue } from '../c
 import { announceStyleChanges, changeStyle } from '../core/style-change';
 import { InitialFlight } from '../core/initial-flight';
 import { MapProjection } from '../core/map-projection';
+import { Curtain } from '../core/curtain';
 
 import { logger } from '../core/logger';
 
@@ -35,6 +36,8 @@ interface MapHookState {
   flight?: InitialFlight;
   /** Puts the config's `projection` on the map, and on every new style (#68). */
   projection?: MapProjection;
+  /** The loading curtain of a map with `curtain` (#57), until the map is removed. */
+  curtain?: Curtain;
   cleanup?: () => void;
 }
 
@@ -231,7 +234,11 @@ function applyCamera(state: MapHookState, newConfig: MapConfig, fields: CameraFi
 export const MapHook: LiveViewHook = {
   mounted(this: any) {
     const el = this.el as HTMLElement;
-    
+    // The loading curtain the component rendered inside the map element, if
+    // any (#57). Found first, so that it does not stay over a map that
+    // cannot be created.
+    let curtain: Curtain | undefined;
+
     try {
       // Read the configuration off the element
       const configStr = el.dataset.config;
@@ -242,6 +249,7 @@ export const MapHook: LiveViewHook = {
 
       const config: MapConfig = JSON.parse(configStr);
       const mapId = config.id;
+      curtain = Curtain.find(el, config);
 
       // Create the map instance. Without a `center` or `zoom`, it opens at the
       // configured defaults the component sends (#25); `bounds`, which
@@ -280,7 +288,7 @@ export const MapHook: LiveViewHook = {
       const dispatcher = createEventDispatcher(this, map, mapId, true);
 
       // Stash state on the hook
-      const state: MapHookState = { map, dispatcher, config, rawConfig: configStr, flight };
+      const state: MapHookState = { map, dispatcher, config, rawConfig: configStr, flight, curtain };
       (this as any)._maplibrex = state;
       announceStyleChanges(map, () => styleChangeComing(el, state));
       setAttribution(state, config.attributionControl !== false);
@@ -289,6 +297,9 @@ export const MapHook: LiveViewHook = {
       // on each new style. MapLibre fires no move event for it, so the flight
       // does not take it for a move (#68).
       state.projection = new MapProjection(map, mapId, () => state.config.projection);
+      // The curtain lifts on the first idle, so over a map drawn in its
+      // projection, and holds the opening flight until it is gone (#57).
+      if (curtain) curtain.watch(map, flight?.hold());
 
       // A camera command, before or during the opening flight, wins over it
       // (#56). These listeners run before the commands' own, below.
@@ -359,6 +370,9 @@ export const MapHook: LiveViewHook = {
 
     } catch (error) {
       console.error('[MaplibreX] Error mounting map:', error);
+      // Nothing is coming to lift the curtain for: show the map element as
+      // it is (#57).
+      curtain?.lift();
     }
   },
 
@@ -438,9 +452,11 @@ export const MapHook: LiveViewHook = {
       const mapId = state.config.id;
 
       // No opening flight from now on, and none of its listeners left (#56),
-      // nor a projection still waiting for the style (#68)
+      // nor a projection still waiting for the style (#68), nor a curtain
+      // still waiting to lift (#57)
       state.flight?.end();
       state.projection?.destroy();
+      state.curtain?.destroy();
 
       // Tear down the event dispatcher
       state.dispatcher.cleanup();

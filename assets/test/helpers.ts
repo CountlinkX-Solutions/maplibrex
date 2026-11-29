@@ -140,6 +140,8 @@ export interface MountOptions {
    * fails.
    */
   pushEvent?: (event: string, payload: unknown) => unknown;
+  /** Attributes the element carries when `mounted()` runs, as the server rendered them. */
+  attributes?: Record<string, string>;
 }
 
 /**
@@ -156,6 +158,7 @@ export function mountHook(
   const el = document.createElement('div');
   el.id = String(config.id);
   el.dataset.config = JSON.stringify(config);
+  for (const [name, value] of Object.entries(options.attributes ?? {})) el.setAttribute(name, value);
   el.innerHTML = innerHTML;
   document.body.appendChild(el);
 
