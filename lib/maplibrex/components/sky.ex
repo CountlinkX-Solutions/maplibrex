@@ -2,6 +2,20 @@ defmodule MaplibreX.Components.Sky do
   @moduledoc """
   Sky component for adding atmospheric sky rendering to MapLibre maps.
 
+  > #### Does not work yet {: .warning}
+  >
+  > `<.sky>` draws no sky on any supported maplibre-gl version
+  > ([#14](https://github.com/CountlinkX-Solutions/maplibrex/issues/14)).
+  > Its hook adds a layer of type `"sky"` with Mapbox GL sky paint
+  > properties, and MapLibre has no such layer type: its sky is a style
+  > property, set with `map.setSky()`, with other keys. MapLibre refuses the
+  > layer with a style validation error, which the map logs and pushes as
+  > `map:error`. The hook pushes `sky:added` all the same, and changes to the
+  > attributes and the removal of the component do nothing (no
+  > `sky:removed`). The attributes below describe what the component was
+  > meant to do. They follow Mapbox's sky, not MapLibre's, so the fix is
+  > expected to change them.
+
   This component adds a realistic sky layer that responds to map pitch and bearing,
   enhancing 3D terrain and building visualizations. The sky appearance changes
   dynamically based on the sun position.
@@ -71,6 +85,10 @@ defmodule MaplibreX.Components.Sky do
 
   @doc """
   Renders a sky layer component.
+
+  It does not work yet: MapLibre refuses the layer it adds, and no sky is
+  drawn ([#14](https://github.com/CountlinkX-Solutions/maplibrex/issues/14)).
+  See the module documentation.
 
   ## Attributes
 
