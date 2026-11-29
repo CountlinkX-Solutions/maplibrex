@@ -16,11 +16,13 @@
  * - MapLibre reads `fitBoundsOptions` on every position, and
  *   `positionOptions` on every position request, so new
  *   `fit_bounds_options` and `position_options` apply to the same control.
- *   One the template does not give is MapLibre's own (#76): the control is
- *   created without the two, and what MapLibre fills in is kept for the
+ *   One the template does not give is MapLibre's own (#76), except that the
+ *   position is asked for with high accuracy, as it always was: the control
+ *   is created without the two, and what MapLibre fills in is kept for the
  *   control. `fit_bounds_options` replace MapLibre's, as MapLibre takes
- *   them; `position_options` override them key by key, so that giving
- *   `enableHighAccuracy` keeps MapLibre's 6 second `timeout`.
+ *   them; `position_options` override the defaults key by key, so that a
+ *   `timeout` alone keeps high accuracy, and `enableHighAccuracy: false`
+ *   alone keeps MapLibre's 6 second `timeout`.
  * - A new `position` moves the control, tracking and all.
  * - A control that leaves the map, removed or replaced, takes its accuracy
  *   circle with it, which MapLibre leaves behind for a control created with
@@ -61,9 +63,16 @@ interface GeolocateControlConfig extends ManagedControlConfig {
   showUserLocation?: boolean;
   /** Left out when the template gives none: MapLibre's own apply (#76). */
   fitBoundsOptions?: maplibregl.FitBoundsOptions;
-  /** Left out when the template gives none: MapLibre's own apply (#76). */
+  /** Left out when the template gives none: the defaults apply (#76). */
   positionOptions?: PositionOptions;
 }
+
+/**
+ * The position options of a control, under those the template gives and
+ * over MapLibre's (#76): high accuracy, which the control has always asked
+ * for (MapLibre's own default is off).
+ */
+const POSITION_DEFAULTS: PositionOptions = { enableHighAccuracy: true };
 
 type Control = maplibregl.GeolocateControl;
 
@@ -71,17 +80,15 @@ type Control = maplibregl.GeolocateControl;
 const maplibreDefaults = new WeakMap<Control, { fitBoundsOptions?: maplibregl.FitBoundsOptions; positionOptions?: PositionOptions }>();
 
 /**
- * Give `control` the `fitBoundsOptions` and `positionOptions` of `config`,
- * MapLibre's own for those it does not give (#76). MapLibre reads both when
- * it uses them, so setting them on the control's options is the same as
- * creating it with them.
+ * Give `control` the `fitBoundsOptions` of `config`, or MapLibre's own, and
+ * its `positionOptions` key by key over `POSITION_DEFAULTS` over MapLibre's
+ * own (#76). MapLibre reads both when it uses them, so setting them on the
+ * control's options is the same as creating it with them.
  */
 function applyLiveOptions(control: Control, config: GeolocateControlConfig): void {
   const defaults = maplibreDefaults.get(control) ?? {};
   control.options.fitBoundsOptions = config.fitBoundsOptions ?? defaults.fitBoundsOptions;
-  control.options.positionOptions = config.positionOptions
-    ? { ...defaults.positionOptions, ...config.positionOptions }
-    : defaults.positionOptions;
+  control.options.positionOptions = { ...defaults.positionOptions, ...POSITION_DEFAULTS, ...config.positionOptions };
 }
 
 /** The controls following the user: tracking, between `trackuserlocationstart` and `trackuserlocationend`. */

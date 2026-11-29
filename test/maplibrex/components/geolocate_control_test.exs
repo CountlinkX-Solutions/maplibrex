@@ -137,10 +137,10 @@ defmodule MaplibreX.Components.GeolocateControlTest do
 
       html =
         rendered_to_string(~H"""
-        <.geolocate_control id="geo" map_id="map" position_options={%{enableHighAccuracy: true}} />
+        <.geolocate_control id="geo" map_id="map" position_options={%{enableHighAccuracy: false}} />
         """)
 
-      assert html =~ ~s(&quot;positionOptions&quot;:{&quot;enableHighAccuracy&quot;:true})
+      assert html =~ ~s(&quot;positionOptions&quot;:{&quot;enableHighAccuracy&quot;:false})
     end
 
     test "accepts all valid positions" do

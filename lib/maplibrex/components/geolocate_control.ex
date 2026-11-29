@@ -35,13 +35,14 @@ defmodule MaplibreX.Components.GeolocateControl do
         fit_bounds_options={%{maxZoom: 15, padding: 50}}
       />
 
-  Asking the device for its most accurate position (GPS where it has one,
-  which takes longer and uses more battery):
+  The control asks the device for its most accurate position (GPS where it
+  has one). A position of normal accuracy comes sooner and uses less
+  battery:
 
       <.geolocate_control
         id="geolocate-1"
         map_id="my-map"
-        position_options={%{enableHighAccuracy: true}}
+        position_options={%{enableHighAccuracy: false}}
       />
 
   ## Events
@@ -123,12 +124,13 @@ defmodule MaplibreX.Components.GeolocateControl do
   * `position_options` - Options for the browser's position requests (the
     Geolocation API's `PositionOptions`): `enableHighAccuracy`, `timeout`
     (milliseconds) and `maximumAge` (milliseconds). Without it (or with
-    `%{}`), MapLibre's own: `%{enableHighAccuracy: false, timeout: 6000,
-    maximumAge: 0}`. Each key given replaces MapLibre's, and the others
-    keep theirs, so `%{enableHighAccuracy: true}` keeps the 6 second
-    timeout. A new value applies to the next position request: a control
-    already tracking the user keeps the options it started with until it
-    starts again
+    `%{}`), `%{enableHighAccuracy: true, timeout: 6000, maximumAge: 0}`:
+    the most accurate position the device has, and MapLibre's timeout and
+    maximum age. Each key given replaces its default, and the others keep
+    theirs, so `%{enableHighAccuracy: false}` asks for a position of normal
+    accuracy and keeps the 6 second timeout. A new value applies to the
+    next position request: a control already tracking the user keeps the
+    options it started with until it starts again
   * `events` - List of the events to push to the LiveView, e.g.
     `["geolocate:location_found"]`. Optional: without it, every event listed under Events
     is pushed. A new list applies to the next event
