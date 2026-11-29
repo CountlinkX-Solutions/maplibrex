@@ -5,6 +5,44 @@ defmodule MaplibreX.Components.ZoomRangeTest do
   import MaplibreX.Components.ZoomRange
   import ExUnit.CaptureIO
 
+  describe "zoom_range/1 takes fractional zoom levels (#77)" do
+    test "min and max given as floats compile without a warning" do
+      source = ~S'''
+      defmodule MaplibreX.Components.ZoomRangeTest.Fractional do
+        use Phoenix.Component
+        import MaplibreX.Components.ZoomRange
+
+        def example(assigns) do
+          ~H"""
+          <.zoom_range id="detail" map_id="map" min={10.5} max={14.25}>Details</.zoom_range>
+          """
+        end
+      end
+      '''
+
+      # The warnings are collected here; capture_io keeps them off the output.
+      {_output, diagnostics} =
+        Code.with_diagnostics(fn -> capture_io(:stderr, fn -> Code.compile_string(source) end) end)
+
+      assert Enum.map(diagnostics, & &1.message) == []
+    after
+      :code.purge(MaplibreX.Components.ZoomRangeTest.Fractional)
+      :code.delete(MaplibreX.Components.ZoomRangeTest.Fractional)
+    end
+
+    test "sends fractional levels as given" do
+      assigns = %{min: 10.5, max: 14.25}
+
+      html =
+        rendered_to_string(~H"""
+        <.zoom_range id="detail" map_id="map" min={@min} max={@max}>Details</.zoom_range>
+        """)
+
+      assert html =~ ~s(&quot;min&quot;:10.5)
+      assert html =~ ~s(&quot;max&quot;:14.25)
+    end
+  end
+
   describe "zoom_range/1" do
     test "renders basic zoom range with required attributes and slot content" do
       assigns = %{

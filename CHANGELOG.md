@@ -524,6 +524,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `geolocate:location_error` (timeout) when the browser has none within 6
   seconds. Give `position_options={%{enableHighAccuracy: true}}` for the
   previous accuracy.
+- `<.zoom_range>` declared `min` and `max` as integers ([#77]), so a
+  fractional zoom level such as `min={10.5}`, which the hook has always
+  handled, raised a compile-time warning in a template that imports the
+  component's module. Both now take any number. The README still said
+  that markers and popups have to come after their map; since this
+  release they wait for it, and the README says so.
 
 ## [0.2.1] - 2026-11-26
 
@@ -980,6 +986,7 @@ First public release.
 [#68]: https://github.com/CountlinkX-Solutions/maplibrex/issues/68
 [#72]: https://github.com/CountlinkX-Solutions/maplibrex/issues/72
 [#76]: https://github.com/CountlinkX-Solutions/maplibrex/issues/76
+[#77]: https://github.com/CountlinkX-Solutions/maplibrex/issues/77
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0
