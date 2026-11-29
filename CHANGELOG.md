@@ -545,6 +545,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `marker` that its four carry `markerId` and `lngLat`. (`image_source`
   and `video_source` list the events their hooks push since 0.2.1, and
   `marker` documents `popup_text` and `popup_html` since this release.)
+- Every HEEx example in the docs now compiles when pasted into a template
+  ([#29]). The `geojson_layer` examples passed `paint` and `layout` maps
+  without braces (`paint=%{...}`, now `paint={%{...}}`), a HEEx syntax
+  error; the `custom_layer` shader example gave `uniforms={%{...}}`; and
+  the `fit_bounds/3` example put an Elixir assignment in its markup. A
+  test now finds the examples in the README and in the docs of every
+  module, compiles each one, and fails on a syntax error or a compiler
+  warning, an undeclared attribute or a value of the wrong type among
+  them.
 
 ## [0.2.1] - 2026-11-26
 
@@ -975,6 +984,7 @@ First public release.
 [#26]: https://github.com/CountlinkX-Solutions/maplibrex/issues/26
 [#27]: https://github.com/CountlinkX-Solutions/maplibrex/issues/27
 [#28]: https://github.com/CountlinkX-Solutions/maplibrex/issues/28
+[#29]: https://github.com/CountlinkX-Solutions/maplibrex/issues/29
 [#34]: https://github.com/CountlinkX-Solutions/maplibrex/issues/34
 [#35]: https://github.com/CountlinkX-Solutions/maplibrex/issues/35
 [#36]: https://github.com/CountlinkX-Solutions/maplibrex/issues/36
