@@ -15,3 +15,15 @@ export function given<T extends Record<string, unknown>>(options: T): Partial<T>
     Object.entries(options).filter(([, value]) => value !== undefined && value !== null)
   ) as Partial<T>;
 }
+
+/**
+ * `{ essential: true }` for a camera command that asks for it, `{}`
+ * otherwise. MapLibre turns a `flyTo` or `fitBounds` that is not essential
+ * into a jump when the visitor asks for reduced motion
+ * (`prefers-reduced-motion: reduce`); an application marks a command
+ * essential when the animation itself is what the visitor needs (#61). The
+ * opening flight (core/initial-flight.ts) is never essential.
+ */
+export function essentialOption(essential: unknown): { essential?: true } {
+  return essential === true ? { essential: true } : {};
+}

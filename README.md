@@ -372,6 +372,12 @@ alias MaplibreX.Components.Map
 Available: `fly_to/4`, `jump_to/4`, `fit_bounds/3`, `set_style/2`, `zoom_in/1`,
 `zoom_out/1`, `reset_north/1`.
 
+The animations respect the visitor's `prefers-reduced-motion` setting: for a
+visitor who asks for reduced motion, MapLibre moves the map at once instead.
+Pass `essential: true` to `fly_to/4` or `fit_bounds/3` (or in the payload of
+`map:fly_to` and `map:fit_bounds`, below) for an animation the visitor needs
+to see.
+
 ### Commands pushed from the server
 
 The same commands can be sent from the LiveView process with `push_event/3`:

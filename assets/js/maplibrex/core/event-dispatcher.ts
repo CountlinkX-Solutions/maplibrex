@@ -16,7 +16,7 @@ import type {
 } from '../types';
 import { debounce } from '../utils/debounce';
 import { type Camera, CameraReports } from './camera-reports';
-import { given } from './options';
+import { essentialOption, given } from './options';
 import { type PushOutcome, push, settle } from './push';
 import { changeStyle } from './style-change';
 
@@ -127,14 +127,15 @@ export class EventDispatcher {
    * Wires up the handlers for events coming from LiveView into the map
    */
   setupLiveViewHandlers(): void {
-    // Move the map to a location
+    // Move the map to a location. Essential only when the payload says so,
+    // so that MapLibre respects reduced motion otherwise (#61).
     this.onMapCommand('map:fly_to', (payload: any) => {
-      const { center, zoom, duration, bearing, pitch } = payload;
+      const { center, zoom, duration, bearing, pitch, essential } = payload;
       
       this.map.flyTo({
         ...given({ center, zoom, bearing, pitch }),
         duration: duration || 1000,
-        essential: true
+        ...essentialOption(essential)
       });
     });
 
@@ -147,12 +148,13 @@ export class EventDispatcher {
 
     // Fit the map to bounds
     this.onMapCommand('map:fit_bounds', (payload: any) => {
-      const { bounds, padding, maxZoom, duration } = payload;
+      const { bounds, padding, maxZoom, duration, essential } = payload;
       
       this.map.fitBounds(bounds, {
         ...given({ maxZoom }),
         padding: padding || 50,
-        duration: duration || 1000
+        duration: duration || 1000,
+        ...essentialOption(essential)
       });
     });
 
