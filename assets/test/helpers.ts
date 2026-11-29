@@ -3,6 +3,7 @@ import { Socket } from 'phoenix';
 import { LiveSocket } from 'phoenix_live_view';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import { Attribution } from '../js/maplibrex/core/attribution';
+import { resetDebug } from '../js/maplibrex/core/logger';
 import { MapHooks } from '../js/maplibrex';
 import { FakeMap, type FakeMapOptions, resetMocks } from './mocks/maplibre-gl';
 
@@ -282,6 +283,7 @@ export function resetEnvironment(): void {
   boundListeners.splice(0).forEach(([type, listener, options]) => window.removeEventListener(type, listener, options));
   MapManager.clear();
   Attribution.clear();
+  resetDebug();
   resetMocks();
   document.body.innerHTML = '';
 }

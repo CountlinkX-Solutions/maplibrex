@@ -283,7 +283,8 @@ A `<.map>` without `style`, `center` or `zoom` uses them.
 
 To see MaplibreX's lifecycle logging in the browser console, set
 `window.__MAPLIBREX_DEBUG__ = true` before the bundle loads, or pass
-`debug={true}` to a `<.map>`. Warnings and errors are always logged.
+`debug={true}` to a `<.map>`: the logging is then on for the whole page while
+that map is on it. Warnings and errors are always logged.
 
 ## Components
 

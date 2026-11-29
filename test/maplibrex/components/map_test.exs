@@ -93,6 +93,26 @@ defmodule MaplibreX.Components.MapTest do
     end
   end
 
+  describe "map/1 debug (#21)" do
+    test "debug={true} asks MapHook for debug output, in the config" do
+      assigns = %{}
+
+      html = rendered_to_string(~H"<.map id='m' debug={true} />")
+
+      assert config_of(html)["debug"] == true
+      # Not a stray HTML attribute on the map element any more.
+      {attributes, _inside} = map_element(html)
+      refute attributes =~ ~r/\sdebug(=|\s|>|$)/
+    end
+
+    test "a map without debug, or with debug false, sends no debug key" do
+      assigns = %{}
+
+      refute Map.has_key?(config_of(rendered_to_string(~H"<.map id='m' />")), "debug")
+      refute Map.has_key?(config_of(rendered_to_string(~H"<.map id='m' debug={false} />")), "debug")
+    end
+  end
+
   describe "map/1 fly (#56)" do
     @default_from %{"center" => [80, -20], "zoom" => 0.8, "bearing" => 0, "pitch" => 0}
 

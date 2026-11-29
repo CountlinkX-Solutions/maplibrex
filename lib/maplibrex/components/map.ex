@@ -404,6 +404,13 @@ defmodule MaplibreX.Components.Map do
     `"Loading map"` unless given); see "Loading curtain" in the module
     documentation. Off by default. Read when the map mounts only: a change
     after mount does nothing
+  * `debug` - Log MaplibreX's lifecycle messages (`[MaplibreX] ...`) in the
+    browser console. Defaults to `false`. Debug output is for the whole
+    page, every map and component on it: it is on while any map on the
+    page has `debug`, or while `window.__MAPLIBREX_DEBUG__` is `true` (see
+    the README). A map without it does not turn off another's. A change
+    after mount turns the output on or off at once. Warnings and errors are
+    always logged
   * `class` - CSS classes for the map container. Read when the map mounts
     only: LiveView does not patch the attributes of the map element, which is
     `phx-update="ignore"`, except its `data-*` ones. Put classes that change
@@ -462,6 +469,10 @@ defmodule MaplibreX.Components.Map do
     default: nil,
     doc: "`true`, or a map of `:timeout` and `:label`; read at mount only"
 
+  attr :debug, :boolean,
+    default: false,
+    doc: "log MaplibreX's lifecycle messages in the browser console, for the whole page"
+
   attr :class, :string, default: "maplibrex-map"
   attr :testid, :string, default: nil
   attr :rest, :global
@@ -504,6 +515,8 @@ defmodule MaplibreX.Components.Map do
       |> maybe_put(:fly, fly_config(assigns.fly, assigns.id))
       |> maybe_put(:projection, projection_config(assigns.projection, assigns.id))
       |> maybe_put(:curtain, curtain && Map.take(curtain, [:timeout]))
+      # Only when asked for: MapHook reads a missing key as no debug output (#21).
+      |> maybe_put(:debug, if(assigns.debug, do: true))
 
     assigns =
       assigns

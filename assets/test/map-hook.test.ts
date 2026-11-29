@@ -17,6 +17,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
+import { isDebug } from '../js/maplibrex/core/logger';
 import { CircleLayerHook, MapHook } from '../js/maplibrex/hooks';
 import { type FakeMap, INTERACTION_HANDLERS, type StyleSpec } from './mocks/maplibre-gl';
 import { type MountOptions, type MountedHook, mountHook, renderLiveView, resetEnvironment } from './helpers';
@@ -142,6 +143,55 @@ describe('MapHook opens the map at the defaults the component sends (#25)', () =
     expect(map.setCenter).not.toHaveBeenCalled();
     expect(map.setZoom).not.toHaveBeenCalled();
     expect(cameraOf(map)).toMatchObject({ center: [4.9, 52.37], zoom: 8 });
+  });
+});
+
+describe('MapHook and debug output (#21)', () => {
+  /** A second map on the page, with its own id. */
+  function mountOther(extra: Record<string, unknown> = {}): MountedHook {
+    return mountHook(MapHook, configFor({ id: 'other', ...extra }));
+  }
+
+  it('a map with debug turns on the library’s debug output', () => {
+    expect(isDebug()).toBe(false);
+
+    mountMap({ debug: true });
+
+    expect(isDebug()).toBe(true);
+  });
+
+  it('a map without debug leaves debug output off', () => {
+    mountMap();
+
+    expect(isDebug()).toBe(false);
+  });
+
+  it('a map without debug does not turn off the debug output another map asked for', () => {
+    mountMap({ debug: true });
+    mountOther();
+
+    expect(isDebug()).toBe(true);
+  });
+
+  it('follows debug after mount: on when it becomes true, off again when it is no longer given', () => {
+    const { m } = mountMap();
+
+    m.update(configFor({ debug: true }));
+    expect(isDebug()).toBe(true);
+
+    m.update(configFor());
+    expect(isDebug()).toBe(false);
+  });
+
+  it('keeps debug output on while any map on the page asks for it, and turns it off once none does', () => {
+    const { m } = mountMap({ debug: true });
+    const other = mountOther({ debug: true });
+
+    m.destroy();
+    expect(isDebug()).toBe(true);
+
+    other.destroy();
+    expect(isDebug()).toBe(false);
   });
 });
 
