@@ -382,9 +382,9 @@ defmodule MaplibreX.Components.Map do
     commands move the map either way
   * `attribution_control` - Show MapLibre's attribution control, in the
     bottom-right corner. Defaults to `true`. After mount, `false` removes it
-    and `true` adds it back. An `MaplibreX.Components.AttributionControl`
-    on the map takes its place while it is there, so that the map shows one
-    attribution control
+    and `true` adds it back. An `<.attribution_control>`
+    (`MaplibreX.Components.AttributionControl`) on the map takes its place
+    while it is there, so that the map shows one attribution control
   * `fly` - Open the map with a camera flight: it starts far out and flies
     to the map's camera once its first render is complete. `true`, or a map
     of `from` (the starting camera), `duration` or `speed`, and `curve`; see
