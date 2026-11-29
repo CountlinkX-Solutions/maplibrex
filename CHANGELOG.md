@@ -509,24 +509,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#76]). Without `fit_bounds_options` it sent `%{}`, which MapLibre takes
   as given: the map could zoom in past MapLibre's `maxZoom: 15` when it
   went to the user's position. And it created every control with
-  `positionOptions: {enableHighAccuracy: true}`, which drops MapLibre's
-  6 second `timeout`, so a position request could wait for ever. Now an
-  option the template does not give, or gives as `%{}`, is not sent, and
-  MapLibre's own apply: `maxZoom: 15` for the fit, and
-  `enableHighAccuracy: false`, `timeout: 6000`, `maximumAge: 0` for the
-  position. A new `position_options` attribute sets the position options;
-  each key given replaces MapLibre's and the others keep theirs, so
-  `position_options={%{enableHighAccuracy: true}}` asks for the most
-  accurate position and keeps the timeout. `fit_bounds_options` given
-  still replace MapLibre's, as before. Both follow the attribute after
-  mount, on the same control; one no longer given goes back to MapLibre's.
-  Visible changes: a control without `fit_bounds_options` stops at zoom 15
-  when it fits the map to the user's position; a control without
-  `position_options` asks the browser for a normal-accuracy position (on a
-  phone, often from Wi-Fi or the network rather than GPS), and reports
-  `geolocate:location_error` (timeout) when the browser has none within 6
-  seconds. Give `position_options={%{enableHighAccuracy: true}}` for the
-  previous accuracy.
+  `positionOptions: {enableHighAccuracy: true}` and nothing else, which
+  replaces MapLibre's position options as a whole: no `timeout`, so a
+  position request could wait for ever, and `maximumAge` 0, the browser's
+  default. Now an option the template does not give, or gives as `%{}`, is
+  not sent, and MapLibre's own apply: `maxZoom: 15` for the fit, and
+  `timeout: 6000` and `maximumAge: 0` for the position, which is still
+  asked for with `enableHighAccuracy: true`, as before. A new
+  `position_options` attribute sets the position options; each key given
+  replaces its default and the others keep theirs, so
+  `position_options={%{enableHighAccuracy: false}}` asks for a position of
+  normal accuracy and keeps the timeout. `fit_bounds_options` given still
+  replace MapLibre's, as before. Both follow the attribute after mount, on
+  the same control; one no longer given goes back to its default. Visible
+  changes: a control without `fit_bounds_options` stops at zoom 15 when it
+  fits the map to the user's position; and a position request that gets
+  no answer within 6 seconds, where it used to wait with no limit, now
+  ends with `geolocate:location_error` (code 3, timeout). Give
+  `position_options={%{timeout: ...}}` for a longer wait.
 - `<.zoom_range>` declared `min` and `max` as integers ([#77]), so a
   fractional zoom level such as `min={10.5}`, which the hook has always
   handled, raised a compile-time warning in a template that imports the

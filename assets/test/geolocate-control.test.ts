@@ -33,6 +33,8 @@ function config(extra: Record<string, unknown> = {}): Record<string, unknown> {
 /** MapLibre GL JS 5 and 6's own options for the geolocate control (`defaultOptions`). */
 const MAPLIBRE_FIT_BOUNDS = { maxZoom: 15 };
 const MAPLIBRE_POSITION = { enableHighAccuracy: false, maximumAge: 0, timeout: 6000 };
+/** The position options of a control given none: MapLibre's, with high accuracy on, as in 0.2.x. */
+const DEFAULT_POSITION = { ...MAPLIBRE_POSITION, enableHighAccuracy: true };
 
 const COORDS = {
   latitude: 40.4168,
@@ -93,13 +95,13 @@ describe('show_user_heading and show_user_location (#40)', () => {
 });
 
 describe('fit_bounds_options and position_options (#76)', () => {
-  it('a control given neither has MapLibre\'s own: a maximum zoom of 15, and a 6 second timeout', () => {
+  it('a control given neither has MapLibre\'s maximum zoom of 15 and 6 second timeout, with high accuracy on', () => {
     registerMap('map');
     mountHook(GeolocateControlHook, config());
 
     const { options } = GeolocateControl.instances[0];
     expect(options.fitBoundsOptions).toEqual(MAPLIBRE_FIT_BOUNDS);
-    expect(options.positionOptions).toEqual(MAPLIBRE_POSITION);
+    expect(options.positionOptions).toEqual(DEFAULT_POSITION);
   });
 
   it('fit_bounds_options given replace MapLibre\'s, as MapLibre takes them', () => {
@@ -109,14 +111,21 @@ describe('fit_bounds_options and position_options (#76)', () => {
     expect(GeolocateControl.instances[0].options.fitBoundsOptions).toEqual({ padding: 40 });
   });
 
-  it('position_options given override MapLibre\'s key by key, so the timeout stays unless given', () => {
+  it('position_options given override the defaults key by key: enableHighAccuracy false turns high accuracy off', () => {
     registerMap('map');
-    mountHook(GeolocateControlHook, config({ positionOptions: { enableHighAccuracy: true } }));
+    mountHook(GeolocateControlHook, config({ positionOptions: { enableHighAccuracy: false } }));
 
-    expect(GeolocateControl.instances[0].options.positionOptions).toEqual({ ...MAPLIBRE_POSITION, enableHighAccuracy: true });
+    expect(GeolocateControl.instances[0].options.positionOptions).toEqual(MAPLIBRE_POSITION);
   });
 
-  it('new values after mount apply to the same control, and options no longer given go back to MapLibre\'s', () => {
+  it('position_options without enableHighAccuracy keep high accuracy on', () => {
+    registerMap('map');
+    mountHook(GeolocateControlHook, config({ positionOptions: { timeout: 10000 } }));
+
+    expect(GeolocateControl.instances[0].options.positionOptions).toEqual({ ...DEFAULT_POSITION, timeout: 10000 });
+  });
+
+  it('new values after mount apply to the same control, and options no longer given go back to the defaults', () => {
     registerMap('map');
     const m = mountHook(GeolocateControlHook, config({ fitBoundsOptions: { maxZoom: 12 } }));
 
@@ -125,11 +134,11 @@ describe('fit_bounds_options and position_options (#76)', () => {
     expect(GeolocateControl.instances).toHaveLength(1);
     const { options } = GeolocateControl.instances[0];
     expect(options.fitBoundsOptions).toEqual(MAPLIBRE_FIT_BOUNDS);
-    expect(options.positionOptions).toEqual({ ...MAPLIBRE_POSITION, timeout: 10000 });
+    expect(options.positionOptions).toEqual({ ...DEFAULT_POSITION, timeout: 10000 });
 
     m.update(config());
 
-    expect(options.positionOptions).toEqual(MAPLIBRE_POSITION);
+    expect(options.positionOptions).toEqual(DEFAULT_POSITION);
   });
 
   it('a replacement control keeps the options the template gives', () => {
@@ -141,7 +150,7 @@ describe('fit_bounds_options and position_options (#76)', () => {
     expect(GeolocateControl.instances).toHaveLength(2);
     const { options } = GeolocateControl.instances[1];
     expect(options.fitBoundsOptions).toEqual({ maxZoom: 12 });
-    expect(options.positionOptions).toEqual({ ...MAPLIBRE_POSITION, timeout: 1000 });
+    expect(options.positionOptions).toEqual({ ...DEFAULT_POSITION, timeout: 1000 });
   });
 });
 
