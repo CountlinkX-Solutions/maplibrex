@@ -449,8 +449,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   components in the order they were first added in, so a layer component
   added before it goes back under it, where it went above it before. While
   a style URL is fetched the layer stays where it is. A style rebuilt from
-  scratch (as with terrain on) drops it, and it is added again, deleting
-  the WebGL program and buffer of its earlier add. Only the style changes
+  scratch (one that declares a terrain of its own, say) drops it, and it is
+  added again, deleting the WebGL program and buffer of its earlier add. With
+  terrain on, the style is diffed too since [#78]. Only the style changes
   MaplibreX makes are followed: after a `map.setStyle` called by
   application code, the layer stays where MapLibre leaves it.
 - `<.deckgl_layer>` accepted `before_id` and drew the layer on top of the
@@ -554,7 +555,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the preset's values instead of 0, so it shows where it used to be
   invisible.
 - A `<.terrain>` removed while the map was loading a style it rebuilds
-  from scratch (right after a basemap switch with terrain on, say) logged
+  from scratch (right after any basemap switch with terrain on, before the
+  fix of [#78] below; now after a style change made by application code,
+  say) logged
   `[MaplibreX] Could not disable terrain: Error: Style is not done
   loading.` and never pushed `terrain:disabled` ([#60]): it turned the
   terrain off with `map.setTerrain(null)`, which MapLibre refuses until the
@@ -563,6 +566,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   load, without a warning, and pushes `terrain:disabled` once, as any
   other removal does. A `<.terrain_control>` removed or switched off at
   that moment is quiet too.
+- With 3D terrain on (a `<.terrain>`, or a `<.terrain_control>` switched
+  on), every style change (a new `style`, `set_style/2` or `map:set_style`)
+  logged MapLibre's warning `Unable to perform style diff: TypeError: Cannot
+  read properties of undefined (reading '_checkLoaded'). Rebuilding the
+  style from scratch.` and rebuilt the whole style instead of diffing it
+  ([#78]). With continuous repaint on (an animated `<.custom_layer>`, or
+  `map.repaint` set by the application), or with changes in quick
+  succession, MapLibre also threw `TypeError: Cannot read properties of
+  undefined (reading 'shaderPreludeCode')` from its render loop, as it drew
+  frames while the rebuilt style loaded. The cause is in MapLibre GL JS 5
+  and 6: its style diff runs the terrain operation as
+  `map.setTerrain.apply(style, ...)`, which always throws, so any diff that
+  sees a terrain fails. Now the terrain component takes its terrain off
+  right before the change, MapLibre diffs the new style in as it does
+  without terrain, and the terrain is set again once the new style and its
+  DEM source are in place (`terrain:enabled` is not pushed again).
+  Continuous repaint is paused while a change is in progress and given
+  back once it is done, failed or timed out. Several changes in a row end
+  on the last one, with the terrain set once. A terrain removed during the
+  change stays off and pushes `terrain:disabled` once. Visible changes:
+  with terrain on, the map is flat while a style URL is fetched, and its
+  terrain comes back once the new style is in, where the map used to stay
+  in 3D during the fetch and then go blank while MapLibre rebuilt the
+  style; and since the style is now diffed, what a diff keeps is kept with
+  terrain on too (images added with `map.addImage`; a custom layer, which
+  goes back to its place without being added again). A terrain set by
+  application code (`map.setTerrain`) or declared by the style itself is
+  left to MapLibre, which still warns and rebuilds the style for it.
 
 ### Documentation
 
@@ -1046,6 +1077,7 @@ First public release.
 [#72]: https://github.com/CountlinkX-Solutions/maplibrex/issues/72
 [#76]: https://github.com/CountlinkX-Solutions/maplibrex/issues/76
 [#77]: https://github.com/CountlinkX-Solutions/maplibrex/issues/77
+[#78]: https://github.com/CountlinkX-Solutions/maplibrex/issues/78
 [#80]: https://github.com/CountlinkX-Solutions/maplibrex/issues/80
 [#81]: https://github.com/CountlinkX-Solutions/maplibrex/issues/81
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD

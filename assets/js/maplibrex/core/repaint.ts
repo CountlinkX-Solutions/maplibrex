@@ -7,7 +7,9 @@
  * the library need it on, or off, for a while: every animated
  * `<.custom_layer>` (one with `u_time`) while it is on the map, and a style
  * change, which pauses continuous repaint until the new style is in place
- * (#78; see core/style-change.ts). Setting the flag directly, each would undo
+ * (#78; see core/style-change.ts): frames drawn while a style rebuilt from
+ * scratch loads show nothing, and with terrain on they throw in MapLibre's
+ * render loop. Setting the flag directly, each would undo
  * the others: removing one animated layer stopped all of them. So they ask
  * this module, and it sets the flag from all of them:
  *
@@ -50,11 +52,11 @@ export function requestRepaint(map: Map): (mapRemoved?: boolean) => void {
 /**
  * Hold continuous repaint on `map` off until the returned function is
  * called, over the requests and the application's own value, which it gets
- * back then. The returned function is idempotent.
+ * back then. The returned function is idempotent; with `mapRemoved` it
+ * ends the pause and leaves the map as it is.
  */
-export function pauseRepaint(map: Map): () => void {
-  const resume = hold(map, 'pauses');
-  return () => resume();
+export function pauseRepaint(map: Map): (mapRemoved?: boolean) => void {
+  return hold(map, 'pauses');
 }
 
 function hold(map: Map, kind: 'requests' | 'pauses'): (mapRemoved?: boolean) => void {

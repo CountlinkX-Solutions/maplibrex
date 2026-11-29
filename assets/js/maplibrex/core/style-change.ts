@@ -6,13 +6,30 @@
  * on and the style is one it rebuilds from scratch that has not loaded yet:
  * `Painter.useProgram` reads the new style's projection, which only
  * `Style._load` sets. A style change takes that path whenever the terrain is
- * on (the diff's `setTerrain` operation always fails, see ManagedTerrain), and
+ * on (the diff's `setTerrain` operation always fails, see below), and
  * a frame is pending whenever a layer, source or terrain change has just
  * reached the map: every one requests a frame, and a paint change keeps them
  * coming for its transition. So a style change and a component change in one
  * LiveView update throw, whichever comes first: a style URL is fetched before
  * MapLibre rebuilds, which leaves the change time to land on the outgoing
  * style.
+ *
+ * Terrain and continuous repaint (#78). `Style.setState` diffs the new style
+ * against `Style.serialize()`, which includes the map's terrain, and runs the
+ * diff's `setTerrain` operation as `this.map.setTerrain.apply(this, ...)`:
+ * `Map.setTerrain` then runs with the Style as `this` and throws on
+ * `this.style._checkLoaded()` ("Cannot read properties of undefined (reading
+ * '_checkLoaded')"), so MapLibre warns "Unable to perform style diff" and
+ * rebuilds the style (maplibre-gl 5.24.0 `style/style.ts` 946-947, `ui/map.ts`
+ * `_updateDiff`; 6.5.0 `style/style.ts` 922-923). A rebuilt style draws
+ * nothing until it loads, and with continuous repaint on (`map.repaint`, which
+ * an animated custom layer sets) MapLibre draws frames all through that
+ * load. So before each change, what `beforeStyleChanges` registered runs
+ * first: the terrain components take the terrain they set off the map
+ * (core/managed-terrain.ts), the diff then has no terrain to change, and they
+ * set it again once the change has settled. A style that declares a terrain
+ * of its own still makes MapLibre rebuild. And while a change is in
+ * progress, continuous repaint is paused (core/repaint.ts), until it settles.
  *
  * `changeStyle()` is how the map hook changes the style. Until that change has
  * settled, managed items (core/managed-item.ts) do not touch the map: the
@@ -56,6 +73,7 @@
 
 import type { Map, StyleSpecification } from 'maplibre-gl';
 
+import { pauseRepaint } from './repaint';
 import { isStyleReady } from './style-ready';
 
 /** The longest a style change holds managed items back, in milliseconds. */
@@ -72,6 +90,8 @@ interface StyleChange {
   begun: boolean;
   /** Stop watching for the change to settle. */
   stop?: () => void;
+  /** Ends the pause of continuous repaint, once the change has begun (#78). */
+  resume?: (mapRemoved?: boolean) => void;
 }
 
 /** The style change in progress, or announced, on each map. */
@@ -83,10 +103,15 @@ const announcers = new WeakMap<Map, () => boolean>();
 /** What follows each style change on each map, in the order it started to; see `followStyleChanges`. */
 const followers = new WeakMap<Map, Set<() => void>>();
 
+/** What runs before each style change on each map, in the order it started to; see `beforeStyleChanges`. */
+const preparers = new WeakMap<Map, Set<() => void>>();
+
 /**
  * Change the style of `map` to `style` with `map.setStyle(style)`, and hold
- * managed items back until the change has settled. The map's followers are
- * told once the change has begun, before it settles.
+ * managed items back until the change has settled. What `beforeStyleChanges`
+ * registered runs first, once the change is in progress; the map's
+ * followers are told once it has begun, before it settles. Continuous
+ * repaint is paused until it settles (#78).
  */
 export function changeStyle(map: Map, style: StyleSpecification | string): void {
   const change = changes.get(map) ?? { waiters: new Set<Waiter>(), begun: false };
@@ -95,6 +120,9 @@ export function changeStyle(map: Map, style: StyleSpecification | string): void 
   change.stop = undefined;
   change.begun = true;
   changes.set(map, change);
+  // One pause for the change and those that replace it, until the last settles.
+  change.resume ??= pauseRepaint(map);
+  tell(preparers, map, 'preparing for a style change');
 
   try {
     map.setStyle(style);
@@ -104,7 +132,7 @@ export function changeStyle(map: Map, style: StyleSpecification | string): void 
   }
 
   // Still in progress, even when it is about to settle at once: see the module comment.
-  tellFollowers(map);
+  tell(followers, map, 'following a style change');
   // A style object is diffed in at once, unless MapLibre rebuilds the style.
   if (typeof style !== 'string' && isStyleReady(map)) {
     settle(map, change);
@@ -121,27 +149,45 @@ export function changeStyle(map: Map, style: StyleSpecification | string): void 
  * returned function stops `follower`.
  */
 export function followStyleChanges(map: Map, follower: () => void): () => void {
-  let following = followers.get(map);
-  if (!following) {
-    following = new Set();
-    followers.set(map, following);
+  return register(followers, map, follower);
+}
+
+/**
+ * Call `preparer` at the start of each `changeStyle()` on `map`, before
+ * `map.setStyle`: the change is in progress by then, so that what it waits
+ * for with `afterStyleChange` comes once the change has settled. For what
+ * has to be off the map while MapLibre takes the new style in, the terrain
+ * (#78). A map has any number of preparers, called in the order they were
+ * registered; one that throws is logged and does not stop the others or
+ * the change. The returned function stops `preparer`.
+ */
+export function beforeStyleChanges(map: Map, preparer: () => void): () => void {
+  return register(preparers, map, preparer);
+}
+
+function register(registry: WeakMap<Map, Set<() => void>>, map: Map, callback: () => void): () => void {
+  let registered = registry.get(map);
+  if (!registered) {
+    registered = new Set();
+    registry.set(map, registered);
   }
-  // A function of its own, so that one follower given twice is stopped once per call.
-  const entry = () => follower();
-  following.add(entry);
-  const set = following;
+  // A function of its own, so that one callback given twice is stopped once per call.
+  const entry = () => callback();
+  registered.add(entry);
+  const set = registered;
   return () => {
     set.delete(entry);
   };
 }
 
-function tellFollowers(map: Map): void {
-  // Iterated live: a follower stopped by an earlier one is skipped.
-  for (const follower of followers.get(map) ?? []) {
+/** Call every callback `registry` holds for `map`; `doing` names them in the log of one that throws. */
+function tell(registry: WeakMap<Map, Set<() => void>>, map: Map, doing: string): void {
+  // Iterated live: a callback stopped by an earlier one is skipped.
+  for (const callback of registry.get(map) ?? []) {
     try {
-      follower();
+      callback();
     } catch (error) {
-      console.error('[MaplibreX] Error following a style change:', error);
+      console.error(`[MaplibreX] Error ${doing}:`, error);
     }
   }
 }
@@ -208,6 +254,8 @@ function watch(map: Map, change: StyleChange): void {
     change.stop?.();
     changes.delete(map);
     change.waiters.clear();
+    change.resume?.(true);
+    change.resume = undefined;
   };
   const timer = setTimeout(done, STYLE_CHANGE_TIMEOUT);
 
@@ -224,7 +272,10 @@ function watch(map: Map, change: StyleChange): void {
   };
 }
 
-/** `change` has settled: stop watching it and call every item waiting for it. */
+/**
+ * `change` has settled: stop watching it, call every item waiting for it,
+ * then give continuous repaint back.
+ */
 function settle(map: Map, change: StyleChange): void {
   if (changes.get(map) !== change) return;
   change.stop?.();
@@ -239,4 +290,6 @@ function settle(map: Map, change: StyleChange): void {
       console.error('[MaplibreX] Error applying a change held during a style change:', error);
     }
   }
+  change.resume?.();
+  change.resume = undefined;
 }

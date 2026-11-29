@@ -17,14 +17,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import {
   CircleLayerHook,
+  CustomLayerHook,
   GeoJSONLayerHook,
   HillshadeLayerHook,
   MapHook,
   RasterDEMSourceHook,
+  TerrainControlHook,
   TerrainHook
 } from '../js/maplibrex/hooks';
 import type { FakeMap, StyleSpec } from './mocks/maplibre-gl';
-import { afterStyleChange, changeStyle, followStyleChanges } from '../js/maplibrex/core/style-change';
+import { afterStyleChange, beforeStyleChanges, changeStyle, followStyleChanges } from '../js/maplibrex/core/style-change';
 import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
 
 const LIGHT_URL = 'https://tiles.example.com/light.json';
@@ -120,6 +122,13 @@ function callsAfterReady(map: FakeMap): string[] {
   return map.styleLog.slice(map.styleLog.indexOf('ready') + 1);
 }
 
+/**
+ * The style calls of a style change the map hook makes with terrain on: the
+ * terrain component takes its terrain off first, so that MapLibre diffs the
+ * new style in instead of rebuilding it (#78).
+ */
+const SET_STYLE = ['setTerrain null', 'setStyle'];
+
 /** The names of the events the hook pushed, in order. */
 function pushed(m: MountedHook): string[] {
   return m.hook.pushEvent.mock.calls.map(([name]: [string]) => name);
@@ -143,13 +152,11 @@ describe.each(ORDERS)('one update that changes the style and a component, %s (#5
     const s = scene(LIGHT_URL);
 
     updateTogether(order, s, DARK_URL, [[s.shade, shadeConfig(DARK_SHADOW)]]);
-    expect(s.map.styleLog).toEqual(['setStyle']);
-    // Terrain on: the diff fails and MapLibre rebuilds the style.
+    expect(s.map.styleLog).toEqual(SET_STYLE);
+    // The terrain is off: MapLibre diffs the fetched style in (#78).
     s.map.respondToStyleRequest(DARK);
-    expect(s.map.styleLog).toEqual(['setStyle']);
-    s.map.finishStyleLoad();
 
-    expect(callsUntilReady(s.map)).toEqual(['setStyle']);
+    expect(callsUntilReady(s.map)).toEqual(SET_STYLE);
     expect(s.map.getLayer('shade').paint).toEqual({ 'hillshade-shadow-color': DARK_SHADOW });
     // The layer put back carries the new paint: nothing is applied twice.
     expect(s.map.setPaintProperty).not.toHaveBeenCalled();
@@ -158,14 +165,13 @@ describe.each(ORDERS)('one update that changes the style and a component, %s (#5
     expect(error).not.toHaveBeenCalled();
   });
 
-  it('a basemap switch by style object with terrain on: nothing reaches the outgoing or the loading style', () => {
+  it('a basemap switch by style object with terrain on: nothing reaches the outgoing style', () => {
     const s = scene(LIGHT);
 
+    // Diffed in at once: the terrain is off (#78).
     updateTogether(order, s, DARK, [[s.shade, shadeConfig(DARK_SHADOW)]]);
-    expect(s.map.styleLog).toEqual(['setStyle']);
-    s.map.finishStyleLoad();
 
-    expect(callsUntilReady(s.map)).toEqual(['setStyle']);
+    expect(callsUntilReady(s.map)).toEqual(SET_STYLE);
     expect(s.map.getLayer('shade').paint).toEqual({ 'hillshade-shadow-color': DARK_SHADOW });
     expect(s.map.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
     expect(error).not.toHaveBeenCalled();
@@ -201,23 +207,23 @@ describe.each(ORDERS)('one update that changes the style and a component, %s (#5
     const outgoing = s.map.getSource('dem');
 
     updateTogether(order, s, DARK_URL, [[s.dem, demConfig(NEW_DEM_TILES)]]);
-    expect(s.map.styleLog).toEqual(['setStyle']);
+    expect(s.map.styleLog).toEqual(SET_STYLE);
     finishStyleChange(s.map, DARK);
 
     expect(outgoing.setTiles).not.toHaveBeenCalled();
     expect(s.map.getSource('dem').tiles).toEqual(NEW_DEM_TILES);
     expect(s.map.getSource('dem').setTiles).not.toHaveBeenCalled();
-    expect(callsUntilReady(s.map)).toEqual(['setStyle']);
+    expect(callsUntilReady(s.map)).toEqual(SET_STYLE);
   });
 
   it('a terrain change waits too: the new exaggeration is set once, when the new style is in place', () => {
     const s = scene(LIGHT_URL);
 
     updateTogether(order, s, DARK_URL, [[s.terrain!, terrainConfig(2)]]);
-    expect(s.map.styleLog).toEqual(['setStyle']);
+    expect(s.map.styleLog).toEqual(SET_STYLE);
     finishStyleChange(s.map, DARK);
 
-    expect(callsUntilReady(s.map)).toEqual(['setStyle']);
+    expect(callsUntilReady(s.map)).toEqual(SET_STYLE);
     expect(callsAfterReady(s.map).filter((call) => call.startsWith('setTerrain'))).toEqual(['setTerrain dem']);
     expect(s.map.getTerrain()).toEqual({ source: 'dem', exaggeration: 2 });
   });
@@ -253,11 +259,11 @@ describe.each(ORDERS)('one update that changes the style and a component, %s (#5
     s.mapHook.el.dataset.config = JSON.stringify(mapConfig(DARK_URL));
     const circle = mountHook(CircleLayerHook, { id: 'peaks', mapId: 'map', sourceId: 'dem', paint: {}, layout: {} });
     s.mapHook.hook.updated();
-    expect(s.map.styleLog).toEqual(['setStyle']);
+    expect(s.map.styleLog).toEqual(SET_STYLE);
     expect(pushed(circle)).toEqual([]);
     finishStyleChange(s.map, DARK);
 
-    expect(callsUntilReady(s.map)).toEqual(['setStyle']);
+    expect(callsUntilReady(s.map)).toEqual(SET_STYLE);
     expect(s.map.getLayer('peaks')).toBeDefined();
     expect(pushed(circle)).toEqual(['layer:added']);
   });
@@ -268,7 +274,7 @@ describe.each(ORDERS)('one update that changes the style and a component, %s (#5
     updateTogether(order, s, DARK_URL, [[s.shade, shadeConfig('#111111')]]);
     s.shade.update(shadeConfig('#222222'));
     s.shade.update(shadeConfig('#333333'));
-    expect(s.map.styleLog).toEqual(['setStyle']);
+    expect(s.map.styleLog).toEqual(SET_STYLE);
     finishStyleChange(s.map, DARK);
 
     expect(s.map.getLayer('shade').paint).toEqual({ 'hillshade-shadow-color': '#333333' });
@@ -298,7 +304,7 @@ describe.each(ORDERS)('one update that changes the style and a component, %s (#5
     s.shade.destroy();
     finishStyleChange(s.map, DARK);
 
-    expect(callsUntilReady(s.map)).toEqual(['setStyle']);
+    expect(callsUntilReady(s.map)).toEqual(SET_STYLE);
     expect(s.map.getLayer('shade')).toBeUndefined();
     expect(s.map.setPaintProperty).not.toHaveBeenCalled();
     expect(pushed(s.shade)).toEqual(['layer:added', 'layer:removed']);
@@ -322,7 +328,7 @@ describe.each(ORDERS)('one update that changes the style and a component, %s (#5
     const s = scene(LIGHT_URL);
 
     updateTogether(order, s, DARK_URL, [[s.shade, shadeConfig(DARK_SHADOW)]]);
-    expect(s.map.styleLog).toEqual(['setStyle']);
+    expect(s.map.styleLog).toEqual(SET_STYLE);
     s.map.failStyleRequest('Failed to fetch');
 
     expect(s.map.getLayer('shade').paint).toEqual({ 'hillshade-shadow-color': DARK_SHADOW });
@@ -334,10 +340,10 @@ describe.each(ORDERS)('one update that changes the style and a component, %s (#5
 
     updateTogether(order, s, DARK_URL, [[s.shade, shadeConfig(DARK_SHADOW)]]);
     s.mapHook.update(mapConfig(LIGHT_URL));
-    expect(s.map.styleLog).toEqual(['setStyle', 'setStyle']);
+    expect(s.map.styleLog).toEqual([...SET_STYLE, 'setStyle']);
     finishStyleChange(s.map, LIGHT);
 
-    expect(callsUntilReady(s.map)).toEqual(['setStyle', 'setStyle']);
+    expect(callsUntilReady(s.map)).toEqual([...SET_STYLE, 'setStyle']);
     expect(s.map.getLayer('shade').paint).toEqual({ 'hillshade-shadow-color': DARK_SHADOW });
     expect(s.map.setPaintProperty).not.toHaveBeenCalled();
   });
@@ -395,10 +401,10 @@ describe('a component change while the map hook is about to change the style (#5
 
     setStyle(s);
     s.shade.update(shadeConfig(DARK_SHADOW));
-    expect(s.map.styleLog).toEqual(['setStyle']);
+    expect(s.map.styleLog).toEqual(SET_STYLE);
     finishStyleChange(s.map, DARK);
 
-    expect(callsUntilReady(s.map)).toEqual(['setStyle']);
+    expect(callsUntilReady(s.map)).toEqual(SET_STYLE);
     expect(s.map.getLayer('shade').paint).toEqual({ 'hillshade-shadow-color': DARK_SHADOW });
   });
 
@@ -413,7 +419,7 @@ describe('a component change while the map hook is about to change the style (#5
     s.mapHook.destroy();
     vi.runOnlyPendingTimers();
 
-    expect(s.map.styleLog).toEqual(['setStyle']);
+    expect(s.map.styleLog).toEqual(SET_STYLE);
     expect(error).not.toHaveBeenCalled();
   });
 
@@ -477,14 +483,196 @@ describe('in a LiveView, which runs the hooks’ updated() in document order (#5
     fake.styleLog.length = 0;
 
     lv.render(render(DARK_URL, DARK_SHADOW));
-    expect(fake.styleLog).toEqual(['setStyle']);
+    expect(fake.styleLog).toEqual(SET_STYLE);
     finishStyleChange(fake, DARK);
 
-    expect(callsUntilReady(fake)).toEqual(['setStyle']);
+    expect(callsUntilReady(fake)).toEqual(SET_STYLE);
     expect(fake.getLayer('shade').paint).toEqual({ 'hillshade-shadow-color': DARK_SHADOW });
     expect(fake.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
     expect(lv.pushes.filter(([event]) => event === 'layer:added')).toHaveLength(1);
     expect(error).not.toHaveBeenCalled();
+  });
+});
+
+describe('a style change with terrain on (#78)', () => {
+  const OTHER_URL = 'https://tiles.example.com/other.json';
+  const OTHER: StyleSpec = {
+    version: 8,
+    sources: { base: { type: 'vector', url: 'other-tiles.json' } },
+    layers: [{ id: 'land', type: 'fill', source: 'base', 'source-layer': 'land', paint: { 'fill-color': '#222' } }]
+  };
+  const TERRAIN = { source: 'dem', exaggeration: 1.5 };
+
+  /** The warnings MapLibre logs when it cannot diff a style and rebuilds it from scratch. */
+  const diffWarnings = () =>
+    vi.mocked(console.warn).mock.calls.filter(([message]) => String(message).includes('Unable to perform style diff'));
+
+  /** Draw a frame, as MapLibre's render loop does: it throws while terrain is on and a rebuilt style loads. */
+  const drawFrame = (map: FakeMap) => expect(() => map.renderFrame()).not.toThrow();
+
+  /** An animated custom layer on the map: it asks for continuous repaint. */
+  const animatedLayer = () =>
+    mountHook(CustomLayerHook, { id: 'flow', mapId: 'map', type: 'particle_system', preset: 'wind_flow', uniforms: { u_time: 0 } });
+
+  it('a new style URL is diffed in, with no MapLibre warning, and the terrain is back once it is in place', () => {
+    const s = scene(LIGHT);
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    // Off while the new style is fetched, so that MapLibre can diff it in.
+    expect(s.map.getTerrain()).toBeNull();
+    s.map.respondToStyleRequest(DARK);
+
+    expect(diffWarnings()).toEqual([]);
+    expect(s.map.getStyle()).toBeDefined();
+    expect(s.map.getLayer('land').paint).toEqual({ 'fill-color': '#111' });
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+    expect(pushed(s.terrain!)).toEqual(['terrain:enabled']);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('a new style object is diffed in at once, with the terrain back in the same update', () => {
+    const s = scene(LIGHT);
+
+    s.mapHook.update(mapConfig(DARK));
+
+    expect(diffWarnings()).toEqual([]);
+    expect(s.map.getLayer('land').paint).toEqual({ 'fill-color': '#111' });
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+    expect(s.map.getLayer('shade')).toBeDefined();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('MapLibre’s render loop does not throw at any point of the change', () => {
+    const s = scene(LIGHT);
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    drawFrame(s.map);
+    s.map.respondToStyleRequest(DARK);
+    drawFrame(s.map);
+    finishStyleChange(s.map);
+    drawFrame(s.map);
+
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+  });
+
+  it('pauses continuous repaint while the change is in progress, and gives it back once the new style is in place', () => {
+    const s = scene(LIGHT);
+    animatedLayer();
+    expect(s.map.repaint).toBe(true);
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    expect(s.map.repaint).toBe(false);
+    s.map.respondToStyleRequest(DARK);
+
+    expect(s.map.repaint).toBe(true);
+    expect(s.map.getLayer('flow')).toBeDefined();
+  });
+
+  it('gives a repaint the application turned on back after a change that fails, and after one that never reports back', () => {
+    vi.useFakeTimers();
+    const s = scene(LIGHT);
+    s.map.repaint = true;
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    expect(s.map.repaint).toBe(false);
+    s.map.failStyleRequest();
+    expect(s.map.repaint).toBe(true);
+    // The current style stays, and so does its terrain.
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+
+    s.mapHook.update(mapConfig(OTHER_URL));
+    expect(s.map.repaint).toBe(false);
+    vi.runOnlyPendingTimers();
+    expect(s.map.repaint).toBe(true);
+  });
+
+  it('rapid changes: the last one wins, the terrain is taken off once and set once, and nothing throws', () => {
+    const s = scene(LIGHT);
+    animatedLayer();
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    drawFrame(s.map);
+    s.mapHook.update(mapConfig(OTHER_URL));
+    drawFrame(s.map);
+    s.mapHook.update(mapConfig(LIGHT_URL));
+    drawFrame(s.map);
+    expect(s.map.repaint).toBe(false);
+    s.map.respondToStyleRequest(LIGHT);
+    drawFrame(s.map);
+
+    expect(diffWarnings()).toEqual([]);
+    expect(s.map.getLayer('land').paint).toBeUndefined();
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+    expect(s.map.styleLog.filter((call) => call.startsWith('setTerrain'))).toEqual(['setTerrain null', 'setTerrain dem']);
+    expect(s.map.repaint).toBe(true);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('rapid changes ending with a style object: the object wins over the URLs still being fetched', () => {
+    const s = scene(LIGHT);
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    s.mapHook.update(mapConfig(OTHER));
+
+    expect(diffWarnings()).toEqual([]);
+    expect(s.map.getLayer('land').paint).toEqual({ 'fill-color': '#222' });
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+  });
+
+  it('a terrain switched on with <.terrain_control> is taken off and set again; a <.terrain> standing by stays so', () => {
+    const s = scene(LIGHT);
+    const control = mountHook(TerrainControlHook, {
+      id: 'tc',
+      mapId: 'map',
+      position: 'top-right',
+      terrainSourceId: 'dem',
+      exaggeration: 2,
+      enabled: true
+    });
+    expect(s.map.getTerrain()).toEqual({ source: 'dem', exaggeration: 2 });
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    expect(s.map.getTerrain()).toBeNull();
+    s.map.respondToStyleRequest(DARK);
+
+    expect(diffWarnings()).toEqual([]);
+    expect(s.map.getTerrain()).toEqual({ source: 'dem', exaggeration: 2 });
+    expect(control.hook.pushEvent).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('removed while the change is in progress, the terrain stays off and terrain:disabled is pushed once', () => {
+    const s = scene(LIGHT);
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    s.terrain!.destroy();
+    s.map.respondToStyleRequest(DARK);
+
+    expect(s.map.getTerrain()).toBeNull();
+    expect(pushed(s.terrain!)).toEqual(['terrain:enabled', 'terrain:disabled']);
+    expect(vi.mocked(console.warn)).not.toHaveBeenCalled();
+  });
+
+  it('a new exaggeration in the same update is set once, on the new style', () => {
+    const s = scene(LIGHT);
+
+    updateTogether('the component hooks first', s, DARK_URL, [[s.terrain!, terrainConfig(3)]]);
+    s.map.respondToStyleRequest(DARK);
+
+    expect(s.map.getTerrain()).toEqual({ source: 'dem', exaggeration: 3 });
+    expect(callsAfterReady(s.map).filter((call) => call.startsWith('setTerrain'))).toEqual(['setTerrain dem']);
+  });
+
+  it('leaves a terrain the application set itself to MapLibre', () => {
+    const s = scene(LIGHT, false);
+    s.map.setTerrain({ source: 'dem' });
+    s.map.styleLog.length = 0;
+
+    s.mapHook.update(mapConfig(DARK));
+
+    // MaplibreX does not take it off: MapLibre rebuilds the style, as before.
+    expect(s.map.styleLog[0]).toBe('setStyle');
+    expect(diffWarnings()).toHaveLength(1);
   });
 });
 
@@ -528,5 +716,53 @@ describe('followStyleChanges()', () => {
 
     expect(told).toEqual(['second']);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('style change'), expect.any(Error));
+  });
+});
+
+describe('beforeStyleChanges() (#78)', () => {
+  it('calls each preparer before setStyle, in order, while the change is in progress, and stops one when asked', () => {
+    const map = registerMap('map');
+    const happened: string[] = [];
+    const setStyleCalls = () => `${map.setStyle.mock.calls.length} setStyle`;
+    beforeStyleChanges(map as never, () => {
+      const waiting = afterStyleChange(map as never, () => happened.push(`settled after ${setStyleCalls()}`), false);
+      happened.push(`first after ${setStyleCalls()}, ${waiting ? 'waiting' : 'no change'}`);
+    });
+    const stop = beforeStyleChanges(map as never, () => happened.push(`second after ${setStyleCalls()}`));
+
+    changeStyle(map as never, LIGHT);
+    stop();
+    changeStyle(map as never, DARK);
+
+    expect(happened).toEqual([
+      'first after 0 setStyle, waiting',
+      'second after 0 setStyle',
+      'settled after 1 setStyle',
+      'first after 1 setStyle, waiting',
+      'settled after 2 setStyle'
+    ]);
+  });
+
+  it('a preparer that throws is logged, and the change goes on', () => {
+    const map = registerMap('map');
+    beforeStyleChanges(map as never, () => {
+      throw new Error('boom');
+    });
+
+    changeStyle(map as never, DARK);
+
+    expect(map.getLayer('land').paint).toEqual({ 'fill-color': '#111' });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('style change'), expect.any(Error));
+  });
+
+  it('a map removed while its change is in progress gets no repaint written back', () => {
+    const map = registerMap('map');
+    map.repaint = true;
+
+    changeStyle(map as never, DARK_URL);
+    expect(map.repaint).toBe(false);
+    map.remove();
+
+    expect(map.repaint).toBe(false);
   });
 });

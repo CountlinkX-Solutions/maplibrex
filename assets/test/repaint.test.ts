@@ -134,6 +134,16 @@ describe('pauseRepaint()', () => {
     expect(map.repaint).toBe(true);
   });
 
+  it('ended for a removed map, it leaves the map as it is', () => {
+    const map = new FakeMap();
+    map.repaint = true;
+    const resume = pauseRepaint(asMap(map));
+
+    resume(true);
+
+    expect(map.repaint).toBe(false);
+  });
+
   it('with nothing held, leaves the map as the application had it', () => {
     const map = new FakeMap();
     pauseRepaint(asMap(map))();

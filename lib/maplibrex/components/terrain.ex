@@ -11,6 +11,12 @@ defmodule MaplibreX.Components.Terrain do
   `exaggeration`, is turned back on after the map style changes, and is turned
   off when the component is removed.
 
+  When the map's style changes (a new `style`, `set_style/2` or
+  `map:set_style`), the terrain goes off just before the change and comes
+  back once the new style and the DEM source are in place: MapLibre GL JS
+  5 and 6 cannot diff a style while terrain is on, and would rebuild the
+  whole style instead. The map is flat while a style URL is fetched.
+
   While a `MaplibreX.Components.TerrainControl` is on the same map, the
   control decides the map's terrain and this component stands by: its
   terrain goes off, and comes back when the last terrain control leaves the
