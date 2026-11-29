@@ -85,6 +85,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `push_event("map:set_style", ...)` still reach the map before the style
   change, as LiveView patches the page before it dispatches events: change
   the `style` assign instead to have them wait.
+- A `<.map>` removed less than 150 ms after it last moved still pushed that
+  move's `map:moved` once it was gone ([#67]): the event waits 150 ms for
+  the map to settle, and removing the map did not cancel it. The server got
+  an event for a map that no longer existed, and a LiveView that keeps the
+  position in its assigns and had just replaced the map (same `id`)
+  rendered the old map's position to the new one. Now a removed map pushes
+  nothing more. The other map events are pushed as they happen and were
+  not affected.
 
 ## [0.2.1] - 2026-11-26
 
@@ -518,6 +526,7 @@ First public release.
 [#50]: https://github.com/CountlinkX-Solutions/maplibrex/issues/50
 [#51]: https://github.com/CountlinkX-Solutions/maplibrex/issues/51
 [#56]: https://github.com/CountlinkX-Solutions/maplibrex/issues/56
+[#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0
