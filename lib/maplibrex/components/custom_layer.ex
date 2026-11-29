@@ -46,8 +46,10 @@ defmodule MaplibreX.Components.CustomLayer do
 
   `uniforms` maps uniform names to numbers (a `float`) or lists of 2, 3, 4
   or 16 numbers (a `vec2`, `vec3`, `vec4` or `mat4`). A `u_time` uniform
-  animates the layer: the map then draws every frame, and the shaders get
-  the time since the layer mounted, in seconds, whatever value is given.
+  animates the layer: the shaders get the time since the layer mounted, in
+  seconds, whatever value is given, and the map draws every frame while at
+  least one animated layer is on it. When the last one goes, or stops
+  animating, the map's `repaint` is what the application had set.
 
   A new `uniforms` is drawn from the next frame. To change uniforms often,
   without a re-render, push them to the layer, by its id:

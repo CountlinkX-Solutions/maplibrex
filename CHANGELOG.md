@@ -533,6 +533,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   component's module. Both now take any number. The README still said
   that markers and popups have to come after their map; since this
   release they wait for it, and the README says so.
+- Removing one animated `<.custom_layer>` (one with `u_time`) froze every
+  other animated custom layer on the same map until the map moved
+  ([#81]): each layer set MapLibre's `map.repaint`, one flag for the whole
+  map, to `true` while it animated and to `false` when it went or stopped
+  animating, also over a `repaint` the application had turned on itself.
+  Now the layers share one owner of the flag: the map draws every frame
+  while at least one animated layer is on it, and when the last one goes,
+  or stops animating, `repaint` is what the application had set (its
+  value before the first animated layer came, or one it set since).
 
 ### Documentation
 
@@ -1015,6 +1024,7 @@ First public release.
 [#72]: https://github.com/CountlinkX-Solutions/maplibrex/issues/72
 [#76]: https://github.com/CountlinkX-Solutions/maplibrex/issues/76
 [#77]: https://github.com/CountlinkX-Solutions/maplibrex/issues/77
+[#81]: https://github.com/CountlinkX-Solutions/maplibrex/issues/81
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0
