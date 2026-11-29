@@ -1,8 +1,9 @@
 /**
- * The loading curtain's rules in `assets/css/maplibrex.css` (#57), checked
+ * The loading curtain's rules in `assets/css/maplibrex.css` (#57), and what
+ * the stylesheet must not do to the application's own styles (#72), checked
  * through jsdom's cascade where jsdom computes the property, and on the text
- * of the stylesheet otherwise (jsdom resolves no `var()`, and matches no
- * `@media` query).
+ * of the stylesheet otherwise (jsdom resolves no `var()`, runs no animation
+ * and matches no `@media` query).
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -111,9 +112,96 @@ describe('maplibrex.css: what applications restyle (#57)', () => {
     expect(reduced).toMatch(/\.maplibrex-loader\s*\{[^}]*animation:\s*none/);
   });
 
-  it('keeps the .maplibrex-map.loading rules an application may set itself, as they were', () => {
+  it('keeps the .maplibrex-map.loading rules an application may set itself, as they were but for the keyframes name (#72)', () => {
     expect(RULES).toContain('.maplibrex-map.loading {\n  opacity: 0.7;\n  pointer-events: none;\n}');
     expect(RULES).toContain('.maplibrex-map.loading::after {');
-    expect(RULES).toContain('animation: spin 1s linear infinite;');
+    expect(RULES).toContain('animation: maplibrex-loading-spin 1s linear infinite;');
+  });
+});
+
+/** Each rule's prelude: a selector list, an at-rule or a keyframe step. */
+const PRELUDES = [...RULES.matchAll(/(?<=^|[{}])\s*([^{}]+?)\s*\{/g)].map(([, prelude]) => prelude.trim());
+const KEYFRAMES = [...RULES.matchAll(/@keyframes\s+([\w-]+)/g)].map(([, name]) => name);
+
+describe('maplibrex.css: nothing that reaches the application\'s own styles (#72)', () => {
+  it('names its keyframes maplibrex-…: keyframes are global, and Tailwind\'s animate-spin has its own "spin"', () => {
+    expect(KEYFRAMES.length).toBeGreaterThan(0);
+    expect(KEYFRAMES.filter((name) => !name.startsWith('maplibrex-'))).toEqual([]);
+  });
+
+  it('animates only with keyframes it defines', () => {
+    const used = [...RULES.matchAll(/animation:\s*([\w-]+)/g)].map(([, name]) => name).filter((name) => name !== 'none');
+
+    expect(used.length).toBeGreaterThan(0);
+    expect(used.filter((name) => !KEYFRAMES.includes(name))).toEqual([]);
+  });
+
+  it('turns the .maplibrex-map.loading spinner about its centre: its keyframes keep the translate that centres it', () => {
+    const after = RULES.match(/\.maplibrex-map\.loading::after\s*\{([^}]*)\}/)![1];
+    const name = after.match(/animation:\s*([\w-]+)/)![1];
+    const frames = RULES.match(new RegExp(`@keyframes ${name}\\s*\\{([\\s\\S]*?\\})\\s*\\}`))![1];
+
+    expect(after).toContain('transform: translate(-50%, -50%);');
+    expect(frames).toContain('transform: translate(-50%, -50%) rotate(0deg);');
+    expect(frames).toContain('transform: translate(-50%, -50%) rotate(360deg);');
+  });
+
+  it('names its custom properties --maplibrex-…', () => {
+    const properties = [...RULES.matchAll(/--[\w-]+/g)].map(([name]) => name);
+
+    expect(properties.filter((name) => !name.startsWith('--maplibrex-'))).toEqual([]);
+  });
+
+  it('styles no element by its tag alone: every selector starts with a class', () => {
+    const selectors = PRELUDES.filter((prelude) => !prelude.startsWith('@') && !/^(from|to|\d+%)$/.test(prelude))
+      .flatMap((list) => list.split(','))
+      .map((selector) => selector.trim());
+
+    expect(selectors.length).toBeGreaterThan(10);
+    expect(selectors.filter((selector) => !selector.startsWith('.'))).toEqual([]);
+  });
+});
+
+describe('maplibrex.css: the map element MapLibre sets up (#72)', () => {
+  beforeEach(() => {
+    const style = document.createElement('style');
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  });
+  afterEach(() => {
+    document.head.innerHTML = '';
+    document.body.innerHTML = '';
+  });
+
+  /** A map element as MapLibre leaves it: its `maplibregl-map` class on the element itself. */
+  function mapElement(classes: string): HTMLElement {
+    const el = document.createElement('div');
+    el.className = `${classes} maplibregl-map`;
+    document.body.appendChild(el);
+    return el;
+  }
+
+  it('has no rule for a maplibregl-map child of the map element, which MapLibre never creates', () => {
+    expect(RULES).not.toMatch(/\.maplibrex-map\s*>\s*\.maplibregl-map/);
+  });
+
+  it('with the default class, the map element fills its container', () => {
+    const style = getComputedStyle(mapElement('maplibrex-map'));
+
+    expect([style.width, style.height]).toEqual(['100%', '100%']);
+  });
+
+  it('sizes the map element with .maplibrex-map alone, which an application class of the same weight overrides', () => {
+    // jsdom's cascade ignores specificity, so this reads the rules: a rule
+    // such as `.maplibrex-map.maplibregl-map { height: 100% }` would beat an
+    // application's `h-96` next to the default class in a browser.
+    const rules = [...RULES.matchAll(/(?<=^|[{}])\s*([^{}@]+?)\s*\{([^{}]*)\}/g)];
+    const sizing = rules
+      .filter(([, , body]) => /(^|[;\s])(width|height)\s*:/.test(body))
+      .flatMap(([, list]) => list.split(',').map((selector) => selector.trim()))
+      // The map element itself, not something in it or one of its pseudo-elements.
+      .filter((selector) => /\.(maplibrex|maplibregl)-map(?![\w-])[^\s>+~]*$/.test(selector) && !selector.includes('::'));
+
+    expect(sizing).toEqual(['.maplibrex-map']);
   });
 });

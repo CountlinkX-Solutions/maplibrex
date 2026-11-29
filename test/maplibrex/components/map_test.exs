@@ -568,7 +568,7 @@ defmodule MaplibreX.Components.MapTest do
         />
         """)
 
-      # La configuración está en formato JSON (escapado como &quot;)
+      # The config is JSON, its quotes escaped as &quot;
       assert html =~ ~s(&quot;id&quot;:&quot;test-map&quot;)
       assert html =~ ~s(&quot;center&quot;:[-74.5,40])
       assert html =~ ~s(&quot;zoom&quot;:9)
