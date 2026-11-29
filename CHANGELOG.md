@@ -411,6 +411,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `active` is not a toggle and has no `aria-pressed`; for this the
   attribute's default is now `nil` instead of `false`, which looks and
   configures the hook as `false` did.
+- A mounted `<.custom_layer>` ignored every change to its attributes
+  ([#34]): the component stored its `data-config` with `Map.put/3`, which
+  LiveView's change tracking does not see, so the attribute was rendered
+  once and never sent again, and a new `uniforms` never reached the layer.
+  The component now uses `assign/3`, and the layer draws with re-rendered
+  `uniforms` from its next frame.
 
 ## [0.2.1] - 2026-11-26
 
@@ -837,6 +843,7 @@ First public release.
 [#25]: https://github.com/CountlinkX-Solutions/maplibrex/issues/25
 [#26]: https://github.com/CountlinkX-Solutions/maplibrex/issues/26
 [#28]: https://github.com/CountlinkX-Solutions/maplibrex/issues/28
+[#34]: https://github.com/CountlinkX-Solutions/maplibrex/issues/34
 [#35]: https://github.com/CountlinkX-Solutions/maplibrex/issues/35
 [#36]: https://github.com/CountlinkX-Solutions/maplibrex/issues/36
 [#37]: https://github.com/CountlinkX-Solutions/maplibrex/issues/37
