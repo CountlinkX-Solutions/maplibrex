@@ -1692,6 +1692,17 @@ export { MapLibreMap as Map };
 /** The anchors MapLibre has an offset and a translation for; `ui/popup.ts` throws positioning a popup at any other. */
 const POPUP_ANCHORS = ['center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
 
+/** What a popup focuses as it opens: MapLibre's `focusQuerySelector` (`ui/popup.ts`, 5.24.0 and 6.5.0). */
+const POPUP_FOCUSABLE = [
+  'a[href]',
+  "[tabindex]:not([tabindex='-1'])",
+  "[contenteditable]:not([contenteditable='false'])",
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])'
+].join(', ');
+
 /**
  * MapLibre's Popup, as maplibre-gl 5.24.0 and 6.5.0 (`ui/popup.ts`) behave:
  *
@@ -1717,6 +1728,12 @@ const POPUP_ANCHORS = ['center', 'top', 'bottom', 'left', 'right', 'top-left', '
  *   without a position has none, and shows nothing. `remove` takes the
  *   content element out of the container (the node stays in it) and drops
  *   the container. `addTo` closes the popup when its map fires `remove`.
+ * - Focus (`_focusFirstElement`): after `addTo` and after new content on a
+ *   map, a popup placed on its map moves the focus to the first focusable
+ *   element in its container (MapLibre's `focusQuerySelector`: links,
+ *   `[tabindex]` but -1, contenteditable, and enabled buttons, inputs,
+ *   selects and textareas), unless `focusAfterOpen` is `false`; it is on
+ *   by default.
  */
 export class Popup extends Emitter {
   static instances: Popup[] = [];
@@ -1760,6 +1777,7 @@ export class Popup extends Emitter {
     this.map = map;
     (map as FakeMap | undefined)?.on?.('remove', this.remove);
     this.position();
+    this.focusFirstElement();
     this.emit('open', { type: 'open', target: this });
     return this;
   });
@@ -1794,6 +1812,7 @@ export class Popup extends Emitter {
       this.content.appendChild(button);
     }
     this.position();
+    this.focusFirstElement();
     return this;
   });
   setText = vi.fn((text: string) => {
@@ -1820,6 +1839,12 @@ export class Popup extends Emitter {
     this.position();
     return this;
   });
+
+  /** MapLibre's `_focusFirstElement`. */
+  private focusFirstElement(): void {
+    if (this.options.focusAfterOpen === false || !this.container) return;
+    this.container.querySelector<HTMLElement>(POPUP_FOCUSABLE)?.focus();
+  }
 
   /** MapLibre's `_update`, which places the popup on the map, building its container the first time. */
   private position(): void {

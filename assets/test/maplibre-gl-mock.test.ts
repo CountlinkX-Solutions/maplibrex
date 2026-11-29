@@ -2582,5 +2582,31 @@ describe('Popup', () => {
       expect(node.isConnected).toBe(false);
       expect(map.listenerCount('remove')).toBe(0);
     });
+
+    it('moves the focus to its first focusable element as it opens and on new content, unless focusAfterOpen is false', () => {
+      const map = shownMap();
+      const field = document.createElement('input');
+      document.body.appendChild(field);
+      const content = () => {
+        const node = document.createElement('div');
+        node.innerHTML = '<a>no href</a><button disabled>off</button><button class="first">on</button>';
+        return node;
+      };
+
+      field.focus();
+      const quiet = new Popup({ focusAfterOpen: false }).setLngLat([1, 2]).setDOMContent(content()).addTo(map);
+      quiet.setDOMContent(content());
+      expect(document.activeElement).toBe(field);
+
+      // Not on its map: nothing to focus.
+      const popup = new Popup().setLngLat([3, 4]).setDOMContent(content());
+      expect(document.activeElement).toBe(field);
+      popup.addTo(map);
+      expect(document.activeElement).toBe(popup.getElement()!.querySelector('.first'));
+
+      field.focus();
+      popup.setText('Hi');
+      expect(document.activeElement).toBe(popup.getElement()!.querySelector('.maplibregl-popup-close-button'));
+    });
   });
 });
