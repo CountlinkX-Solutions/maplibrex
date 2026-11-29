@@ -18,6 +18,10 @@
  *   position) and closes otherwise. So a popup the user closed stays closed
  *   through re-renders that change neither, and a new position with `open`
  *   still true opens it there.
+ * A popup without a position (no `lngLat`, and none from a command) cannot
+ * open: MapLibre would mark it open and show nothing, so the next toggle
+ * would close a popup nobody saw (#65). Asked to open, by `open`, a command
+ * or a toggle, it stays closed and the console says so.
  * An `anchor` of `"auto"` (the component's default) or none lets MapLibre
  * pick the anchor that fits; MapLibre has no `"auto"` anchor and throws
  * positioning a popup given one.
@@ -57,6 +61,8 @@ interface PopupHookState {
   content: string;
   /** The map, once it is registered. */
   map?: maplibregl.Map;
+  /** Where the popup is, from `lngLat` or a command; none until it is given one (#65). */
+  lngLat?: [number, number];
   /** Whether the popup is to be open: applied at once on the map, or when the map arrives. */
   open: boolean;
   /** Set while the hook opens or closes the popup without telling the LiveView. */
@@ -86,11 +92,6 @@ function lastingOptions(config: PopupConfig): maplibregl.PopupOptions {
 
 function popupOptions(config: PopupConfig): maplibregl.PopupOptions {
   return { ...lastingOptions(config), ...given({ maxWidth: config.maxWidth || '240px', offset: config.offset }) };
-}
-
-/** Whether the config asks for the popup to be open: `open` is not false and there is a position. */
-function shouldBeOpen(config: PopupConfig): boolean {
-  return config.open !== false && config.lngLat != null;
 }
 
 function createPopup(config: PopupConfig, content: string, lngLat?: [number, number]): maplibregl.Popup {
@@ -130,7 +131,18 @@ function isOpen(state: PopupHookState): boolean {
   return state.map ? state.popup.isOpen() : state.open;
 }
 
+/**
+ * Open or close the popup. One without a position stays closed, with a
+ * warning: MapLibre would mark it open with nothing on the map (#65).
+ */
 function setOpen(state: PopupHookState, open: boolean): void {
+  if (open && !state.lngLat) {
+    logger.warn(
+      `[MaplibreX] Popup "${state.config.id}" has no position to open at; it stays closed until it gets one ` +
+        '(lng_lat, or the lng_lat of an open command)'
+    );
+    open = false;
+  }
   state.open = open;
   const { map, popup } = state;
   if (!map) return;
@@ -154,26 +166,30 @@ function quietly(state: PopupHookState, change: () => void): void {
 function rebuild(hook: HookContext, state: PopupHookState): void {
   const old = state.popup;
   const open = isOpen(state);
-  const lngLat = (old.getLngLat()?.toArray() as [number, number] | undefined) ?? state.config.lngLat;
   state.detach();
   old.remove();
 
-  state.popup = createPopup(state.config, state.content, lngLat);
+  state.popup = createPopup(state.config, state.content, state.lngLat);
   state.detach = listen(hook, state, state.popup);
   quietly(state, () => setOpen(state, open));
+}
+
+function moveTo(state: PopupHookState, lngLat: [number, number]): void {
+  state.lngLat = lngLat;
+  state.popup.setLngLat(lngLat);
 }
 
 /** The commands a popup takes, by name; `lng_lat` is optional for `open`. */
 function commands(state: PopupHookState): Record<string, (payload: { lng_lat?: [number, number] }) => void> {
   return {
     open: ({ lng_lat }) => {
-      if (lng_lat) state.popup.setLngLat(lng_lat);
+      if (lng_lat) moveTo(state, lng_lat);
       setOpen(state, true);
     },
     close: () => setOpen(state, false),
     toggle: () => setOpen(state, !isOpen(state)),
     set_location: ({ lng_lat }) => {
-      if (lng_lat) state.popup.setLngLat(lng_lat);
+      if (lng_lat) moveTo(state, lng_lat);
     }
   };
 }
@@ -200,7 +216,8 @@ export const PopupHook: LiveViewHook = {
         config,
         popup,
         content,
-        open: shouldBeOpen(config),
+        lngLat: config.lngLat ?? undefined,
+        open: false,
         quiet: false,
         cancelMapWait: () => {},
         detach: () => {},
@@ -208,6 +225,8 @@ export const PopupHook: LiveViewHook = {
       };
       this._maplibrex_popup = state;
       state.detach = listen(this, state, popup);
+      // The map is not there yet: this only records whether it is to be open.
+      setOpen(state, config.open !== false);
 
       const handlers = Object.entries(commands(state));
       for (const [name, apply] of handlers) {
@@ -257,8 +276,12 @@ export const PopupHook: LiveViewHook = {
       }
 
       const moved = !isEqual(next.lngLat, previous.lngLat);
-      if (moved && next.lngLat) state.popup.setLngLat(next.lngLat);
-      if (moved || next.open !== previous.open) setOpen(state, shouldBeOpen(next));
+      if (moved) {
+        // A `lngLat` no longer given takes the position away (#65).
+        if (next.lngLat) moveTo(state, next.lngLat);
+        else state.lngLat = undefined;
+      }
+      if (moved || next.open !== previous.open) setOpen(state, next.open !== false);
     } catch (error) {
       console.error('[MaplibreX] Error updating popup:', error);
     }

@@ -81,7 +81,9 @@ defmodule MaplibreX.Components.Popup do
   * `anchor` - Popup anchor point. One of: `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`, `"auto"`. Defaults to `"auto"`, which, like `nil`, lets MapLibre choose the anchor that keeps the popup in view
   * `offset` - Pixel offset as `[x, y]` or single number for all sides
   * `class_name` - CSS class name for the popup container
-  * `open` - Whether the popup should be open. Defaults to `true` when `lng_lat` is provided
+  * `open` - Whether the popup should be open. Defaults to `true` when `lng_lat` is provided.
+    A popup without a position stays closed even with `open={true}`, and the
+    browser console warns; it opens once it gets a position
   * `events` - List of the events to push to the LiveView, e.g.
     `["popup:closed"]`. Optional: without it, every event listed under Events
     is pushed
@@ -119,7 +121,8 @@ defmodule MaplibreX.Components.Popup do
     opens if `open` is not `false` and it has a position, and closes
     otherwise. A popup the user closed stays closed through re-renders that
     change neither, and a new `lng_lat` with `open` still `true` opens it
-    there.
+    there. Its position is the last `lng_lat`, or the last one a command
+    gave it; a `lng_lat` no longer given takes it away.
 
   The popup waits for its map, so it may be rendered before the map. A map
   style change leaves it alone.
@@ -153,6 +156,11 @@ defmodule MaplibreX.Components.Popup do
   `popup:open` (`popup_id`, optional `lng_lat`), `popup:close`,
   `popup:toggle` (`popup_id`) and `popup:set_location` (`popup_id`,
   `lng_lat`).
+
+  A popup that has no position (no `lng_lat`, and none given by `open/2` or
+  `set_location/2`) cannot open: `toggle/1`, or `popup:open` without
+  `lng_lat`, leaves it closed and pushes nothing, and the browser console
+  warns, naming the popup.
 
   What a command does, from either side, holds until a re-render changes
   `open` or `lng_lat` (see Updates). The content follows the slot: to change

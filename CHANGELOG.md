@@ -201,6 +201,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arities are unchanged. A LiveView that wrote a `handle_event/3` clause to
   echo these events back with `push_event/3` no longer receives them; the
   clause can go.
+- A `<.popup>` without a position could be opened without showing anything
+  ([#65]): `Popup.toggle/1`, `popup:open` without `lng_lat`, or
+  `open={true}` with no `lng_lat` made MapLibre mark it open with nothing on
+  the map, and pushed `popup:opened`; the next toggle then "closed" a popup
+  nobody saw, so a toggle button seemed to do nothing on its first click.
+  Now a popup that has no position stays closed when asked to open, pushes
+  nothing, and the browser console warns, naming the popup. Its position
+  is the last `lng_lat`, or the last one `Popup.open/2` or
+  `Popup.set_location/2` (or their server commands) gave it: `open` turned
+  `true`, or a toggle, after `set_location` opens it there, and a
+  `lng_lat` given later with `open={true}` opens it, as before. A
+  `lng_lat` the LiveView no longer gives takes the position away, so a
+  later toggle no longer reopens the popup where it was. A marker's popup
+  takes its position from the marker and is unchanged.
 
 ## [0.2.1] - 2026-11-26
 
@@ -639,6 +653,7 @@ First public release.
 [#51]: https://github.com/CountlinkX-Solutions/maplibrex/issues/51
 [#56]: https://github.com/CountlinkX-Solutions/maplibrex/issues/56
 [#57]: https://github.com/CountlinkX-Solutions/maplibrex/issues/57
+[#65]: https://github.com/CountlinkX-Solutions/maplibrex/issues/65
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67
 [#68]: https://github.com/CountlinkX-Solutions/maplibrex/issues/68
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD

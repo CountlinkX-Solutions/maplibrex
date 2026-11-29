@@ -306,6 +306,150 @@ describe('server commands', () => {
   });
 });
 
+describe('a popup without a position (#65)', () => {
+  /** What `<.popup id="tip" map_id="map">` renders: no `lng_lat`, so closed. */
+  const unplaced = { ...base, lngLat: undefined, open: false };
+  const dispatch = (el: Element, event: string, detail: Record<string, unknown> = {}) =>
+    el.dispatchEvent(new CustomEvent(event, { detail, bubbles: true }));
+  let warn: ReturnType<typeof vi.spyOn>;
+  /** The popup's warnings (the LiveView test's map, registered twice, warns too). */
+  const warnings = () =>
+    warn.mock.calls.map((args: unknown[]) => args.join(' ')).filter((text: string) => text.includes('Popup "'));
+
+  beforeEach(() => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it('a toggle from the server leaves it closed, warns once naming it, and the next toggle with a position opens it', () => {
+    const m = mount(unplaced);
+    const popup = Popup.instances[0];
+
+    m.pushFromServer('popup:toggle', { popup_id: 'tip' });
+
+    expect(popup.isOpen()).toBe(false);
+    expect(popup.addTo).not.toHaveBeenCalled();
+    expect(pushes(m)).toEqual([]);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain('"tip"');
+
+    m.pushFromServer('popup:set_location', { popup_id: 'tip', lng_lat: [5, 6] });
+    m.pushFromServer('popup:toggle', { popup_id: 'tip' });
+
+    expect(popup.isOpen()).toBe(true);
+    expect(popup.lngLat).toEqual([5, 6]);
+    expect(pushes(m)).toEqual(['popup:opened']);
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it('open and toggle dispatched in the browser do the same, and open with a position opens it', () => {
+    const m = mount(unplaced);
+    const popup = Popup.instances[0];
+
+    dispatch(m.el, 'maplibrex:popup_open', { popup_id: 'tip' });
+    dispatch(m.el, 'maplibrex:popup_toggle', { popup_id: 'tip' });
+
+    expect(popup.isOpen()).toBe(false);
+    expect(pushes(m)).toEqual([]);
+    expect(warnings()).toHaveLength(2);
+    expect(warnings().every((text: string) => text.includes('"tip"'))).toBe(true);
+
+    dispatch(m.el, 'maplibrex:popup_open', { popup_id: 'tip', lng_lat: [5, 6] });
+    expect(popup.isOpen()).toBe(true);
+    expect(pushes(m)).toEqual(['popup:opened']);
+    expect(warnings()).toHaveLength(2);
+  });
+
+  it('open from the server without a position, after set_location, opens where it was put', () => {
+    const m = mount(unplaced);
+    m.pushFromServer('popup:set_location', { popup_id: 'tip', lng_lat: [7, 8] });
+
+    m.pushFromServer('popup:open', { popup_id: 'tip' });
+
+    expect(Popup.instances[0].isOpen()).toBe(true);
+    expect(Popup.instances[0].lngLat).toEqual([7, 8]);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('`open` true with no `lng_lat` keeps it closed with one warning, and it opens when a position arrives', () => {
+    const m = mount({ ...base, lngLat: undefined, open: true });
+    const popup = Popup.instances[0];
+
+    expect(popup.isOpen()).toBe(false);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain('"tip"');
+
+    // Re-renders that change neither `open` nor `lng_lat` do not warn again.
+    m.update({ ...base, lngLat: undefined, open: true, maxWidth: '300px' });
+    expect(warnings()).toHaveLength(1);
+
+    m.update({ ...base, lngLat: [3, 4], open: true, maxWidth: '300px' });
+    expect(popup.isOpen()).toBe(true);
+    expect(popup.lngLat).toEqual([3, 4]);
+    expect(pushes(m)).toEqual(['popup:opened']);
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it('`open` turned true after set_location opens it where it was put, without a warning', () => {
+    const m = mount(unplaced);
+    m.pushFromServer('popup:set_location', { popup_id: 'tip', lng_lat: [7, 8] });
+
+    m.update({ ...unplaced, open: true });
+
+    expect(Popup.instances[0].isOpen()).toBe(true);
+    expect(Popup.instances[0].lngLat).toEqual([7, 8]);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('a position removed by the server closes it, and a later toggle does not reopen it at the old one', () => {
+    const m = mount();
+    const popup = Popup.instances[0];
+
+    m.update({ ...base, lngLat: undefined, open: false });
+    expect(popup.isOpen()).toBe(false);
+
+    m.pushFromServer('popup:toggle', { popup_id: 'tip' });
+    expect(popup.isOpen()).toBe(false);
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it('a toggle before its map arrives does not open it on the map without a position', () => {
+    const m = mount({ ...unplaced, mapId: 'later' });
+    m.pushFromServer('popup:toggle', { popup_id: 'tip' });
+
+    registerMap('later');
+
+    expect(Popup.instances[0].isOpen()).toBe(false);
+    expect(Popup.instances[0].addTo).not.toHaveBeenCalled();
+    expect(pushes(m)).toEqual([]);
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it('a rebuilt popup without a position stays closed', () => {
+    const m = mount(unplaced);
+
+    m.update({ ...unplaced, anchor: 'top' });
+
+    expect(Popup.instances).toHaveLength(2);
+    expect(latest().isOpen()).toBe(false);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('the toggle helper, run through LiveView, leaves a popup without a position closed', () => {
+    const view = renderLiveView(
+      `<div id="map" phx-hook="MapHook"></div>` +
+        `<div id="tip" phx-hook="PopupHook" data-config='${JSON.stringify(unplaced)}'>${slot('Hello')}</div>` +
+        '<button id="toggle">Toggle</button>'
+    );
+    const toggle = JSON.stringify([['dispatch', { event: 'maplibrex:popup_toggle', to: '#tip', detail: { popup_id: 'tip' } }]]);
+
+    view.execJS(document.getElementById('toggle')!, toggle);
+
+    expect(Popup.instances[0].isOpen()).toBe(false);
+    expect(view.pushes).toEqual([]);
+    expect(warnings()).toHaveLength(1);
+  });
+});
+
 describe('JS commands, in the browser (#22)', () => {
   const dispatch = (el: Element, event: string, detail: Record<string, unknown> = {}) =>
     el.dispatchEvent(new CustomEvent(event, { detail, bubbles: true }));
