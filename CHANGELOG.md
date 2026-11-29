@@ -460,6 +460,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   honours it); a `beforeId` given in `props` still works, and `before_id`
   wins over it. A deck.gl layer without `before_id` is drawn on top, as
   before. An app that gave `before_id` now sees its layer under that one.
+- `debug={true}` on a `<.map>`, documented in the README, did nothing
+  ([#21]): the component had no `debug` attribute, so the value was
+  rendered as a plain HTML attribute and never reached the hook. And every
+  map that mounted turned debug output off, also when
+  `window.__MAPLIBREX_DEBUG__` had turned it on, so that flag only worked
+  until the first map appeared. Now `debug` is an attribute (default
+  `false`): the library logs its lifecycle messages while any map on the
+  page has it, or while the window flag is set, and a map without it
+  leaves them alone. It follows the attribute after mount. A map without
+  `debug` renders the same `data-config` as before.
 
 ## [0.2.1] - 2026-11-26
 
@@ -882,6 +892,7 @@ First public release.
 [#18]: https://github.com/CountlinkX-Solutions/maplibrex/issues/18
 [#19]: https://github.com/CountlinkX-Solutions/maplibrex/issues/19
 [#20]: https://github.com/CountlinkX-Solutions/maplibrex/issues/20
+[#21]: https://github.com/CountlinkX-Solutions/maplibrex/issues/21
 [#22]: https://github.com/CountlinkX-Solutions/maplibrex/issues/22
 [#23]: https://github.com/CountlinkX-Solutions/maplibrex/issues/23
 [#25]: https://github.com/CountlinkX-Solutions/maplibrex/issues/25

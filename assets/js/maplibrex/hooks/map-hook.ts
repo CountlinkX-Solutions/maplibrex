@@ -18,7 +18,7 @@ import { MapProjection } from '../core/map-projection';
 import { Curtain } from '../core/curtain';
 import { Attribution } from '../core/attribution';
 
-import { logger } from '../core/logger';
+import { logger, requestDebug } from '../core/logger';
 
 interface MapHookState {
   map: maplibregl.Map;
@@ -299,7 +299,6 @@ export const MapHook: LiveViewHook = {
 
       // Register the map with the manager
       MapManager.register(mapId, map);
-      MapManager.setDebug(config.debug || false);
 
       // Create the event dispatcher
       const dispatcher = createEventDispatcher(this, map, mapId, true);
@@ -307,6 +306,9 @@ export const MapHook: LiveViewHook = {
       // Stash state on the hook
       const state: MapHookState = { map, dispatcher, config, rawConfig: configStr, flight, curtain };
       (this as any)._maplibrex = state;
+      // Debug output is for the page: on while any map asks for it, so a map
+      // without `debug` leaves another's, and the window flag, alone (#21).
+      requestDebug(state, config.debug === true);
       announceStyleChanges(map, () => styleChangeComing(el, state));
       setAttribution(state, mapId, config.attributionControl !== false);
       // The projection the config asks for goes on once the style accepts it,
@@ -447,7 +449,8 @@ export const MapHook: LiveViewHook = {
         },
         () => {
           if (attribution !== (oldConfig.attributionControl !== false)) setAttribution(state, newConfig.id, attribution);
-        }
+        },
+        () => requestDebug(state, newConfig.debug === true)
       ];
       for (const step of steps) {
         try {
@@ -477,6 +480,8 @@ export const MapHook: LiveViewHook = {
       // An <.attribution_control> waiting for the map's own to go has
       // nothing left to wait for.
       setAttribution(state, mapId, false);
+      // A removed map asks for no debug output (#21).
+      requestDebug(state, false);
 
       // Tear down the event dispatcher
       state.dispatcher.cleanup();
