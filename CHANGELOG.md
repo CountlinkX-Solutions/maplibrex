@@ -620,6 +620,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `center` now keeps the zoom instead of seeing it drift with the
   latitude. The pushed `map:fly_to` and `map:jump_to` events still reach
   MapLibre as they are: one without a `zoom` gets the globe's zoom.
+- A `<.map>` element that LiveView replaced with a new one under the same
+  id in one patch left no map registered under that id ([#82]). LiveView
+  mounts the new element before it destroys the old one, and the old map's
+  hook then unregistered the id, taking the new map with it: every
+  component mounted afterwards waited for its map forever, and the controls
+  of the components that outlived the old map never came onto the new one.
+  Now the map hook unregisters its map only while it is still the one
+  registered under its id, and before it removes the map, and the controls
+  move to the map registered in its place. In JavaScript,
+  `MapManager.unregister(mapId, map)` takes the map as an optional second
+  argument, for that check, and `MapManager.isRegistered(mapId, map)` is
+  new.
 
 ### Documentation
 
@@ -1107,6 +1119,7 @@ First public release.
 [#78]: https://github.com/CountlinkX-Solutions/maplibrex/issues/78
 [#80]: https://github.com/CountlinkX-Solutions/maplibrex/issues/80
 [#81]: https://github.com/CountlinkX-Solutions/maplibrex/issues/81
+[#82]: https://github.com/CountlinkX-Solutions/maplibrex/issues/82
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0

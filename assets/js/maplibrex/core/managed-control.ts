@@ -9,9 +9,9 @@
  * (`ControlBehaviour`), and the ManagedControl keeps the map in line:
  *
  * - it follows the map registered under the component's `mapId`
- *   (`followMap`): the control is added as soon as that map is registered,
- *   whatever the template order, and again on the next map registered under
- *   the id after that one is removed;
+ *   (`followMap`, core/map-manager.ts): the control is added as soon as that
+ *   map is registered, whatever the template order, and again on the map
+ *   registered under the id in place of that one once it is removed (#82);
  * - `update()` applies a new config: a new `position` moves the control to
  *   its new corner, the very control, with whatever state it has; a change to
  *   an option MapLibre reads only when it creates a control (`replaceOn`)
@@ -46,7 +46,7 @@
 import type { IControl, Map } from 'maplibre-gl';
 
 import { isEqual } from './managed-item';
-import { MapManager } from './map-manager';
+import { followMap } from './map-manager';
 
 export type ControlPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
@@ -57,51 +57,6 @@ export interface ManagedControlConfig {
   id: string;
   mapId: string;
   position?: string;
-}
-
-/**
- * Follow the map registered under `mapId`: call `attach` with it as soon as
- * it is registered (right away, if it is), and, when that map is removed
- * (its `remove` event), call what `attach` returned with `true` and wait for
- * the next map registered under the id, which gets the component back.
- *
- * @returns a function that stops following: it calls what `attach` returned
- *   with `false` (the component goes, its map stays) when attached, and stops
- *   waiting otherwise. Idempotent.
- */
-export function followMap(mapId: string, attach: (map: Map) => (mapRemoved: boolean) => void): () => void {
-  let stopped = false;
-  let cancelWait: () => void = () => {};
-  let current: { map: Map; detach: (mapRemoved: boolean) => void; onRemove: () => void } | undefined;
-
-  const follow = (map: Map): void => {
-    if (stopped) return;
-    const onRemove = (): void => {
-      if (current?.map !== map) return;
-      const { detach } = current;
-      current = undefined;
-      map.off('remove', onRemove);
-      detach(true);
-      // The removed map may still be registered: MapHook unregisters it
-      // right after removing it.
-      if (!stopped) cancelWait = MapManager.whenNextRegistered(mapId, follow);
-    };
-    const detach = attach(map);
-    map.on('remove', onRemove);
-    current = { map, detach, onRemove };
-  };
-
-  cancelWait = MapManager.whenReady(mapId, follow);
-  return () => {
-    if (stopped) return;
-    stopped = true;
-    cancelWait();
-    if (!current) return;
-    const { map, detach, onRemove } = current;
-    current = undefined;
-    map.off('remove', onRemove);
-    detach(false);
-  };
 }
 
 /** Where a managed control is on the map, for its behaviour. */
