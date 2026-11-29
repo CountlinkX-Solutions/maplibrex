@@ -33,6 +33,17 @@ defmodule MaplibreX.Components.AttributionControl do
         custom_attribution="© My Company 2024 | Custom Data Provider"
       />
 
+  ## One attribution control per map
+
+  `<.map>` shows MapLibre's attribution control of its own unless its
+  `attribution_control` is `false`. This component takes its place for as
+  long as it is on the page, so the map shows one attribution control,
+  whichever of the two is rendered first; the map's own comes back when the
+  component goes, if the map's `attribution_control` is still `true`. There
+  is no need to pass `attribution_control={false}` to the map. Of two
+  `attribution_control` components on one map, the one mounted first is
+  shown, and the other once it goes (the browser console says so).
+
   ## Notes
 
   - The attribution control automatically displays attribution from the map style and sources

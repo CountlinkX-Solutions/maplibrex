@@ -298,6 +298,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `control_button` without a `tooltip` no longer gets an empty `title`
   after an update. The `control_group` examples now give the nested
   `control_button` components their required `id` and `map_id`.
+- An `<.attribution_control>` added a second attribution control to its
+  map ([#58]): `<.map>` shows one of its own unless `attribution_control`
+  is `false`, and nothing said to turn it off. Now a map shows one
+  attribution control: the component's takes the place of the map's own
+  for as long as it is on the page, whether it is rendered before or after
+  the map, and the map's own comes back when the component goes (if the
+  map's `attribution_control` is still `true`; turning it on while a
+  component is there adds nothing). Of two `<.attribution_control>` on one
+  map, the one mounted first is shown and the other once it goes, with a
+  console warning. A template that passed `attribution_control={false}` to
+  get a single control, as the workaround was, keeps working.
 
 ## [0.2.1] - 2026-11-26
 
@@ -736,6 +747,7 @@ First public release.
 [#51]: https://github.com/CountlinkX-Solutions/maplibrex/issues/51
 [#56]: https://github.com/CountlinkX-Solutions/maplibrex/issues/56
 [#57]: https://github.com/CountlinkX-Solutions/maplibrex/issues/57
+[#58]: https://github.com/CountlinkX-Solutions/maplibrex/issues/58
 [#65]: https://github.com/CountlinkX-Solutions/maplibrex/issues/65
 [#66]: https://github.com/CountlinkX-Solutions/maplibrex/issues/66
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67

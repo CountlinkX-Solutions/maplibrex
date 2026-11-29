@@ -36,10 +36,18 @@ export interface ControlHookDefinition<C extends ManagedControlConfig, K extends
    * element.
    */
   afterUpdate?(hook: HookContext, control: K | undefined, config: C): void;
+  /** The control starts off the map, until `setUp` shows it (`ManagedControl.setShown`). */
+  hidden?: boolean;
+  /**
+   * Runs once the hook's ManagedControl exists, in `mounted()`; what it
+   * returns runs in `destroyed()`, before the control is removed.
+   */
+  setUp?(hook: HookContext, managed: ManagedControl<C, K>, config: C): (() => void) | void;
 }
 
 interface ControlHookContext<C extends ManagedControlConfig, K extends IControl> extends HookContext {
   _maplibrex_control?: ManagedControl<C, K>;
+  _maplibrex_control_teardown?: () => void;
 }
 
 export function readConfig<C>(el: HTMLElement): C | undefined {
@@ -59,10 +67,13 @@ export function createControlHook<C extends ManagedControlConfig, K extends ICon
           return;
         }
 
-        this._maplibrex_control = new ManagedControl(this.el, config, definition.behaviour(this), {
+        const managed = new ManagedControl(this.el, config, definition.behaviour(this), {
           label: `${definition.name} "${config.id}"`,
-          defaultPosition: definition.defaultPosition
+          defaultPosition: definition.defaultPosition,
+          shown: !definition.hidden
         });
+        this._maplibrex_control = managed;
+        this._maplibrex_control_teardown = definition.setUp?.(this, managed, config) ?? undefined;
       } catch (error) {
         console.error(`[MaplibreX] Error mounting ${definition.name}:`, error);
       }
@@ -85,9 +96,12 @@ export function createControlHook<C extends ManagedControlConfig, K extends ICon
     destroyed(this: ControlHookContext<C, K>) {
       const managed = this._maplibrex_control;
       if (!managed) return;
+      const teardown = this._maplibrex_control_teardown;
       this._maplibrex_control = undefined;
+      this._maplibrex_control_teardown = undefined;
 
       try {
+        teardown?.();
         managed.destroy();
       } catch (error) {
         console.error(`[MaplibreX] Error removing ${definition.name}:`, error);
