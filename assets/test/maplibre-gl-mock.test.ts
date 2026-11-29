@@ -1565,3 +1565,71 @@ describe('Marker popups', () => {
     expect(marker.getPopup()).toBeUndefined();
   });
 });
+
+describe('Popup', () => {
+  afterEach(resetEnvironment);
+
+  it('fires open when added to a map and close when removed from it, and only then', () => {
+    const popup = new Popup().setLngLat([1, 2]).setHTML('Hi');
+    const fired: string[] = [];
+    popup.on('open', () => fired.push('open'));
+    popup.on('close', () => fired.push('close'));
+
+    popup.remove();
+    popup.addTo(new FakeMap());
+    popup.addTo(new FakeMap()); // an open popup is removed first
+    popup.remove();
+    popup.remove();
+
+    expect(fired).toEqual(['open', 'close', 'open', 'close']);
+    expect(popup.isOpen()).toBe(false);
+  });
+
+  it('throws positioning a popup with an anchor MapLibre has no offset for, such as "auto" (#37)', () => {
+    const map = new FakeMap();
+    const popup = new Popup({ anchor: 'auto' }).setHTML('Hi');
+    const opened = vi.fn();
+    popup.on('open', opened);
+
+    // Not positioned yet: no location.
+    popup.addTo(map);
+    popup.remove();
+    popup.setLngLat([1, 2]);
+
+    expect(() => popup.addTo(map)).toThrow("Cannot read properties of undefined (reading 'x')");
+    expect(popup.isOpen()).toBe(true);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(() => popup.setLngLat([3, 4])).toThrow(TypeError);
+  });
+
+  it('positions a popup without an anchor, or with one of MapLibre\'s', () => {
+    const map = new FakeMap();
+    for (const options of [{}, { anchor: undefined }, { anchor: 'bottom' }, { anchor: 'top-left' }]) {
+      const popup = new Popup(options).setLngLat([1, 2]).setHTML('Hi');
+      expect(() => popup.addTo(map).setLngLat([3, 4])).not.toThrow();
+    }
+  });
+
+  it('keeps a copy of its options, which setMaxWidth and setOffset change', () => {
+    const given = { maxWidth: '240px' };
+    const popup = new Popup(given);
+
+    popup.setMaxWidth('300px').setOffset([1, 2]);
+
+    expect(popup.options).toEqual({ maxWidth: '300px', offset: [1, 2] });
+    expect(given).toEqual({ maxWidth: '240px' });
+  });
+
+  it('opens a marker\'s popup at the marker', () => {
+    const map = new FakeMap();
+    const marker = new Marker().setLngLat([5, 6]).addTo(map);
+    const popup = new Popup().setText('Hi');
+    marker.setPopup(popup);
+
+    marker.togglePopup();
+
+    expect(popup.isOpen()).toBe(true);
+    expect(popup.map).toBe(map);
+    expect(popup.lngLat).toEqual([5, 6]);
+  });
+});

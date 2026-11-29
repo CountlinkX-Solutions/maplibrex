@@ -1,213 +1,266 @@
 /**
  * PopupHook - Hook for the Popup component
- * 
- * Manages standalone map popups with support for
- * HTML content, events, and programmatic control from LiveView.
+ *
+ * Keeps a MapLibre popup for a `<.popup>`. Its content is the component's
+ * slot (the element's `[data-popup-content]` child), and everything else
+ * comes from the element's `data-config`.
+ *
+ * The popup follows the config after mount (#37):
+ * - `lngLat`, the slot content, `maxWidth` and `offset` are applied to the
+ *   popup in place;
+ * - `anchor`, `closeButton`, `closeOnClick`, `closeOnMove` and `className`
+ *   are options MapLibre reads only when a popup is created or added to the
+ *   map, so a change to one of them replaces the popup with a new one, with
+ *   the same content and position, open if the old one was. The swap pushes
+ *   no `popup:closed` or `popup:opened`;
+ * - the open state is applied when `open` or `lngLat` changes: the popup
+ *   opens when it should be open (`open` is not false and it has a
+ *   position) and closes otherwise. So a popup the user closed stays closed
+ *   through re-renders that change neither, and a new position with `open`
+ *   still true opens it there.
+ * An `anchor` of `"auto"` (the component's default) or none lets MapLibre
+ * pick the anchor that fits; MapLibre has no `"auto"` anchor and throws
+ * positioning a popup given one.
+ *
+ * The popup waits for its map (`MapManager.whenReady`): a popup rendered
+ * before its map opens, as last rendered, once the map is registered.
+ * Popups are DOM overlays, not part of the map style, so a style change
+ * leaves them alone. Opening the popup as rendered, at mount or when the
+ * map arrives, pushes nothing: the LiveView rendered it so.
+ *
+ * Server commands `popup:open`, `popup:close`, `popup:toggle` and
+ * `popup:set_location` (`push_event/3`, with the popup's id as `popup_id`)
+ * act on the popup until a re-render changes `open` or `lngLat`.
+ *
+ * Events pushed (through `push`, core/push.ts): `popup:opened` and
+ * `popup:closed`, whenever the popup opens or closes otherwise.
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
 import * as maplibregl from 'maplibre-gl';
-import type { LiveViewHook, PopupConfig } from '../types';
+import type { HookContext, LiveViewHook, PopupConfig } from '../types';
 import { MapManager } from '../core/map-manager';
-
+import { isEqual } from '../core/managed-item';
 import { logger } from '../core/logger';
+import { given } from '../core/options';
 import { push } from '../core/push';
 
 interface PopupHookState {
-  popup: maplibregl.Popup;
   config: PopupConfig;
-  map: maplibregl.Map;
-  contentElement: HTMLElement | null;
+  popup: maplibregl.Popup;
+  /** The HTML the popup was last given, from the slot. */
+  content: string;
+  /** The map, once it is registered. */
+  map?: maplibregl.Map;
+  /** Whether the popup is to be open: applied at once on the map, or when the map arrives. */
+  open: boolean;
+  /** Set while the hook opens or closes the popup without telling the LiveView. */
+  quiet: boolean;
+  cancelMapWait: () => void;
+  /** Detach the popup's `open` and `close` listeners. */
+  detach: () => void;
+}
+
+interface PopupHookContext extends HookContext {
+  _maplibrex_popup?: PopupHookState;
+}
+
+/** The options MapLibre reads only when a popup is created or added to a map. */
+function lastingOptions(config: PopupConfig): maplibregl.PopupOptions {
+  return given({
+    closeButton: config.closeButton !== false,
+    closeOnClick: config.closeOnClick !== false,
+    closeOnMove: config.closeOnMove || false,
+    // MapLibre picks the anchor when none is given; it has no "auto" one (#37).
+    anchor: config.anchor === 'auto' ? undefined : config.anchor,
+    className: config.className || undefined
+  });
+}
+
+function popupOptions(config: PopupConfig): maplibregl.PopupOptions {
+  return { ...lastingOptions(config), ...given({ maxWidth: config.maxWidth || '240px', offset: config.offset }) };
+}
+
+/** Whether the config asks for the popup to be open: `open` is not false and there is a position. */
+function shouldBeOpen(config: PopupConfig): boolean {
+  return config.open !== false && config.lngLat != null;
+}
+
+function createPopup(config: PopupConfig, content: string, lngLat?: [number, number]): maplibregl.Popup {
+  const popup = new maplibregl.Popup(popupOptions(config));
+  popup.setHTML(content);
+  if (lngLat) popup.setLngLat(lngLat);
+  return popup;
+}
+
+function readConfig(el: HTMLElement): PopupConfig | undefined {
+  const config = el.dataset.config;
+  return config ? JSON.parse(config) : undefined;
+}
+
+function readContent(el: HTMLElement): string | undefined {
+  return el.querySelector<HTMLElement>('[data-popup-content]')?.innerHTML;
+}
+
+/** Push `popup:opened` and `popup:closed` for `popup`, unless the hook is quiet; returns a function that stops. */
+function listen(hook: HookContext, state: PopupHookState, popup: maplibregl.Popup): () => void {
+  const opened = () => {
+    if (!state.quiet) push(hook, 'popup:opened', { popupId: state.config.id, lngLat: popup.getLngLat()?.toArray() });
+  };
+  const closed = () => {
+    if (!state.quiet) push(hook, 'popup:closed', { popupId: state.config.id });
+  };
+  popup.on('open', opened);
+  popup.on('close', closed);
+  return () => {
+    popup.off('open', opened);
+    popup.off('close', closed);
+  };
+}
+
+/** Whether the popup is open, or, before the map arrives, is to be. */
+function isOpen(state: PopupHookState): boolean {
+  return state.map ? state.popup.isOpen() : state.open;
+}
+
+function setOpen(state: PopupHookState, open: boolean): void {
+  state.open = open;
+  const { map, popup } = state;
+  if (!map) return;
+  if (open && !popup.isOpen()) {
+    popup.addTo(map);
+  } else if (!open && popup.isOpen()) {
+    popup.remove();
+  }
+}
+
+function quietly(state: PopupHookState, change: () => void): void {
+  state.quiet = true;
+  try {
+    change();
+  } finally {
+    state.quiet = false;
+  }
+}
+
+/** Replace the popup with one built from the current config, where it was and open if it was, without a push. */
+function rebuild(hook: HookContext, state: PopupHookState): void {
+  const old = state.popup;
+  const open = isOpen(state);
+  const lngLat = (old.getLngLat()?.toArray() as [number, number] | undefined) ?? state.config.lngLat;
+  state.detach();
+  old.remove();
+
+  state.popup = createPopup(state.config, state.content, lngLat);
+  state.detach = listen(hook, state, state.popup);
+  quietly(state, () => setOpen(state, open));
+}
+
+/** The commands a popup takes from the server, by name; `lng_lat` is optional for `open`. */
+function commands(state: PopupHookState): Record<string, (payload: { lng_lat?: [number, number] }) => void> {
+  return {
+    open: ({ lng_lat }) => {
+      if (lng_lat) state.popup.setLngLat(lng_lat);
+      setOpen(state, true);
+    },
+    close: () => setOpen(state, false),
+    toggle: () => setOpen(state, !isOpen(state)),
+    set_location: ({ lng_lat }) => {
+      if (lng_lat) state.popup.setLngLat(lng_lat);
+    }
+  };
 }
 
 export const PopupHook: LiveViewHook = {
-  mounted(this: any) {
-    const el = this.el as HTMLElement;
-    
+  mounted(this: PopupHookContext) {
+    const el = this.el;
+
     try {
-      const configStr = el.dataset.config;
-      if (!configStr) {
+      const config = readConfig(el);
+      if (!config) {
         console.error('[MaplibreX] No config found on popup element');
         return;
       }
 
-      const config: PopupConfig = JSON.parse(configStr);
-      const map = MapManager.get(config.mapId || 'default');
-
-      if (!map) {
-        console.error(`[MaplibreX] Map "${config.mapId}" not found for popup "${config.id}"`);
-        return;
-      }
-
-      // Get content element
-      const contentElement = el.querySelector('[data-popup-content]') as HTMLElement;
-      if (!contentElement) {
+      const content = readContent(el);
+      if (content === undefined) {
         console.error(`[MaplibreX] No content element found for popup "${config.id}"`);
         return;
       }
 
-      // Create popup options
-      const popupOptions: maplibregl.PopupOptions = {
-        closeButton: config.closeButton !== false,
-        closeOnClick: config.closeOnClick !== false,
-        closeOnMove: config.closeOnMove || false,
-        maxWidth: config.maxWidth || '240px',
-        anchor: config.anchor as any || 'auto'
-      };
-
-      if (config.offset !== undefined) {
-        popupOptions.offset = config.offset as any;
-      }
-
-      if (config.className) {
-        popupOptions.className = config.className;
-      }
-
-      // Create popup
-      const popup = new maplibregl.Popup(popupOptions);
-
-      // Set HTML content from the slot
-      const htmlContent = contentElement.innerHTML;
-      popup.setHTML(htmlContent);
-
-      // Add popup to map if lngLat provided and open is true
-      if (config.lngLat && config.open !== false) {
-        popup.setLngLat(config.lngLat).addTo(map);
-      } else if (config.lngLat) {
-        // Set location but don't add to map yet
-        popup.setLngLat(config.lngLat);
-      }
-
-      // Setup event listeners
-      popup.on('open', () => {
-        push(this, 'popup:opened', {
-          popupId: config.id,
-          lngLat: popup.getLngLat()?.toArray()
-        });
-      });
-
-      popup.on('close', () => {
-        push(this, 'popup:closed', {
-          popupId: config.id
-        });
-      });
-
-      // Handle commands from LiveView
-      this.handleEvent('popup:open', (payload: any) => {
-        if (payload.popup_id === config.id) {
-          if (payload.lng_lat) {
-            popup.setLngLat(payload.lng_lat);
-          }
-          if (!popup.isOpen()) {
-            popup.addTo(map);
-          }
-        }
-      });
-
-      this.handleEvent('popup:close', (payload: any) => {
-        if (payload.popup_id === config.id && popup.isOpen()) {
-          popup.remove();
-        }
-      });
-
-      this.handleEvent('popup:toggle', (payload: any) => {
-        if (payload.popup_id === config.id) {
-          if (popup.isOpen()) {
-            popup.remove();
-          } else {
-            popup.addTo(map);
-          }
-        }
-      });
-
-      this.handleEvent('popup:set_location', (payload: any) => {
-        if (payload.popup_id === config.id && payload.lng_lat) {
-          popup.setLngLat(payload.lng_lat);
-        }
-      });
-
-      // Save state
-      (this as any)._maplibrex_popup = {
-        popup,
+      const popup = createPopup(config, content, config.lngLat);
+      const state: PopupHookState = {
         config,
-        map,
-        contentElement
+        popup,
+        content,
+        open: shouldBeOpen(config),
+        quiet: false,
+        cancelMapWait: () => {},
+        detach: () => {}
       };
+      this._maplibrex_popup = state;
+      state.detach = listen(this, state, popup);
+
+      for (const [name, apply] of Object.entries(commands(state))) {
+        this.handleEvent(`popup:${name}`, (payload: any) => {
+          if (this._maplibrex_popup !== state || payload?.popup_id !== state.config.id) return;
+          apply(payload);
+        });
+      }
+
+      const cancel = MapManager.whenReady(config.mapId || 'default', (map) => {
+        state.map = map;
+        quietly(state, () => setOpen(state, state.open));
+      });
+      state.cancelMapWait = cancel;
 
       logger.debug(`[MaplibreX] Popup "${config.id}" created`);
-
     } catch (error) {
       console.error('[MaplibreX] Error mounting popup:', error);
     }
   },
 
-  updated(this: any) {
-    const state: PopupHookState | undefined = (this as any)._maplibrex_popup;
+  updated(this: PopupHookContext) {
+    const state = this._maplibrex_popup;
     if (!state) return;
 
     try {
-      const el = this.el as HTMLElement;
-      const configStr = el.dataset.config;
-      if (!configStr) return;
+      const next = readConfig(this.el);
+      if (!next) return;
+      const previous = state.config;
+      state.config = next;
 
-      const newConfig: PopupConfig = JSON.parse(configStr);
-      const oldConfig = state.config;
+      const content = readContent(this.el);
+      const newContent = content !== undefined && content !== state.content;
+      if (content !== undefined) state.content = content;
 
-      // Update content if it changed
-      const contentElement = el.querySelector('[data-popup-content]') as HTMLElement;
-      if (contentElement) {
-        const newContent = contentElement.innerHTML;
-        const currentContent = state.popup.getElement()?.innerHTML;
-        
-        if (newContent !== currentContent) {
-          state.popup.setHTML(newContent);
-        }
+      if (!isEqual(lastingOptions(next), lastingOptions(previous))) {
+        rebuild(this, state);
+      } else {
+        if (newContent) state.popup.setHTML(state.content);
+        if (next.maxWidth !== previous.maxWidth) state.popup.setMaxWidth(next.maxWidth || '240px');
+        if (!isEqual(next.offset, previous.offset)) state.popup.setOffset(next.offset ?? undefined);
       }
 
-      // Update position if changed
-      if (newConfig.lngLat) {
-        const oldLngLat = oldConfig.lngLat;
-        if (
-          !oldLngLat ||
-          newConfig.lngLat[0] !== oldLngLat[0] ||
-          newConfig.lngLat[1] !== oldLngLat[1]
-        ) {
-          state.popup.setLngLat(newConfig.lngLat);
-        }
-      }
-
-      // Handle open/close state changes
-      const shouldBeOpen = newConfig.open !== false && newConfig.lngLat;
-      const isCurrentlyOpen = state.popup.isOpen();
-
-      if (shouldBeOpen && !isCurrentlyOpen) {
-        state.popup.addTo(state.map);
-      } else if (!shouldBeOpen && isCurrentlyOpen) {
-        state.popup.remove();
-      }
-
-      // Update maxWidth if changed
-      if (newConfig.maxWidth !== oldConfig.maxWidth) {
-        state.popup.setMaxWidth(newConfig.maxWidth || '240px');
-      }
-
-      // Update configuration
-      state.config = newConfig;
-
+      const moved = !isEqual(next.lngLat, previous.lngLat);
+      if (moved && next.lngLat) state.popup.setLngLat(next.lngLat);
+      if (moved || next.open !== previous.open) setOpen(state, shouldBeOpen(next));
     } catch (error) {
       console.error('[MaplibreX] Error updating popup:', error);
     }
   },
 
-  destroyed(this: any) {
-    const state: PopupHookState | undefined = (this as any)._maplibrex_popup;
+  destroyed(this: PopupHookContext) {
+    const state = this._maplibrex_popup;
     if (!state) return;
+    this._maplibrex_popup = undefined;
 
     try {
-      // Remove the popup
+      // The popup goes with the component: nothing to tell the LiveView.
+      state.cancelMapWait();
+      state.detach();
       state.popup.remove();
       logger.debug(`[MaplibreX] Popup "${state.config.id}" destroyed`);
-
     } catch (error) {
       console.error('[MaplibreX] Error destroying popup:', error);
     }
