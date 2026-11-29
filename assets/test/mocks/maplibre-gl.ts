@@ -23,6 +23,11 @@
  *   time, in their order, so listeners can run while it is half done.
  * - A diffing `setStyle` with a style URL fetches it first: the current style
  *   stays until the test delivers the response (`respondToStyleRequest`).
+ *   As in MapLibre, a later `setStyle` aborts the request, but once one has
+ *   been aborted MapLibre loses track of the next one, so requests made in
+ *   separate tasks can all be answered, in any order (`abortStyleRequest`).
+ * - `transformStyle` gets the current and the new style on the diff and
+ *   rebuild paths, and the map takes what it returns.
  * - A custom layer becomes a style layer of its own, whose `onAdd` and
  *   `onRemove` get the map's WebGL context (`gl`, see mocks/webgl.ts). The
  *   style diff never sees it; a style rebuilt from scratch and `remove()`
@@ -171,6 +176,24 @@ export interface StyleSpec {
 }
 
 const EMPTY_STYLE: StyleSpec = { version: 8, sources: {}, layers: [] };
+
+/** What `setStyle` takes besides the style: MapLibre's `StyleSwapOptions`. */
+export interface SetStyleOptions {
+  diff?: boolean;
+  /** MapLibre's `TransformStyleFunction`: what the map takes in instead of the style it got. */
+  transformStyle?: (previous: StyleSpec | undefined, next: StyleSpec) => StyleSpec;
+}
+
+/** One `setStyle` call, by which `ready` is marked in `styleLog` (see there). */
+interface StyleCall {
+  options: SetStyleOptions;
+}
+
+/** A style URL a diffing `setStyle` is fetching. */
+interface StyleRequest {
+  url: string;
+  call: StyleCall;
+}
 
 /** MapLibre's `ProjectionSpecification`: a projection name, or an expression, as `type`. */
 export interface ProjectionSpec {
@@ -344,10 +367,14 @@ export class FakeMap extends Emitter {
   private tilesLoading = false;
   /** The style a full rebuild (`setStyle(style, { diff: false })`) is loading. */
   protected pendingStyle?: StyleSpec;
-  /** The style URL a diffing `setStyle` is fetching, until `respondToStyleRequest()`. */
-  private styleRequest?: string;
-  /** A `setStyle` is waiting for its style to be in place; see `styleLog`. */
-  private styleAsked = false;
+  /** The `setStyle` call that started that rebuild, and the style it replaces, serialized for its `transformStyle`. */
+  private pendingCall?: { call: StyleCall; previous?: StyleSpec };
+  /** The style URLs diffing `setStyle` calls are fetching, in the order asked, until answered or aborted. */
+  private styleRequests: StyleRequest[] = [];
+  /** MapLibre's `_diffStyleRequest`: the request the next `setStyle` aborts; see `abortStyleRequest`. */
+  private diffStyleRequest?: StyleRequest;
+  /** The last `setStyle` call, until the style it asked for is in place; see `styleLog`. */
+  private lastAsked?: StyleCall;
 
   /**
    * Test-only: the style calls made on the map, in order: each `setStyle`,
@@ -418,11 +445,16 @@ export class FakeMap extends Emitter {
     if (this.styleDocumentLoaded) {
       throw new Error('FakeMap: no style is loading; create the map with { loaded: false } or call setStyle(style, { diff: false })');
     }
-    const next = style ?? this.pendingStyle ?? EMPTY_STYLE;
+    const pending = this.pendingCall;
+    this.pendingCall = undefined;
+    const given = style ?? this.pendingStyle ?? EMPTY_STYLE;
+    // `Style._load` loads what `transformStyle` returns, given the style the rebuild replaces.
+    const transform = pending?.call.options.transformStyle;
+    const next = transform ? transform(pending.previous, given) : given;
     this.pendingStyle = undefined;
     this.styleDocumentLoaded = true;
     const added = this.replaceStyleContent(next);
-    this.markStyleReady();
+    this.markStyleReady(pending?.call);
     // `Style._load` draws the style's projection, or mercator, whatever was
     // drawn before, then applies the style's terrain, or none, through `setTerrain`.
     this.drawProjection((this.stylesheet.projection as ProjectionSpec | undefined)?.type, true);
@@ -438,19 +470,21 @@ export class FakeMap extends Emitter {
    * `_diffStyle` once its fetch resolves: the map diffs to `style` (a style
    * with no sources or layers when omitted), or rebuilds the style from
    * scratch when the diff fails, as `setStyle` does with a style object.
+   * `url` names the request answered, among those still being fetched (see
+   * `abortStyleRequest`); the last one asked for when it is omitted.
    */
-  respondToStyleRequest(style: StyleSpec = EMPTY_STYLE): void {
-    this.takeStyleRequest();
-    this.diffStyle(style);
+  respondToStyleRequest(style: StyleSpec = EMPTY_STYLE, url?: string): void {
+    const request = this.takeStyleRequest(url);
+    this.diffStyle(style, request.call);
   }
 
   /**
    * The style URL a diffing `setStyle` asked for cannot be fetched: as in
    * MapLibre's `_diffStyle`, an `error` event fires and the current style
-   * stays.
+   * stays. `url` as for `respondToStyleRequest`.
    */
-  failStyleRequest(message = 'Failed to fetch'): void {
-    this.takeStyleRequest();
+  failStyleRequest(message = 'Failed to fetch', url?: string): void {
+    this.takeStyleRequest(url);
     this.fireError(message);
   }
 
@@ -467,11 +501,41 @@ export class FakeMap extends Emitter {
     this.fireError(message);
   }
 
-  private takeStyleRequest(): void {
-    if (this.styleRequest === undefined) {
+  /**
+   * The request for `url` (the last one asked for when omitted), no longer
+   * being fetched. As in `_diffStyle` once a response or a failure is in,
+   * MapLibre's `_diffStyleRequest` is set to null, whatever request it holds.
+   */
+  private takeStyleRequest(url?: string): StyleRequest {
+    const matching = this.styleRequests.filter((request) => url === undefined || request.url === url);
+    const request = matching[matching.length - 1];
+    if (!request) {
       throw new Error('FakeMap: no style URL is being fetched; call setStyle(url) on a loaded style first');
     }
-    this.styleRequest = undefined;
+    this.styleRequests = this.styleRequests.filter((other) => other !== request);
+    this.diffStyleRequest = undefined;
+    return request;
+  }
+
+  /**
+   * MapLibre's `this._diffStyleRequest?.abort()` in `_diffStyle` and
+   * `_updateStyle`: the request MapLibre holds is aborted, and never
+   * answered. Its own handler then sets `_diffStyleRequest` to null, a
+   * microtask later, whatever request MapLibre holds by then (maplibre-gl
+   * 5.24.0 `ui/map.ts` 2159-2185, 6.5.0 2742-2768): the transformRequest
+   * check (`if (abortController.signal.aborted) { this._diffStyleRequest =
+   * null; ... }`) or the catch of the fetch's AbortError. So a request a
+   * `setStyle` in a later task started is aborted by no later `setStyle`,
+   * and its response is applied whenever it comes, also after a later one.
+   * `setStyle` calls in one task each abort the one before.
+   */
+  private abortStyleRequest(): void {
+    const aborted = this.diffStyleRequest;
+    if (!aborted) return;
+    this.styleRequests = this.styleRequests.filter((request) => request !== aborted);
+    queueMicrotask(() => {
+      this.diffStyleRequest = undefined;
+    });
   }
 
   /**
@@ -496,10 +560,10 @@ export class FakeMap extends Emitter {
     this.styleLog.push(call);
   }
 
-  /** The style a `setStyle` asked for is in place: mark it in `styleLog`. */
-  private markStyleReady(): void {
-    if (!this.styleAsked) return;
-    this.styleAsked = false;
+  /** The style `call` asked for is in place: mark it in `styleLog` if it is the last `setStyle` call. */
+  private markStyleReady(call?: StyleCall): void {
+    if (!call || call !== this.lastAsked) return;
+    this.lastAsked = undefined;
     this.styleLog.push('ready');
   }
 
@@ -644,9 +708,15 @@ export class FakeMap extends Emitter {
   /**
    * MapLibre's `Map._updateStyle`: a new, still loading style replaces the
    * current one. Custom layers go with it, without a call to their
-   * `onRemove`: `Style._remove` calls none (5.24.0 and 6.5.0).
+   * `onRemove`: `Style._remove` calls none (5.24.0 and 6.5.0). The style
+   * URL request MapLibre holds is aborted. With a `transformStyle`, the
+   * current style is serialized for it first.
    */
-  private rebuildStyle(next: StyleSpec): void {
+  private rebuildStyle(next: StyleSpec, call?: StyleCall): void {
+    this.abortStyleRequest();
+    this.diffStyleRequest = undefined;
+    const previous = call?.options.transformStyle && this.styleDocumentLoaded ? this.serializeStyle() : undefined;
+    this.pendingCall = call ? { call, previous } : undefined;
     this.styleDocumentLoaded = false;
     this.pendingStyle = next;
     this.sources.clear();
@@ -688,12 +758,18 @@ export class FakeMap extends Emitter {
    * projection applies it and fires nothing: `setState` finds no operations
    * and returns false.
    *
+   * The `setStyle` call's `transformStyle`, if any, gets the serialized
+   * current style and `next`, and the diff goes to what it returns
+   * (`Style.setState`, 5.24.0 `style/style.ts` 867, 6.5.0 843): returning the
+   * current style changes nothing and fires nothing.
+   *
    * Simplification: removing a sprite fires no `styledata` (MapLibre's
    * `_unloadSprite` does).
    */
-  private diffStyle(next: StyleSpec): void {
+  private diffStyle(next: StyleSpec, call?: StyleCall): void {
     const before = this.serializeStyle();
-    const target = clone(next);
+    const transform = call?.options.transformStyle;
+    const target = clone(transform ? transform(clone(before), next) : next);
     const { sources: nextSources = {}, layers: nextLayers = [], terrain, ...rest } = target;
     const { sources: beforeSources = {}, layers: beforeLayers = [], terrain: beforeTerrain, ...beforeRest } = before;
     const operations: (() => void)[] = [];
@@ -704,7 +780,7 @@ export class FakeMap extends Emitter {
     }
 
     if (!deepEqual(beforeTerrain, terrain)) {
-      this.abandonDiff(next, new TypeError("Cannot read properties of undefined (reading '_checkLoaded')"));
+      this.abandonDiff(next, new TypeError("Cannot read properties of undefined (reading '_checkLoaded')"), call);
       return;
     }
 
@@ -753,26 +829,29 @@ export class FakeMap extends Emitter {
     this.diffLayers(keptLayers, nextLayers, operations);
 
     if (operations.length === 0) {
-      this.markStyleReady();
+      this.markStyleReady(call);
       return;
     }
     try {
       operations.forEach((operation) => operation());
     } catch (error) {
-      this.abandonDiff(next, error);
+      this.abandonDiff(next, error, call);
       return;
     }
 
     this.stylesheet = { version: 8, ...rest };
-    this.markStyleReady();
+    this.markStyleReady(call);
     this.emit('styledata', { type: 'styledata', dataType: 'style' });
     this.emitSourceDataFor(added);
   }
 
-  /** MapLibre's `_updateDiff` catching a failed diff: a warning, then a full rebuild. */
-  private abandonDiff(next: StyleSpec, error: unknown): void {
+  /**
+   * MapLibre's `_updateDiff` catching a failed diff: a warning, then a full
+   * rebuild of the style it was given, with the same options.
+   */
+  private abandonDiff(next: StyleSpec, error: unknown, call?: StyleCall): void {
     console.warn(`Unable to perform style diff: ${(error as Error).message}.  Rebuilding the style from scratch.`);
-    this.rebuildStyle(next);
+    this.rebuildStyle(next, call);
   }
 
   /** A source the diff adds; its `sourcedata` comes after the diff, as MapLibre's arrives asynchronously. */
@@ -1082,21 +1161,38 @@ export class FakeMap extends Emitter {
    * A style URL is fetched before it is diffed, as in MapLibre: the current
    * style stays, and takes changes, until `respondToStyleRequest()` delivers
    * the style (or `failStyleRequest()` fails the fetch). A new `setStyle`
-   * drops a request still in flight. On the full-rebuild path, the URL stands
-   * for whatever `finishStyleLoad()` is given: a style with no sources or
-   * layers by default.
+   * aborts the request MapLibre holds, and MapLibre can lose track of one
+   * (see `abortStyleRequest`), so several can be in flight. On the
+   * full-rebuild path, the URL stands for whatever `finishStyleLoad()` is
+   * given: a style with no sources or layers by default.
+   *
+   * `transformStyle` (MapLibre's `StyleSwapOptions`) gets the current style
+   * and the new one, and the map takes what it returns, on the diff (see
+   * `diffStyle`) and the rebuild (see `finishStyleLoad`) paths. With it, a
+   * rebuild asked for while a style document loads waits for that one to
+   * load (`Map._updateStyle`: "transformStyle relies on having previous
+   * style serialized"), 5.24.0 `ui/map.ts` 2114-2118, 6.5.0 2697-2701.
    */
-  setStyle = vi.fn((style: StyleSpec | string | null, options: { diff?: boolean } = {}) => {
+  setStyle = vi.fn((style: StyleSpec | string | null, options: SetStyleOptions = {}) => {
     this.logStyleCall('setStyle');
-    this.styleAsked = true;
-    this.styleRequest = undefined;
+    const call: StyleCall = { options };
+    this.lastAsked = call;
+    // `_diffStyle` and `_updateStyle` both abort the request MapLibre holds first.
+    this.abortStyleRequest();
+    this.diffStyleRequest = undefined;
     const next = style && typeof style === 'object' ? style : EMPTY_STYLE;
     if (options.diff === false || !this.styleDocumentLoaded) {
-      this.rebuildStyle(next);
+      if (!this.styleDocumentLoaded && options.transformStyle) {
+        this.once('style.load', () => this.rebuildStyle(next, call));
+      } else {
+        this.rebuildStyle(next, call);
+      }
     } else if (typeof style === 'string') {
-      this.styleRequest = style;
+      const request = { url: style, call };
+      this.styleRequests.push(request);
+      this.diffStyleRequest = request;
     } else {
-      this.diffStyle(next);
+      this.diffStyle(next, call);
     }
     return this;
   });
@@ -1123,7 +1219,8 @@ export class FakeMap extends Emitter {
     for (const control of this.controls) control.onRemove(this);
     this.controls = [];
     this.controlContainer.remove();
-    this.styleRequest = undefined;
+    this.styleRequests = [];
+    this.diffStyleRequest = undefined;
     this.sources.clear();
     this.layers.clear();
     this.layerOrder = [];

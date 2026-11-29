@@ -16,7 +16,8 @@ import {
   Popup,
   REMOVED_STYLE,
   REMOVED_TWICE,
-  ScaleControl
+  ScaleControl,
+  type StyleSpec
 } from './mocks/maplibre-gl';
 import type { FakeProgram, FakeWebGL } from './mocks/webgl';
 import { registerMap, resetEnvironment } from './helpers';
@@ -921,6 +922,125 @@ describe('FakeMap setStyle', () => {
 
     expect(map.getStyle()).toEqual(basemap);
     expect(() => map.respondToStyleRequest()).toThrow('no style URL is being fetched');
+  });
+
+  // maplibre-gl 5.24.0 and 6.5.0, `ui/map.ts` `_diffStyle`: `setStyle` aborts
+  // the URL request MapLibre holds in `_diffStyleRequest`, and the aborted
+  // request's own handler sets `_diffStyleRequest` to null a microtask later,
+  // whatever request it holds by then. A request started in a later task is
+  // then aborted by no later setStyle, and its response is applied whenever
+  // it comes.
+  describe('overlapping style URL requests, as MapLibre handles them', () => {
+    const style = (color: string) => ({
+      version: 8,
+      sources: {},
+      layers: [{ id: 'bg', type: 'background', paint: { 'background-color': color } }]
+    });
+    const A = 'https://example.com/a.json';
+    const B = 'https://example.com/b.json';
+    const C = 'https://example.com/c.json';
+
+    it('several setStyle calls in one task: each aborts the one before, and only the last is answered', () => {
+      const map = mapWithRuntimeContent();
+
+      map.setStyle(A);
+      map.setStyle(B);
+      map.setStyle(C);
+
+      expect(() => map.respondToStyleRequest(style('#aaa'), A)).toThrow('no style URL is being fetched');
+      expect(() => map.respondToStyleRequest(style('#bbb'), B)).toThrow('no style URL is being fetched');
+      map.respondToStyleRequest(style('#ccc'), C);
+      expect(map.getStyle()).toEqual(style('#ccc'));
+    });
+
+    it('once a request has been aborted, the next one is aborted by no later setStyle: both are answered, the late one last', async () => {
+      const map = mapWithRuntimeContent();
+
+      map.setStyle(A);
+      map.setStyle(B);
+      await Promise.resolve();
+      map.setStyle(C);
+
+      expect(() => map.respondToStyleRequest(style('#aaa'), A)).toThrow('no style URL is being fetched');
+      map.respondToStyleRequest(style('#ccc'), C);
+      expect(map.getStyle()).toEqual(style('#ccc'));
+      map.respondToStyleRequest(style('#bbb'), B);
+      expect(map.getStyle()).toEqual(style('#bbb'));
+    });
+
+    it('answers the last request asked for when no URL is named', async () => {
+      const map = mapWithRuntimeContent();
+      map.setStyle(A);
+      map.setStyle(B);
+      await Promise.resolve();
+      map.setStyle(C);
+
+      map.respondToStyleRequest(style('#ccc'));
+
+      expect(map.getStyle()).toEqual(style('#ccc'));
+      map.respondToStyleRequest(style('#bbb'));
+      expect(map.getStyle()).toEqual(style('#bbb'));
+    });
+
+    it('marks ready in the style log only for the style last asked for', async () => {
+      const map = mapWithRuntimeContent();
+      map.setStyle(A);
+      map.setStyle(B);
+      await Promise.resolve();
+      map.setStyle(C);
+      map.styleLog.length = 0;
+
+      map.respondToStyleRequest(style('#bbb'), B);
+      expect(map.styleLog).toEqual([]);
+      map.respondToStyleRequest(style('#ccc'), C);
+      expect(map.styleLog).toEqual(['ready']);
+    });
+  });
+
+  // maplibre-gl 5.24.0 and 6.5.0: `Style.setState` passes `transformStyle`
+  // the serialized current style and the new one, and diffs to what it
+  // returns (`style/style.ts` 867 and 843); `Style._load` passes it the style
+  // the rebuild replaces, serialized by `Map._updateStyle`, and loads what it
+  // returns (471 and 468).
+  describe('setStyle with transformStyle', () => {
+    it('diffs to what transformStyle returns, given the serialized current style and the new one', () => {
+      const map = mapWithRuntimeContent();
+      const current = map.getStyle();
+      const transformStyle = vi.fn((_previous: unknown, next: StyleSpec) => next);
+
+      map.setStyle(basemap, { transformStyle });
+
+      expect(transformStyle).toHaveBeenCalledWith(current, basemap);
+      expect(map.getStyle()).toEqual(basemap);
+    });
+
+    it('a fetched style is given to it when it arrives; returning the current style changes nothing and fires nothing', () => {
+      const map = mapWithRuntimeContent();
+      const current = map.getStyle();
+      const fired = recordEvents(map, ['styledata', 'style.load', 'sourcedata']);
+      const transformStyle = vi.fn((previous: StyleSpec | undefined, _next: StyleSpec) => previous!);
+
+      map.setStyle('https://example.com/style.json', { transformStyle });
+      expect(transformStyle).not.toHaveBeenCalled();
+      map.respondToStyleRequest(basemap);
+
+      expect(transformStyle).toHaveBeenCalledTimes(1);
+      expect(map.getStyle()).toEqual(current);
+      expect(fired).toEqual([]);
+    });
+
+    it('a style rebuilt from scratch is given the style it replaces when it loads, and loads what it returns', () => {
+      const map = mapWithRuntimeContent();
+      const current = map.getStyle();
+      const transformStyle = vi.fn((_previous: unknown, next: StyleSpec) => ({ ...next, name: 'transformed' }));
+
+      map.setStyle(basemap, { diff: false, transformStyle });
+      expect(transformStyle).not.toHaveBeenCalled();
+      map.finishStyleLoad();
+
+      expect(transformStyle).toHaveBeenCalledWith(current, basemap);
+      expect(map.getStyle()).toEqual({ ...basemap, name: 'transformed' });
+    });
   });
 
   it('fires an error event and keeps the current style when the style URL request fails', () => {
