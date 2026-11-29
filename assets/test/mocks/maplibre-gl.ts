@@ -21,6 +21,12 @@
  *   nothing listens), exactly where MapLibre does.
  * - A diffing `setStyle` applies maplibre-gl-style-spec's operations one at a
  *   time, in their order, so listeners can run while it is half done.
+ * - A diffing `setStyle` with a style URL fetches it first: the current style
+ *   stays until the test delivers the response (`respondToStyleRequest`).
+ *
+ * `styleLog` lists the style calls made on the map, with a mark where a style
+ * that `setStyle` asked for is in place, so a test can tell which calls were
+ * made while a style change was still in progress.
  *
  * Simplifications: events MapLibre fires on a later frame or after a network
  * round trip (`sourcedata` after `addSource`, `styledata` after `setStyle`)
@@ -301,6 +307,23 @@ export class FakeMap extends Emitter {
   private tilesLoading = false;
   /** The style a full rebuild (`setStyle(style, { diff: false })`) is loading. */
   private pendingStyle?: StyleSpec;
+  /** The style URL a diffing `setStyle` is fetching, until `respondToStyleRequest()`. */
+  private styleRequest?: string;
+  /** A `setStyle` is waiting for its style to be in place; see `styleLog`. */
+  private styleAsked = false;
+
+  /**
+   * Test-only: the style calls made on the map, in order: each `setStyle`,
+   * `ready` once the style it asked for is in place (diffed in, fetched and
+   * diffed in, or rebuilt and loaded), and every layer, source and terrain
+   * call, with its id (`addSource dem`, `setPaintProperty shade`,
+   * `setTerrain dem`, `setTerrain null`, ...), refused or not. In MapLibre, a
+   * call between a `setStyle` and its `ready` lands on the outgoing style or
+   * throws; with terrain on, MapLibre then throws from its render loop (#51).
+   * The style's own operations are not listed, nor calls on source objects
+   * (`setTiles`, `setData`, ...), which are spies of their own.
+   */
+  styleLog: string[] = [];
   /** Top-level style fields other than sources, layers and terrain. */
   private stylesheet: Record<string, unknown> = { version: 8 };
   private layerOrder: string[] = [];
@@ -360,12 +383,41 @@ export class FakeMap extends Emitter {
     this.pendingStyle = undefined;
     this.styleDocumentLoaded = true;
     const added = this.replaceStyleContent(next);
+    this.markStyleReady();
     // `Style._load` applies the style's terrain, or none, through `setTerrain`.
     this.emit('terrain', { type: 'terrain', terrain: this.terrain });
     this.emit('styledata', { type: 'styledata', dataType: 'style' });
     this.emit('style.load', { type: 'style.load' });
     this.emitSourceDataFor(added);
     this.fireLoadIfDue();
+  }
+
+  /**
+   * The style URL a diffing `setStyle` asked for arrives, as in MapLibre's
+   * `_diffStyle` once its fetch resolves: the map diffs to `style` (a style
+   * with no sources or layers when omitted), or rebuilds the style from
+   * scratch when the diff fails, as `setStyle` does with a style object.
+   */
+  respondToStyleRequest(style: StyleSpec = EMPTY_STYLE): void {
+    this.takeStyleRequest();
+    this.diffStyle(style);
+  }
+
+  /**
+   * The style URL a diffing `setStyle` asked for cannot be fetched: as in
+   * MapLibre's `_diffStyle`, an `error` event fires and the current style
+   * stays.
+   */
+  failStyleRequest(message = 'Failed to fetch'): void {
+    this.takeStyleRequest();
+    this.fireError(message);
+  }
+
+  private takeStyleRequest(): void {
+    if (this.styleRequest === undefined) {
+      throw new Error('FakeMap: no style URL is being fetched; call setStyle(url) on a loaded style first');
+    }
+    this.styleRequest = undefined;
   }
 
   /**
@@ -383,6 +435,18 @@ export class FakeMap extends Emitter {
       this.loadFired = true;
       this.emit('load', { type: 'load' });
     }
+  }
+
+  /** Note a style call in `styleLog`. */
+  private logStyleCall(call: string): void {
+    this.styleLog.push(call);
+  }
+
+  /** The style a `setStyle` asked for is in place: mark it in `styleLog`. */
+  private markStyleReady(): void {
+    if (!this.styleAsked) return;
+    this.styleAsked = false;
+    this.styleLog.push('ready');
   }
 
   /** MapLibre's `Style._checkLoaded()`, which guards every style change. */
@@ -602,7 +666,10 @@ export class FakeMap extends Emitter {
     // 4. Layers.
     this.diffLayers(keptLayers, nextLayers, operations);
 
-    if (operations.length === 0) return;
+    if (operations.length === 0) {
+      this.markStyleReady();
+      return;
+    }
     try {
       operations.forEach((operation) => operation());
     } catch (error) {
@@ -611,6 +678,7 @@ export class FakeMap extends Emitter {
     }
 
     this.stylesheet = { version: 8, ...rest };
+    this.markStyleReady();
     this.emit('styledata', { type: 'styledata', dataType: 'style' });
     this.emitSourceDataFor(added);
   }
@@ -739,21 +807,25 @@ export class FakeMap extends Emitter {
   };
 
   addSource = vi.fn((id: string, spec: any) => {
+    this.logStyleCall(`addSource ${id}`);
     this.insertSource(id, spec);
     return this;
   });
   getSource = vi.fn((id: string) => this.sources.get(id));
   removeSource = vi.fn((id: string) => {
+    this.logStyleCall(`removeSource ${id}`);
     this.dropSource(id);
     return this;
   });
   addLayer = vi.fn((layer: any, beforeId?: string) => {
+    this.logStyleCall(`addLayer ${layer?.id}`);
     this.insertLayer(layer, beforeId);
     return this;
   });
   getLayer = vi.fn((id: string) => this.layers.get(id));
   getLayersOrder = (): string[] => [...this.layerOrder];
   moveLayer = vi.fn((id: string, beforeId?: string) => {
+    this.logStyleCall(`moveLayer ${id}`);
     this.checkLoaded();
     if (!this.layers.has(id)) {
       this.fireError(`The layer '${id}' does not exist in the map's style and cannot be moved.`);
@@ -773,6 +845,7 @@ export class FakeMap extends Emitter {
   });
   /** As in MapLibre, a null or undefined bound leaves that bound unchanged. */
   setLayerZoomRange = vi.fn((id: string, minzoom?: number | null, maxzoom?: number | null) => {
+    this.logStyleCall(`setLayerZoomRange ${id}`);
     const layer = this.styledLayer(id, `Cannot set the zoom range of non-existing layer "${id}".`);
     if (!layer) return this;
     if (minzoom != null) layer.minzoom = minzoom;
@@ -780,21 +853,25 @@ export class FakeMap extends Emitter {
     return this;
   });
   removeLayer = vi.fn((id: string) => {
+    this.logStyleCall(`removeLayer ${id}`);
     this.dropLayer(id);
     return this;
   });
   /** A null or undefined value resets the property to its default. */
   setPaintProperty = vi.fn((id: string, name: string, value: unknown) => {
+    this.logStyleCall(`setPaintProperty ${id}`);
     const layer = this.styledLayer(id, `Cannot style non-existing layer "${id}".`);
     if (layer) layer.paint = withProperty(layer.paint, name, value);
     return this;
   });
   setLayoutProperty = vi.fn((id: string, name: string, value: unknown) => {
+    this.logStyleCall(`setLayoutProperty ${id}`);
     const layer = this.styledLayer(id, `Cannot style non-existing layer "${id}".`);
     if (layer) layer.layout = withProperty(layer.layout, name, value);
     return this;
   });
   setFilter = vi.fn((id: string, filter?: unknown) => {
+    this.logStyleCall(`setFilter ${id}`);
     const layer = this.styledLayer(id, `Cannot filter non-existing layer "${id}".`);
     if (!layer) return this;
     if (filter == null) {
@@ -806,6 +883,7 @@ export class FakeMap extends Emitter {
   });
 
   setTerrain = vi.fn((options: any) => {
+    this.logStyleCall(`setTerrain ${options ? options.source : null}`);
     this.checkLoaded();
     if (options && !this.sources.has(options.source)) {
       throw new Error(`cannot load terrain, because there exists no source with ID: ${options.source}`);
@@ -830,13 +908,22 @@ export class FakeMap extends Emitter {
    * full-rebuild path instead: sources and layers are gone and style changes
    * throw until `finishStyleLoad()` loads the new style.
    *
-   * The mock cannot fetch a style URL: it stands for a style with no sources
-   * or layers.
+   * A style URL is fetched before it is diffed, as in MapLibre: the current
+   * style stays, and takes changes, until `respondToStyleRequest()` delivers
+   * the style (or `failStyleRequest()` fails the fetch). A new `setStyle`
+   * drops a request still in flight. On the full-rebuild path, the URL stands
+   * for whatever `finishStyleLoad()` is given: a style with no sources or
+   * layers by default.
    */
   setStyle = vi.fn((style: StyleSpec | string | null, options: { diff?: boolean } = {}) => {
+    this.logStyleCall('setStyle');
+    this.styleAsked = true;
+    this.styleRequest = undefined;
     const next = style && typeof style === 'object' ? style : EMPTY_STYLE;
     if (options.diff === false || !this.styleDocumentLoaded) {
       this.rebuildStyle(next);
+    } else if (typeof style === 'string') {
+      this.styleRequest = style;
     } else {
       this.diffStyle(next);
     }
@@ -847,11 +934,13 @@ export class FakeMap extends Emitter {
 
   /**
    * MapLibre's `Map.remove()`: the style goes (`setStyle(null)`, which fires
-   * no source or style events) and `remove` fires last. Unlike MapLibre,
+   * no source or style events and drops a style URL still being fetched) and
+   * `remove` fires last. Unlike MapLibre,
    * whose style methods then throw for want of a style, the mock keeps
    * answering with an empty style; tests that need the throw stub it.
    */
   remove = vi.fn(() => {
+    this.styleRequest = undefined;
     this.sources.clear();
     this.layers.clear();
     this.layerOrder = [];
