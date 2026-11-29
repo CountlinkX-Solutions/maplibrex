@@ -153,11 +153,13 @@ describe('terrain_control switches the terrain on and off (#19)', () => {
     const map = registerMap('map');
     map.addSource('dem', DEM);
     mountControl({ enabled: true });
+    map.styleLog.length = 0;
 
+    // The control takes its terrain off first, so MapLibre diffs the new style in (#78).
     changeStyle(map as never, { version: 8, sources: { dem: DEM }, layers: [] });
-    map.finishStyleLoad();
 
     expect(map.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
+    expect(map.styleLog).toEqual(['setTerrain null', 'setStyle', 'ready', 'setTerrain dem']);
     expect(button(map).getAttribute('aria-pressed')).toBe('true');
   });
 

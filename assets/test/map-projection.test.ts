@@ -198,18 +198,39 @@ describe('The projection after a style change (#68)', () => {
     expect(map.drawnProjection).toBe('globe');
   });
 
-  it('with 3D terrain on, waits for the style MapLibre rebuilds: nothing reaches it while it loads (#51)', () => {
-    const { m, map } = mountMap({ projection: 'globe' });
+  /** A globe map with a DEM source, a hillshade layer on it and 3D terrain; the style log starts empty. */
+  function globeWithTerrain(): { m: MountedHook; map: FakeMap } {
+    const mounted = mountMap({ projection: 'globe' });
     mountHook(RasterDEMSourceHook, { id: 'dem', mapId: 'map', tiles: ['https://dem.example.com/{z}/{x}/{y}.png'], tileSize: 256 });
     mountHook(HillshadeLayerHook, { id: 'shade', mapId: 'map', sourceId: 'dem', paint: {}, layout: {} });
     mountHook(TerrainHook, { id: 'terrain', mapId: 'map', sourceId: 'dem', exaggeration: 1.5 });
-    map.styleLog.length = 0;
+    mounted.map.styleLog.length = 0;
+    return mounted;
+  }
 
+  it('with 3D terrain on, is set again on the new style MapLibre diffs in, with the terrain (#51, #78)', () => {
+    const { m, map } = globeWithTerrain();
+
+    // The terrain goes off first, so MapLibre diffs the new style in.
     m.update(configFor({ projection: 'globe', style: DARK }));
+
+    expect(callsUntilReady(map)).toEqual(['setTerrain null', 'setStyle']);
+    expect(callsAfterReady(map)).toContain('setProjection globe');
+    expect(map.drawnProjection).toBe('globe');
+    expect(map.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('waits for a style MapLibre rebuilds, one with a terrain of its own: nothing reaches it while it loads (#51)', () => {
+    const { m, map } = globeWithTerrain();
+    const dem = { type: 'raster-dem', tiles: ['https://dem.example.com/{z}/{x}/{y}.png'], tileSize: 256 };
+    const withTerrain: StyleSpec = { ...DARK, sources: { dem }, terrain: { source: 'dem', exaggeration: 1.5 } };
+
+    m.update(configFor({ projection: 'globe', style: withTerrain }));
     expect(map.getStyle()).toBeUndefined();
     map.finishStyleLoad();
 
-    expect(callsUntilReady(map)).toEqual(['setStyle']);
+    expect(callsUntilReady(map)).toEqual(['setTerrain null', 'setStyle']);
     expect(callsAfterReady(map)).toContain('setProjection globe');
     expect(map.drawnProjection).toBe('globe');
     expect(map.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });

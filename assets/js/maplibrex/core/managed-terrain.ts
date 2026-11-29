@@ -18,7 +18,12 @@
  * - it turns the terrain back on, as currently desired, after a style change
  *   turns it off (#4). MapLibre turns terrain off on every style change: a
  *   full rebuild loads the new style's terrain (usually none), and a diffing
- *   `setStyle` while terrain is on fails and falls back to a full rebuild;
+ *   `setStyle` while terrain is on fails, with a warning, and falls back to
+ *   a full rebuild (see core/style-change.ts). So before each style change
+ *   the map hook makes, it takes the terrain it set off itself
+ *   (`beforeStyleChanges`, #78): MapLibre diffs the new style in, and the
+ *   terrain is set again once the change has settled and the DEM source is
+ *   back. Removed meanwhile, it leaves the terrain off and reports it off;
  * - `destroy()` turns the terrain off if it is still the one this class set,
  *   and drops every listener and pending wait. A terrain this class did not
  *   set stays on (#46): one that was already on with the desired settings at
@@ -47,6 +52,7 @@ import type { Map, TerrainSpecification } from 'maplibre-gl';
 import { logger } from './logger';
 import { ManagedItem, isEqual } from './managed-item';
 import { ManagedSource } from './managed-source';
+import { beforeStyleChanges } from './style-change';
 import { isStyleReady } from './style-ready';
 
 /** The terrain a component wants on the map. */
@@ -114,6 +120,14 @@ export class ManagedTerrain extends ManagedItem {
   private refused = false;
   /** The missing source already warned about, so each is reported once. */
   private warnedSource?: string;
+  /**
+   * The terrain this class set is off only because a style change in
+   * progress took it off (#78): it is set again on the reconcile that
+   * follows the change.
+   */
+  private takenOff = false;
+  /** Stops taking the terrain off before each style change. */
+  private stopPreparing?: () => void;
 
   /**
    * Start keeping `desired` as the terrain of map `mapId`: it is set as soon
@@ -167,11 +181,19 @@ export class ManagedTerrain extends ManagedItem {
     if (this.destroyed) return false;
     this.destroyed = true;
     this.stopWatching();
+    this.stopPreparing?.();
+    this.stopPreparing = undefined;
 
     const map = this.map;
     if (map) standingBy.get(map)?.delete(this);
     // A map removed by its own hook first has no style left to change.
-    if (mapRemoved || !map || !this.isRegistered(map) || !this.applied || map.getTerrain() !== this.applied) return false;
+    if (mapRemoved || !map || !this.isRegistered(map) || !this.applied) return false;
+    // Off for the style change in progress, it stays off (#78).
+    if (this.takenOff) {
+      logger.debug(`[MaplibreX] Terrain on map "${this.mapId}" disabled`);
+      return true;
+    }
+    if (map.getTerrain() !== this.applied) return false;
     // A style rebuilt from scratch that is still loading takes the terrain
     // off when it loads (`Style._load` sets the new style's terrain, usually
     // none), and MapLibre refuses `setTerrain` until then (#60).
@@ -189,7 +211,23 @@ export class ManagedTerrain extends ManagedItem {
       }
       terrains.add(this);
     }
+    this.stopPreparing = beforeStyleChanges(map, () => this.takeOffForStyleChange(map));
     super.attach(map);
+  }
+
+  /**
+   * The map hook is about to change the style (#78): take off the terrain
+   * this class set, if it is still on, so that MapLibre diffs the new style
+   * in instead of rebuilding it, and set it again once the change has
+   * settled. A style still loading cannot take `setTerrain`: the terrain
+   * stays, and MapLibre does what it does with it.
+   */
+  private takeOffForStyleChange(map: Map): void {
+    if (this.destroyed || !this.applied || map.getTerrain() !== this.applied || !isStyleReady(map)) return;
+    map.setTerrain(null);
+    this.takenOff = true;
+    logger.debug(`[MaplibreX] Terrain on map "${this.mapId}" off until the new style is in place`);
+    this.reconcileOnceSettled(false);
   }
 
   /** Only the `sourcedata` of the DEM source can let the terrain be set. */
@@ -201,6 +239,9 @@ export class ManagedTerrain extends ManagedItem {
   protected reconcile(): void {
     const map = this.map;
     if (!map || this.destroyed) return;
+    // Reconciles wait while a style change is in progress: this one follows
+    // it, and sets the terrain again if it can.
+    this.takenOff = false;
 
     try {
       if (this.options.standsByForControls && (controlsOn.get(map) ?? 0) > 0) {

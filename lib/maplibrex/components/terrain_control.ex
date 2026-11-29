@@ -8,8 +8,10 @@ defmodule MaplibreX.Components.TerrainControl do
 
   Switched on, at mount or later, the terrain goes on as soon as the map's
   style and the DEM source can take it, whatever the order of the components
-  in the template, and comes back after a map style change. Switched off, or
-  with the control removed, the terrain it turned on goes off.
+  in the template, and comes back after a map style change (it goes off
+  just before the change, as with `MaplibreX.Components.Terrain`, so that
+  MapLibre can diff the new style in). Switched off, or with the control
+  removed, the terrain it turned on goes off.
 
   ## With a `<.terrain>` on the same map
 
