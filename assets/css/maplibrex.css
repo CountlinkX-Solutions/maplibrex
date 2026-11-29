@@ -78,9 +78,59 @@
   border-top: 1px solid #ddd;
 }
 
+/*
+ * A horizontal `<.control_group>` (#39): its buttons in a row, separated on
+ * the left instead of the top.
+ */
+.maplibrex-control-group-horizontal {
+  display: flex;
+  flex-direction: row;
+}
+
+.maplibregl-ctrl-group .maplibrex-control-group-horizontal > button + button,
+.maplibregl-ctrl-group .maplibrex-control-group-horizontal > .maplibrex-control-button + .maplibrex-control-button > button {
+  border-top: 0;
+  border-left: 1px solid #ddd;
+}
+
+.maplibregl-ctrl-group .maplibrex-control-group-horizontal > button:focus:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.maplibregl-ctrl-group .maplibrex-control-group-horizontal > button:focus:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+.maplibregl-ctrl-group .maplibrex-control-group-horizontal > button:focus:only-child {
+  border-radius: inherit;
+}
+
 @media (forced-colors: active) {
   .maplibregl-ctrl-group .maplibrex-control-button + .maplibrex-control-button > button {
     border-top: 1px solid ButtonText;
+  }
+
+  .maplibregl-ctrl-group .maplibrex-control-group-horizontal > button + button,
+  .maplibregl-ctrl-group .maplibrex-control-group-horizontal > .maplibrex-control-button + .maplibrex-control-button > button {
+    border-top: 0;
+    border-left: 1px solid ButtonText;
+  }
+}
+
+/*
+ * An `active` `<.control_button>`, or any button in a control with the
+ * `maplibregl-ctrl-active` class (#39). Restyle it with
+ * `--maplibrex-control-active-background`, set on `:root`, a wrapper or the
+ * map element.
+ */
+.maplibregl-ctrl-group button.maplibregl-ctrl-active {
+  background-color: var(--maplibrex-control-active-background, rgb(51 181 229 / 0.25));
+}
+
+@media (forced-colors: active) {
+  .maplibregl-ctrl-group button.maplibregl-ctrl-active {
+    background-color: Highlight;
+    color: HighlightText;
   }
 }
 

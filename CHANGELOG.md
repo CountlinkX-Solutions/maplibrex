@@ -370,6 +370,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<.control_button>` has the class `maplibrex-control-button`, which
   `maplibrex.css` uses to draw MapLibre's separator between two nested
   buttons; a nested button's element is shown with `display: contents`.
+- `<.control_group orientation="horizontal">` looked the same as a
+  vertical group, and an `active` `<.control_button>` the same as any
+  other ([#39]): the hook added `control-group-horizontal` and
+  `maplibregl-ctrl-active`, and no stylesheet had a rule for either.
+  `maplibrex.css` now lays a horizontal group's buttons out in a row,
+  separated on the left, and gives an active button (any button in a map
+  control with `maplibregl-ctrl-active`) a tinted background, which
+  `--maplibrex-control-active-background` restyles. The group's content
+  element has the classes `maplibrex-control-group` and
+  `maplibrex-control-group-horizontal` (or `-vertical`) for this, next to
+  `control-group-horizontal`, which stays. Visible changes: horizontal
+  groups and active buttons, including buttons an application marks with
+  `maplibregl-ctrl-active` itself, now look different.
 
 ## [0.2.1] - 2026-11-26
 
