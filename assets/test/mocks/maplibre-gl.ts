@@ -301,6 +301,10 @@ export class FakeMap extends Emitter {
   private canvasContainer = document.createElement('div');
   /** The corner elements MapLibre creates inside the map container for controls. */
   controlPositions = {} as Record<ControlPosition, HTMLElement>;
+  /** MapLibre's `_controlContainer`, which holds the corners. */
+  private controlContainer = document.createElement('div');
+  /** MapLibre's `_controls`: the controls on the map, in the order they were added. */
+  private controls: Control[] = [];
 
   // MapLibre's handlers, all built and, on an interactive map, enabled.
   boxZoom = new FakeHandler(true);
@@ -362,7 +366,7 @@ export class FakeMap extends Emitter {
     this.canvas.setAttribute('tabindex', '0');
     this.canvasContainer.appendChild(this.canvas);
     container.appendChild(this.canvasContainer);
-    const controlContainer = document.createElement('div');
+    const controlContainer = this.controlContainer;
     controlContainer.className = 'maplibregl-control-container';
     (['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const).forEach((position) => {
       const corner = document.createElement('div');
@@ -1029,13 +1033,20 @@ export class FakeMap extends Emitter {
   getContainer = () => this.container;
 
   /**
-   * MapLibre's `Map.remove()`: the style goes (`setStyle(null)`, which fires
-   * no source or style events and drops a style URL still being fetched) and
-   * `remove` fires last. Unlike MapLibre,
-   * whose style methods then throw for want of a style, the mock keeps
-   * answering with an empty style; tests that need the throw stub it.
+   * MapLibre's `Map.remove()`: every control on the map gets its `onRemove`
+   * and the map forgets them (`hasControl` answers false, and a later
+   * `removeControl` calls `onRemove` a second time, which MapLibre's own
+   * controls throw on), the control corners leave the map container, the
+   * style goes (`setStyle(null)`, which fires no source or style events and
+   * drops a style URL still being fetched) and `remove` fires last. Unlike
+   * MapLibre, whose style methods then throw for want of a style, the mock
+   * keeps answering with an empty style; tests that need the throw stub it.
+   * The canvas container stays.
    */
   remove = vi.fn(() => {
+    for (const control of this.controls) control.onRemove(this);
+    this.controls = [];
+    this.controlContainer.remove();
     this.styleRequest = undefined;
     this.sources.clear();
     this.layers.clear();
@@ -1044,8 +1055,12 @@ export class FakeMap extends Emitter {
     this.emit('remove', { type: 'remove' });
   });
 
-  // As in MapLibre: the element returned by `onAdd` goes into the corner for
-  // `position` (prepended at the bottom), and removal is left to `onRemove`.
+  // As in MapLibre (`Map.addControl`, `removeControl`, `hasControl`): the
+  // element returned by `onAdd` goes into the corner for `position` (the
+  // control's `getDefaultPosition()`, or top-right, when none is given),
+  // appended at the top and prepended at the bottom, so that the first
+  // control added stays nearest the corner. The map keeps a list of its
+  // controls; removal calls `onRemove`, which takes the element away.
   addControl = vi.fn((control: Control, position?: ControlPosition) => {
     this.placeControl(control, position);
     return this;
@@ -1053,6 +1068,7 @@ export class FakeMap extends Emitter {
   protected placeControl(control: Control, position?: ControlPosition): void {
     const at = position ?? control.getDefaultPosition?.() ?? 'top-right';
     const element = control.onAdd(this);
+    this.controls.push(control);
     const corner = this.controlPositions[at];
     if (at.startsWith('bottom')) {
       corner.insertBefore(element, corner.firstChild);
@@ -1061,9 +1077,12 @@ export class FakeMap extends Emitter {
     }
   }
   removeControl = vi.fn((control: Control) => {
+    const index = this.controls.indexOf(control);
+    if (index > -1) this.controls.splice(index, 1);
     control.onRemove(this);
     return this;
   });
+  hasControl = (control: Control): boolean => this.controls.includes(control);
 
   // ---------------------------------------------------------------------
   // Camera
@@ -1740,54 +1759,33 @@ export class Marker extends Emitter {
   }
 }
 
-/** A built-in control: an element the map places on `addControl`. */
-export class ScaleControl implements Control {
-  element = document.createElement('div');
-
-  constructor(public options: Record<string, any> = {}) {
-    this.element.className = 'maplibregl-ctrl maplibregl-ctrl-scale';
-  }
-  onAdd(): HTMLElement {
-    return this.element;
-  }
-  onRemove(): void {
-    this.element.remove();
-  }
-}
+/**
+ * What MapLibre's own controls throw from an `onRemove` once they are off the
+ * map: they detach their map listeners with `this._map.off(...)`, and the
+ * first `onRemove` dropped `_map`. `Map.remove()` calls every control's
+ * `onRemove`, so a component that removes its control from a map removed
+ * before it gets this.
+ */
+export const REMOVED_TWICE = "Cannot read properties of undefined (reading 'off')";
 
 /**
- * MapLibre's attribution control: an element in the bottom-right corner by
- * default. `options` keeps what it was given (MapLibre's own defaults apply
- * to `undefined`).
+ * A MapLibre built-in control, as maplibre-gl 5 and 6 (`ui/control/*.ts`)
+ * behave where the hooks depend on it: `onAdd(map)` returns the control's
+ * element, and `onRemove()` takes it out of the page and drops the map; a
+ * second `onRemove` throws `REMOVED_TWICE`, except where MapLibre's does
+ * not. The controls that fire events of their own (GeolocateControl,
+ * FullscreenControl) fire them on the control, not on the map: fire them with
+ * `emit()`. Each class lists its instances, for tests to find them.
  */
-export class AttributionControl implements Control {
-  static instances: AttributionControl[] = [];
+class BuiltInControl extends Emitter implements Control {
   element = document.createElement('div');
+  /** The map the control is on, from `onAdd` to `onRemove`. */
+  map?: FakeMap;
 
-  constructor(public options?: Record<string, any>) {
-    this.element.className = 'maplibregl-ctrl maplibregl-ctrl-attrib';
-    AttributionControl.instances.push(this);
-  }
-  getDefaultPosition(): ControlPosition {
-    return 'bottom-right';
-  }
-  onAdd(): HTMLElement {
-    return this.element;
-  }
-  onRemove(): void {
-    this.element.remove();
-  }
-}
-
-/**
- * A built-in control that is itself an event emitter, as MapLibre's
- * GeolocateControl and FullscreenControl are: they fire their events on the
- * control, not on the map. Fire them with `emit()`.
- */
-class EventedControl extends Emitter implements Control {
-  element = document.createElement('div');
-
-  constructor(public options: Record<string, any>, className: string) {
+  constructor(
+    className: string,
+    private readonly throwsWhenRemovedTwice = true
+  ) {
     super();
     this.element.className = `maplibregl-ctrl ${className}`;
   }
@@ -1799,30 +1797,228 @@ class EventedControl extends Emitter implements Control {
     this.removeListener(type, handler);
     return this;
   }
-  onAdd(): HTMLElement {
+  onAdd(map: FakeMap): HTMLElement {
+    this.map = map;
     return this.element;
   }
   onRemove(): void {
+    if (!this.map && this.throwsWhenRemovedTwice) throw new TypeError(REMOVED_TWICE);
     this.element.remove();
+    this.map = undefined;
   }
 }
 
-export class GeolocateControl extends EventedControl {
-  static instances: GeolocateControl[] = [];
-  /** MapLibre's internal tracking state, which GeolocateControlHook reads. */
-  _watchState = 'OFF';
+/**
+ * MapLibre's NavigationControl: `options` are the defaults with the given
+ * ones on top, read only by the constructor, which builds the zoom buttons
+ * (`showZoom`) and the compass (`showCompass`).
+ */
+export class NavigationControl extends BuiltInControl {
+  static instances: NavigationControl[] = [];
+  options: Record<string, any>;
 
   constructor(options: Record<string, any> = {}) {
-    super(options, 'maplibregl-ctrl-geolocate');
+    super('maplibregl-ctrl-group');
+    this.options = { showCompass: true, showZoom: true, visualizePitch: false, visualizeRoll: true, ...options };
+    const button = (className: string) => {
+      const element = document.createElement('button');
+      element.className = className;
+      this.element.appendChild(element);
+    };
+    if (this.options.showZoom) {
+      button('maplibregl-ctrl-zoom-in');
+      button('maplibregl-ctrl-zoom-out');
+    }
+    if (this.options.showCompass) button('maplibregl-ctrl-compass');
+    NavigationControl.instances.push(this);
+  }
+}
+
+/**
+ * MapLibre's ScaleControl: `options` are the defaults (`maxWidth` 100,
+ * `unit` metric) with the given ones on top. The scale is drawn on `onAdd`
+ * and on every map `move`, from `options` (the mock writes the unit and the
+ * width it would use, `data-unit` and `style.width`); `setUnit` sets the
+ * unit and draws the scale again.
+ */
+export class ScaleControl extends BuiltInControl {
+  static instances: ScaleControl[] = [];
+  options: Record<string, any>;
+
+  constructor(options: Record<string, any> = {}) {
+    super('maplibregl-ctrl-scale');
+    this.options = { maxWidth: 100, unit: 'metric', ...options };
+    ScaleControl.instances.push(this);
+  }
+  getDefaultPosition(): ControlPosition {
+    return 'bottom-left';
+  }
+  onAdd(map: FakeMap): HTMLElement {
+    super.onAdd(map);
+    map.on('move', this.draw);
+    this.draw();
+    return this.element;
+  }
+  onRemove(): void {
+    this.map?.off('move', this.draw);
+    super.onRemove();
+  }
+  setUnit = vi.fn((unit: string) => {
+    this.options.unit = unit;
+    this.draw();
+  });
+  private draw = (): void => {
+    this.element.dataset.unit = this.options.unit;
+    this.element.style.width = `${this.options.maxWidth}px`;
+  };
+}
+
+/**
+ * MapLibre's attribution control: an element in the bottom-right corner by
+ * default. `options` keeps what it was given (MapLibre's own defaults apply
+ * to `undefined`). It listens to `styledata` while on a map.
+ */
+export class AttributionControl extends BuiltInControl {
+  static instances: AttributionControl[] = [];
+
+  constructor(public options?: Record<string, any>) {
+    super('maplibregl-ctrl-attrib');
+    AttributionControl.instances.push(this);
+  }
+  getDefaultPosition(): ControlPosition {
+    return 'bottom-right';
+  }
+  onAdd(map: FakeMap): HTMLElement {
+    super.onAdd(map);
+    map.on('styledata', this.update);
+    return this.element;
+  }
+  onRemove(): void {
+    this.map?.off('styledata', this.update);
+    super.onRemove();
+  }
+  private update = (): void => {};
+}
+
+/** The tracking states of MapLibre's GeolocateControl (`_watchState`). */
+type WatchState = 'OFF' | 'WAITING_ACTIVE' | 'ACTIVE_LOCK' | 'ACTIVE_ERROR' | 'BACKGROUND' | 'BACKGROUND_ERROR';
+
+/**
+ * MapLibre's GeolocateControl, as maplibre-gl 5 and 6 behave:
+ *
+ * - `options` are MapLibre's defaults with the given ones copied on top,
+ *   `undefined` values included (MapLibre's `extend`): `showUserLocation:
+ *   undefined` hides the location dot.
+ * - `onAdd` builds the button, disabled; the control is set up a moment
+ *   later (MapLibre waits for `checkGeolocationSupport()`), when the button
+ *   is enabled, unless `GeolocateControl.supported` is false. `trigger()`
+ *   before that returns false and does nothing.
+ * - With `trackUserLocation`, `trigger()` moves through MapLibre's tracking
+ *   states, firing `trackuserlocationstart` / `trackuserlocationend` /
+ *   `userlocationfocus` as MapLibre does, and a `movestart` the control did
+ *   not cause (no `geolocateSource`) while it follows the user moves it to
+ *   the background (`trackuserlocationend`, then `userlocationlostfocus`).
+ * - `locate(coords)` is a position from the browser (`_onSuccess`): the
+ *   tracking state follows, then `geolocate` fires with `coords` and
+ *   `timestamp`. Tests may also `emit` events directly.
+ */
+export class GeolocateControl extends BuiltInControl {
+  static instances: GeolocateControl[] = [];
+  /** Whether the browser lets the page locate the user; `resetMocks()` sets it back to true. */
+  static supported = true;
+  options: Record<string, any>;
+  /** MapLibre's internal tracking state; undefined until set up, and for a control that does not track. */
+  _watchState?: WatchState;
+  /** The button `onAdd` builds. */
+  button = document.createElement('button');
+  /** MapLibre's `_setup`. */
+  setUp = false;
+
+  constructor(options: Record<string, any> = {}) {
+    super('maplibregl-ctrl-group');
+    this.options = Object.assign(
+      {
+        positionOptions: { enableHighAccuracy: false, maximumAge: 0, timeout: 6000 },
+        fitBoundsOptions: { maxZoom: 15 },
+        trackUserLocation: false,
+        showAccuracyCircle: true,
+        showUserLocation: true
+      },
+      options
+    );
+    this.button.className = 'maplibregl-ctrl-geolocate';
+    this.button.type = 'button';
     GeolocateControl.instances.push(this);
   }
+  onAdd(map: FakeMap): HTMLElement {
+    super.onAdd(map);
+    this.button.disabled = true;
+    this.element.appendChild(this.button);
+    void Promise.resolve().then(() => this.finishSetUp());
+    return this.element;
+  }
+  onRemove(): void {
+    this.map?.off('movestart', this.onMoveStart);
+    super.onRemove();
+  }
+  trigger = vi.fn((): boolean => {
+    if (!this.setUp) return false;
+    if (!this.options.trackUserLocation) return true;
+    switch (this._watchState) {
+      case 'OFF':
+        this._watchState = 'WAITING_ACTIVE';
+        this.emit('trackuserlocationstart', { type: 'trackuserlocationstart' });
+        break;
+      case 'BACKGROUND':
+        this._watchState = 'ACTIVE_LOCK';
+        this.emit('trackuserlocationstart', { type: 'trackuserlocationstart' });
+        this.emit('userlocationfocus', { type: 'userlocationfocus' });
+        break;
+      default:
+        this._watchState = 'OFF';
+        this.emit('trackuserlocationend', { type: 'trackuserlocationend' });
+    }
+    return true;
+  });
+  /** A position from the browser, as MapLibre's `_onSuccess` takes it. */
+  locate(coords: Record<string, unknown>, timestamp = 1700000000000): void {
+    if (!this.map) return;
+    if (this.options.trackUserLocation) {
+      if (this._watchState === 'BACKGROUND' || this._watchState === 'BACKGROUND_ERROR') {
+        this._watchState = 'BACKGROUND';
+      } else {
+        this._watchState = 'ACTIVE_LOCK';
+      }
+    }
+    this.emit('geolocate', { type: 'geolocate', coords, timestamp });
+  }
+  private finishSetUp(): void {
+    if (!this.map) return;
+    if (!GeolocateControl.supported) return;
+    this.button.disabled = false;
+    if (this.options.trackUserLocation) {
+      this._watchState = 'OFF';
+      this.map.on('movestart', this.onMoveStart);
+    }
+    this.setUp = true;
+  }
+  private onMoveStart = (event?: { geolocateSource?: boolean }): void => {
+    if (event?.geolocateSource || this._watchState !== 'ACTIVE_LOCK') return;
+    this._watchState = 'BACKGROUND';
+    this.emit('trackuserlocationend', { type: 'trackuserlocationend' });
+    this.emit('userlocationlostfocus', { type: 'userlocationlostfocus' });
+  };
 }
 
-export class FullscreenControl extends EventedControl {
+/** MapLibre's FullscreenControl, whose `onRemove` does not throw when called twice. */
+export class FullscreenControl extends BuiltInControl {
   static instances: FullscreenControl[] = [];
 
-  constructor(options: Record<string, any> = {}) {
-    super(options, 'maplibregl-ctrl-fullscreen');
+  constructor(public options: Record<string, any> = {}) {
+    super('maplibregl-ctrl-group', false);
+    const button = document.createElement('button');
+    button.className = 'maplibregl-ctrl-fullscreen';
+    this.element.appendChild(button);
     FullscreenControl.instances.push(this);
   }
 }
@@ -1831,8 +2027,11 @@ export class FullscreenControl extends EventedControl {
 export function resetMocks(): void {
   Marker.instances = [];
   Popup.instances = [];
+  NavigationControl.instances = [];
+  ScaleControl.instances = [];
   AttributionControl.instances = [];
   GeolocateControl.instances = [];
+  GeolocateControl.supported = true;
   FullscreenControl.instances = [];
   MapLibreMap.deferStyleLoad = false;
   MapLibreMap.failToCreate = undefined;

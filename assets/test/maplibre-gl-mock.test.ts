@@ -4,7 +4,19 @@
  * `style/style.ts`) where layer and source lifecycle bugs live.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AttributionControl, FakeMap, MARKER_POPUP_OFFSET, Map as MapLibreMap, Marker, Popup } from './mocks/maplibre-gl';
+import {
+  AttributionControl,
+  FakeMap,
+  FullscreenControl,
+  GeolocateControl,
+  MARKER_POPUP_OFFSET,
+  Map as MapLibreMap,
+  Marker,
+  NavigationControl,
+  Popup,
+  REMOVED_TWICE,
+  ScaleControl
+} from './mocks/maplibre-gl';
 import { registerMap, resetEnvironment } from './helpers';
 
 const NOT_LOADED = 'Style is not done loading.';
@@ -1538,6 +1550,182 @@ describe('FakeMap removal', () => {
     expect(fired).toEqual(['remove with 0 layers']);
     expect(map.getSource('s')).toBeUndefined();
     expect(map.getLayer('l')).toBeUndefined();
+  });
+});
+
+describe('FakeMap controls', () => {
+  afterEach(resetEnvironment);
+
+  /** A control of the application's own: an element, and a record of its calls. */
+  function ownControl(name: string) {
+    const element = document.createElement('div');
+    element.className = `maplibregl-ctrl ${name}`;
+    const calls: string[] = [];
+    return {
+      element,
+      calls,
+      onAdd: () => {
+        calls.push('onAdd');
+        return element;
+      },
+      onRemove: () => {
+        calls.push('onRemove');
+        element.remove();
+      }
+    };
+  }
+  const names = (corner: HTMLElement) => Array.from(corner.children, (child) => child.className.split(' ')[1]);
+
+  it('appends to a top corner and prepends to a bottom corner, so the first control added stays nearest the corner', () => {
+    const map = new FakeMap();
+    for (const name of ['a', 'b']) map.addControl(ownControl(name), 'top-left');
+    for (const name of ['c', 'd']) map.addControl(ownControl(name), 'bottom-left');
+
+    expect(names(map.controlPositions['top-left'])).toEqual(['a', 'b']);
+    expect(names(map.controlPositions['bottom-left'])).toEqual(['d', 'c']);
+  });
+
+  it("puts a control without a position in its default corner, or top-right; hasControl follows add and remove", () => {
+    const map = new FakeMap();
+    const scale = new ScaleControl();
+    const own = ownControl('own');
+
+    map.addControl(scale);
+    map.addControl(own);
+
+    expect(map.controlPositions['bottom-left'].contains(scale.element)).toBe(true);
+    expect(map.controlPositions['top-right'].contains(own.element)).toBe(true);
+    expect(map.hasControl(scale)).toBe(true);
+
+    map.removeControl(scale);
+
+    expect(map.hasControl(scale)).toBe(false);
+    expect(scale.element.isConnected).toBe(false);
+    expect(map.hasControl(own)).toBe(true);
+  });
+
+  it("remove() calls every control's onRemove and forgets them; MapLibre's own controls throw from a second onRemove", () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const map = new FakeMap(container);
+    const own = ownControl('own');
+    const scale = new ScaleControl();
+    const fullscreen = new FullscreenControl();
+    [own, scale, fullscreen].forEach((control) => map.addControl(control));
+
+    map.remove();
+
+    expect(own.calls).toEqual(['onAdd', 'onRemove']);
+    expect(map.hasControl(own)).toBe(false);
+    expect(container.querySelector('.maplibregl-control-container')).toBeNull();
+    expect(() => map.removeControl(scale)).toThrow(REMOVED_TWICE);
+    expect(() => map.removeControl(fullscreen)).not.toThrow();
+  });
+
+  it('ScaleControl draws from its options on add and on every move, setUnit draws again, and it stops listening when removed', () => {
+    const map = new FakeMap();
+    const scale = new ScaleControl({ unit: 'imperial' });
+
+    map.addControl(scale);
+    expect(scale.options).toEqual({ maxWidth: 100, unit: 'imperial' });
+    expect(scale.element.dataset.unit).toBe('imperial');
+
+    scale.options.maxWidth = 150;
+    map.emit('move');
+    expect(scale.element.style.width).toBe('150px');
+
+    scale.setUnit('nautical');
+    expect(scale.element.dataset.unit).toBe('nautical');
+
+    map.removeControl(scale);
+    expect(map.listenerCount('move')).toBe(0);
+  });
+
+  it('NavigationControl builds the buttons its options ask for', () => {
+    const both = new NavigationControl();
+    const compassOnly = new NavigationControl({ showZoom: false });
+
+    expect(both.element.querySelectorAll('button')).toHaveLength(3);
+    expect(compassOnly.options).toMatchObject({ showCompass: true, showZoom: false, visualizePitch: false });
+    expect(compassOnly.element.querySelector('.maplibregl-ctrl-compass')).not.toBeNull();
+    expect(compassOnly.element.querySelector('.maplibregl-ctrl-zoom-in')).toBeNull();
+  });
+
+  describe('GeolocateControl', () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it('copies its options over the defaults, undefined values too, as MapLibre does', () => {
+      const control = new GeolocateControl({ trackUserLocation: true, showUserLocation: undefined });
+
+      expect(control.options).toMatchObject({ trackUserLocation: true, showAccuracyCircle: true, fitBoundsOptions: { maxZoom: 15 } });
+      expect(control.options.showUserLocation).toBeUndefined();
+    });
+
+    it('is set up a moment after it is added: trigger() does nothing before', async () => {
+      const map = new FakeMap();
+      const control = new GeolocateControl({ trackUserLocation: true });
+      map.addControl(control);
+
+      expect(control.button.disabled).toBe(true);
+      expect(control.trigger()).toBe(false);
+
+      await settle();
+      expect(control.button.disabled).toBe(false);
+      expect(control.trigger()).toBe(true);
+    });
+
+    it('stays disabled where the browser does not let the page locate the user', async () => {
+      GeolocateControl.supported = false;
+      const map = new FakeMap();
+      const control = new GeolocateControl({});
+      map.addControl(control);
+
+      await settle();
+
+      expect(control.button.disabled).toBe(true);
+      expect(control.trigger()).toBe(false);
+    });
+
+    it("moves through MapLibre's tracking states and fires its events", async () => {
+      const map = new FakeMap();
+      const control = new GeolocateControl({ trackUserLocation: true });
+      map.addControl(control);
+      await settle();
+      const fired: string[] = [];
+      for (const type of ['trackuserlocationstart', 'trackuserlocationend', 'userlocationfocus', 'userlocationlostfocus', 'geolocate']) {
+        control.on(type, () => fired.push(`${type} ${control._watchState}`));
+      }
+
+      control.trigger();
+      control.locate({ latitude: 1, longitude: 2 });
+      map.emit('movestart', { geolocateSource: true });
+      map.emit('movestart', {});
+      control.locate({ latitude: 1, longitude: 3 });
+      control.trigger();
+      control.trigger();
+
+      expect(fired).toEqual([
+        'trackuserlocationstart WAITING_ACTIVE',
+        'geolocate ACTIVE_LOCK',
+        'trackuserlocationend BACKGROUND',
+        'userlocationlostfocus BACKGROUND',
+        'geolocate BACKGROUND',
+        'trackuserlocationstart ACTIVE_LOCK',
+        'userlocationfocus ACTIVE_LOCK',
+        'trackuserlocationend OFF'
+      ]);
+    });
+
+    it('stops listening to the map when removed', async () => {
+      const map = new FakeMap();
+      const control = new GeolocateControl({ trackUserLocation: true });
+      map.addControl(control);
+      await settle();
+
+      map.removeControl(control);
+
+      expect(map.listenerKeys()).toEqual([]);
+    });
   });
 });
 
