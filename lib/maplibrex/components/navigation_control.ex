@@ -67,12 +67,27 @@ defmodule MaplibreX.Components.NavigationControl do
 
   ## Attributes
 
+  After mount, the control follows a change to any of these attributes
+  except `id` and `map_id`, which are read when it mounts only; each entry
+  says what a change does.
+
   * `id` (required) - Unique identifier for the control
   * `map_id` (required) - ID of the map to add the control to
-  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`
-  * `show_compass` - Show compass button for rotation. Defaults to `true`
-  * `show_zoom` - Show zoom buttons (+/-). Defaults to `true`
-  * `visualize_pitch` - Show pitch visualization in compass. Defaults to `false`
+  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`.
+    A new value moves the control to that corner
+  * `show_compass` - Show compass button for rotation. Defaults to `true`.
+    MapLibre builds the buttons when it creates the control, so a new value
+    replaces the control with a new one, in the same place
+  * `show_zoom` - Show zoom buttons (+/-). Defaults to `true`. A new value
+    replaces the control, as `show_compass` does
+  * `visualize_pitch` - Show pitch visualization in compass. Defaults to `false`.
+    A new value replaces the control, as `show_compass` does
+
+  The control appears once its map is on the page, whether the map is
+  rendered before or after it, and comes back on a map rendered again with
+  the same id. Several controls in one corner are stacked in the order they
+  come in the template, the first nearest the corner, also after one of
+  them changes or moves. A map style change leaves the control alone.
 
   ## Slots
 

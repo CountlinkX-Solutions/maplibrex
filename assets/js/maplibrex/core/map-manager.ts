@@ -65,6 +65,17 @@ class MapManagerClass {
       return () => {};
     }
 
+    return this.whenNextRegistered(mapId, callback);
+  }
+
+  /**
+   * Call `callback` with the next map registered under `mapId`, whether or
+   * not one is registered now: for a component whose map was just removed,
+   * which MapHook unregisters only afterwards. Otherwise as `whenReady`.
+   *
+   * @returns a function that cancels the waiter; a no-op once it has run
+   */
+  whenNextRegistered(mapId: string, callback: MapReadyCallback): () => void {
     const waiter: MapWaiter = { callback };
     let waiters = this.waiters.get(mapId);
     if (!waiters) {
@@ -161,11 +172,10 @@ class MapManagerClass {
 
   /**
    * Remove every map and discard every pending `whenReady` waiter without
-   * calling it. Useful in tests
+   * calling it, those the maps' removal sets waiting included. Useful in
+   * tests
    */
   clear(): void {
-    this.waiters.clear();
-
     const ids = this.getAllIds();
     ids.forEach(id => {
       try {
@@ -179,6 +189,7 @@ class MapManagerClass {
     });
     
     this.maps = {};
+    this.waiters.clear();
     this.log('info', 'All maps cleared');
   }
 

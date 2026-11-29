@@ -259,6 +259,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with both classes would have beaten an application's own size class next
   to `maplibrex-map`. No page looks different for it. The stylesheet's
   comments are now all in English.
+- The control components kept the options they were mounted with ([#3]):
+  `navigation_control`, `scale_control`, `fullscreen_control`,
+  `geolocate_control`, `attribution_control`, `terrain_control`, `control`,
+  `control_group` and `control_button` read their attributes once, and
+  `zoom_range` kept using the `min` and `max` it was mounted with on every
+  zoom after an update. They now share one lifecycle and follow their
+  assigns: a new `position` moves the control to its new corner, the same
+  control with whatever state it has (a geolocate control keeps tracking, a
+  terrain control keeps its terrain); an option MapLibre reads only when it
+  creates a control replaces the control with a new one, in the same place
+  (`show_compass`, `show_zoom` and `visualize_pitch`; `container_id`;
+  `compact` and `custom_attribution`; `track_user_location`,
+  `show_accuracy_circle` and `show_user_heading`); and the others apply to
+  the same control (`unit` and `max_width` of `scale_control`,
+  `fit_bounds_options`, the terrain control's `terrain_source_id` and
+  `exaggeration`, the `class` of `control` and `control_group`, which now
+  reaches the control's container, and `orientation`). A geolocate control
+  that was following the user when a change replaces it goes on following,
+  with no event for the swap; one that stops tracking because
+  `track_user_location` became `false` pushes `geolocate:tracking_stopped`.
+  A render that changes nothing changes nothing, and a map style change
+  leaves every control alone. Each component's docs say what a change to
+  each attribute does; `id` and `map_id` are read at mount. Visible changes:
+  a control rendered before its map, or on a map rendered later, now
+  appears once the map is there, where it logged that the map was not
+  found; a control whose map is removed and rendered again with the same
+  id comes back on the new map; several controls in one corner are now
+  stacked in the order they come in the template, the first nearest the
+  corner, also when one of them is rendered later, replaced or moved there
+  (they were stacked in the order they were added, MapLibre's, so a control
+  rendered later went farthest from the corner; controls the map or the
+  application add stay where MapLibre puts them); a map removed before its
+  controls no longer logs `Cannot read properties of undefined (reading
+  'off')` for each of them; while a `control`, `control_group` or
+  `control_button` is not on a map, its content stays hidden in the
+  component's element, also after its map is removed; and a
+  `control_button` without a `tooltip` no longer gets an empty `title`
+  after an update. The `control_group` examples now give the nested
+  `control_button` components their required `id` and `map_id`.
 
 ## [0.2.1] - 2026-11-26
 

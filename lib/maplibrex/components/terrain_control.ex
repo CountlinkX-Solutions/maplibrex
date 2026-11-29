@@ -61,15 +61,30 @@ defmodule MaplibreX.Components.TerrainControl do
 
   ## Attributes
 
+  After mount, the control follows a change to any of these attributes
+  except `id` and `map_id`, which are read when it mounts only; each entry
+  says what a change does.
+
   * `id` (required) - Unique identifier for the control
   * `map_id` (required) - ID of the map
-  * `position` - Position on map: "top-left", "top-right", "bottom-left", "bottom-right" (default: "top-right")
-  * `terrain_source_id` (required) - ID of the RasterDEMSource to use
-  * `exaggeration` - Terrain exaggeration factor when enabled (default: 1.5)
-  * `enabled` - Initial terrain state (default: false)
+  * `position` - Position on map: "top-left", "top-right", "bottom-left", "bottom-right" (default: "top-right").
+    A new value moves the control to that corner, terrain state and all
+  * `terrain_source_id` (required) - ID of the RasterDEMSource to use. A new
+    value applies to the terrain at once while it is on
+  * `exaggeration` - Terrain exaggeration factor when enabled (default: 1.5).
+    A new value applies as `terrain_source_id` does
+  * `enabled` - Initial terrain state (default: false). A new value after
+    mount switches the terrain on or off, as a click on the button does; a
+    render that leaves it as it was keeps the state the user chose
   * `events` - List of the events to push to the LiveView, e.g.
     `["terrain_control:toggled"]`. Optional: without it, every event listed under Events
-    is pushed
+    is pushed. A new list applies to the next event
+
+  The control appears once its map is on the page, whether the map is
+  rendered before or after it, and comes back on a map rendered again with
+  the same id. Several controls in one corner are stacked in the order they
+  come in the template, the first nearest the corner, also after one of
+  them changes or moves. A map style change leaves the control alone.
 
   ## Events
 

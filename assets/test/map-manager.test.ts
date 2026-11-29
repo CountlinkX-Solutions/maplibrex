@@ -149,6 +149,18 @@ describe('MapManager.whenReady', () => {
     expect(callback).toHaveBeenCalledWith(next);
   });
 
+  it('discards on clear() the waiters a map being removed sets waiting, as a control following its map does (#3)', () => {
+    const map = new FakeMap();
+    MapManager.register('a', map as never);
+    const callback = vi.fn();
+    map.on('remove', () => MapManager.whenNextRegistered('a', callback));
+
+    MapManager.clear();
+    MapManager.register('a', fakeMap());
+
+    expect(callback).not.toHaveBeenCalled();
+  });
+
   it('discards pending waiters on clear(), so they never fire for a later map', () => {
     const callback = vi.fn();
     const cancel = MapManager.whenReady('a', callback);
@@ -186,5 +198,39 @@ describe('MapManager.whenReady', () => {
     ).not.toThrow();
 
     expect(error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MapManager.whenNextRegistered', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetEnvironment();
+  });
+
+  it('waits for the next map registered under the id, even while one is registered', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    MapManager.register('a', fakeMap());
+    const callback = vi.fn();
+
+    MapManager.whenNextRegistered('a', callback);
+    expect(callback).not.toHaveBeenCalled();
+
+    MapManager.unregister('a');
+    const next = fakeMap();
+    MapManager.register('a', next);
+    MapManager.register('a', fakeMap());
+
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith(next);
+  });
+
+  it('does not call back once cancelled', () => {
+    const callback = vi.fn();
+
+    const cancel = MapManager.whenNextRegistered('a', callback);
+    cancel();
+    MapManager.register('a', fakeMap());
+
+    expect(callback).not.toHaveBeenCalled();
   });
 });

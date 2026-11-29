@@ -1,231 +1,140 @@
 /**
  * TerrainControlHook - Hook for the TerrainControl component
- * 
- * This hook creates a UI control that toggles 3D terrain on and off.
+ *
+ * A map control with a button that toggles 3D terrain on and off, kept on
+ * the map through the shared control lifecycle (hooks/map-control-hook.ts).
+ * `enabled`, `terrain_source_id` and `exaggeration` apply to the same control
+ * when they change, and a new `position` moves it, terrain state and all.
  */
 
-import type { LiveViewHook } from '../types';
-import { MapManager } from '../core/map-manager';
+import type { IControl, Map } from 'maplibre-gl';
 
-import { logger } from '../core/logger';
+import type { ManagedControlConfig } from '../core/managed-control';
 import { push } from '../core/push';
+import { createControlHook } from './map-control-hook';
 
-interface TerrainControlConfig {
-  id: string;
-  mapId: string;
-  position: string;
+interface TerrainControlConfig extends ManagedControlConfig {
   terrainSourceId: string;
   exaggeration: number;
   enabled: boolean;
 }
 
-interface TerrainControlHookState {
-  config: TerrainControlConfig;
-  control: any;
-  enabled: boolean;
-}
+type Pusher = (event: string, payload: Record<string, unknown>) => void;
 
-export const TerrainControlHook: LiveViewHook = {
-  mounted(this: any) {
-    const el = this.el as HTMLElement;
+class TerrainControl implements IControl {
+  private map?: Map;
+  private container?: HTMLDivElement;
+  private button?: HTMLButtonElement;
 
-    try {
-      // Read the configuration
-      const configStr = el.dataset.config;
-      if (!configStr) {
-        console.error('[MaplibreX] No config found on terrain control element');
-        return;
-      }
+  constructor(
+    private config: TerrainControlConfig,
+    private enabled: boolean,
+    private readonly pushEvent: Pusher,
+    /** Told of every new state, so that a control created again starts from it. */
+    private readonly onState: (enabled: boolean) => void
+  ) {}
 
-      const config: TerrainControlConfig = JSON.parse(configStr);
-      const mapId = config.mapId;
+  onAdd(map: Map): HTMLElement {
+    this.map = map;
+    this.container = document.createElement('div');
+    this.container.className = 'maplibregl-ctrl maplibregl-ctrl-group';
 
-      // Get the map instance
-      const map = MapManager.get(mapId);
-      if (!map) {
-        console.error(`[MaplibreX] Map "${mapId}" not found for terrain control "${config.id}"`);
-        return;
-      }
-
-      // Crear clase de control personalizado
-      class TerrainControl {
-        private _map: any;
-        private _container: HTMLDivElement | undefined;
-        private _button: HTMLButtonElement | undefined;
-        private _enabled: boolean;
-        private _config: TerrainControlConfig;
-        private _pushEvent: any;
-
-        constructor(config: TerrainControlConfig, pushEvent: any) {
-          this._enabled = config.enabled;
-          this._config = config;
-          this._pushEvent = pushEvent;
-        }
-
-        onAdd(map: any) {
-          this._map = map;
-          this._container = document.createElement('div');
-          this._container.className = 'maplibregl-ctrl maplibregl-ctrl-group';
-
-          this._button = document.createElement('button');
-          this._button.className = 'maplibregl-ctrl-terrain';
-          this._button.type = 'button';
-          this._button.title = this._enabled ? 'Disable 3D Terrain' : 'Enable 3D Terrain';
-          this._button.setAttribute('aria-label', this._button.title);
-          
-          // Terrain icon (mountain / 3D)
-          this._button.innerHTML = `
+    this.button = document.createElement('button');
+    this.button.className = 'maplibregl-ctrl-terrain';
+    this.button.type = 'button';
+    // Terrain icon (mountain / 3D)
+    this.button.innerHTML = `
             <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none">
               <path d="M3 20l6-8 4 4 8-12v16H3z"/>
             </svg>
           `;
+    this.updateButton();
 
-          // Aplicar estilo inicial
-          this._updateButtonStyle();
+    this.button.addEventListener('click', () => {
+      this.setEnabled(!this.enabled);
+      this.pushEvent('terrain_control:toggled', {
+        enabled: this.enabled,
+        source_id: this.config.terrainSourceId,
+        exaggeration: this.config.exaggeration
+      });
+    });
 
-          // Toggle event listener
-          this._button.addEventListener('click', () => {
-            this._enabled = !this._enabled;
-            this._toggleTerrain();
-            this._updateButtonStyle();
-            this._button!.title = this._enabled ? 'Disable 3D Terrain' : 'Enable 3D Terrain';
-            this._button!.setAttribute('aria-label', this._button!.title);
-            
-            // Emitir evento a LiveView
-            this._pushEvent('terrain_control:toggled', {
-              enabled: this._enabled,
-              source_id: this._config.terrainSourceId,
-              exaggeration: this._config.exaggeration
-            });
-          });
+    this.container.appendChild(this.button);
 
-          this._container.appendChild(this._button);
+    // Enable terrain straight away when it starts enabled
+    if (this.enabled) this.toggleTerrain();
 
-          // Enable terrain straight away when it starts enabled
-          if (this._enabled) {
-            this._toggleTerrain();
-          }
+    return this.container;
+  }
 
-          return this._container;
-        }
+  onRemove(): void {
+    this.container?.remove();
+    this.map = undefined;
+  }
 
-        onRemove() {
-          if (this._container && this._container.parentNode) {
-            this._container.parentNode.removeChild(this._container);
-          }
-          this._map = undefined;
-        }
+  setEnabled(enabled: boolean): void {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    this.onState(enabled);
+    this.toggleTerrain();
+    this.updateButton();
+  }
 
-        private _toggleTerrain() {
-          if (!this._map) return;
+  /** Use the source and exaggeration of `config`; an enabled terrain is set again with them. */
+  setTerrainOf(config: TerrainControlConfig): void {
+    const changed = config.terrainSourceId !== this.config.terrainSourceId || config.exaggeration !== this.config.exaggeration;
+    this.config = config;
+    if (changed && this.enabled) this.toggleTerrain();
+  }
 
-          try {
-            if (this._enabled) {
-              // Habilitar terreno
-              this._map.setTerrain({
-                source: this._config.terrainSourceId,
-                exaggeration: this._config.exaggeration
-              });
-            } else {
-              // Deshabilitar terreno
-              this._map.setTerrain(null);
-            }
-          } catch (error) {
-            console.error('[MaplibreX] Error toggling terrain:', error);
-            this._pushEvent('terrain_control:error', {
-              error: error instanceof Error ? error.message : 'Unknown error'
-            });
-          }
-        }
-
-        private _updateButtonStyle() {
-          if (!this._button) return;
-          
-          if (this._enabled) {
-            this._button.style.backgroundColor = '#4A90E2';
-            this._button.style.color = '#ffffff';
-          } else {
-            this._button.style.backgroundColor = '';
-            this._button.style.color = '';
-          }
-        }
-
-        setEnabled(enabled: boolean) {
-          if (this._enabled !== enabled) {
-            this._enabled = enabled;
-            this._toggleTerrain();
-            this._updateButtonStyle();
-            if (this._button) {
-              this._button.title = this._enabled ? 'Disable 3D Terrain' : 'Enable 3D Terrain';
-              this._button.setAttribute('aria-label', this._button.title);
-            }
-          }
-        }
-      }
-
-      // Create the control instance
-      const control = new TerrainControl(config, (event: string, payload: Record<string, unknown>) =>
-        push(this, event, payload)
-      );
-
-      // Agregar control al mapa
-      map.addControl(control as any, config.position as any);
-
-      // Guardar estado
-      (this as any)._maplibrex_terrain_control = {
-        config,
-        control,
-        enabled: config.enabled
-      };
-
-      logger.debug(`[MaplibreX] Terrain control "${config.id}" mounted on map "${mapId}" at position "${config.position}"`);
-
-    } catch (error) {
-      console.error('[MaplibreX] Error mounting terrain control:', error);
-    }
-  },
-
-  updated(this: any) {
-    const el = this.el as HTMLElement;
+  private toggleTerrain(): void {
+    if (!this.map) return;
 
     try {
-      const configStr = el.dataset.config;
-      if (!configStr) return;
-
-      const newConfig: TerrainControlConfig = JSON.parse(configStr);
-      const state: TerrainControlHookState | undefined = (this as any)._maplibrex_terrain_control;
-      
-      if (!state) return;
-
-      // Update the control when the enabled state changed
-      if (newConfig.enabled !== state.enabled) {
-        state.control.setEnabled(newConfig.enabled);
-        state.enabled = newConfig.enabled;
-        state.config = newConfig;
+      if (this.enabled) {
+        this.map.setTerrain({ source: this.config.terrainSourceId, exaggeration: this.config.exaggeration });
+      } else {
+        this.map.setTerrain(null);
       }
     } catch (error) {
-      console.error('[MaplibreX] Error in terrain control updated:', error);
-    }
-  },
-
-  destroyed(this: any) {
-    const state: TerrainControlHookState | undefined = (this as any)._maplibrex_terrain_control;
-    if (!state) return;
-
-    try {
-      const map = MapManager.get(state.config.mapId);
-      if (map && state.control) {
-        // Remove the control from the map
-        try {
-          map.removeControl(state.control);
-        } catch (e) {
-          console.warn(`[MaplibreX] Could not remove terrain control: ${e}`);
-        }
-      }
-
-      logger.debug(`[MaplibreX] Terrain control "${state.config.id}" destroyed`);
-    } catch (error) {
-      console.error('[MaplibreX] Error destroying terrain control:', error);
+      console.error('[MaplibreX] Error toggling terrain:', error);
+      this.pushEvent('terrain_control:error', {
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
     }
   }
-};
+
+  private updateButton(): void {
+    if (!this.button) return;
+    this.button.style.backgroundColor = this.enabled ? '#4A90E2' : '';
+    this.button.style.color = this.enabled ? '#ffffff' : '';
+    this.button.title = this.enabled ? 'Disable 3D Terrain' : 'Enable 3D Terrain';
+    this.button.setAttribute('aria-label', this.button.title);
+  }
+}
+
+export const TerrainControlHook = createControlHook<TerrainControlConfig, TerrainControl>({
+  name: 'terrain control',
+  defaultPosition: 'top-right',
+  behaviour: (hook) => {
+    /** The state the user or the assigns last set, for a control created again. */
+    let enabled: boolean | undefined;
+    return {
+      create(config) {
+        enabled ??= config.enabled;
+        return new TerrainControl(
+          config,
+          enabled,
+          (event, payload) => push(hook, event, payload),
+          (state) => {
+            enabled = state;
+          }
+        );
+      },
+      update(control, next, prev) {
+        if (next.enabled !== prev.enabled) control.setEnabled(next.enabled);
+        control.setTerrainOf(next);
+      }
+    };
+  }
+});

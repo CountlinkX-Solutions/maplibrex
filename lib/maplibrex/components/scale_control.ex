@@ -66,11 +66,24 @@ defmodule MaplibreX.Components.ScaleControl do
 
   ## Attributes
 
+  After mount, the control follows a change to any of these attributes
+  except `id` and `map_id`, which are read when it mounts only; each entry
+  says what a change does.
+
   * `id` (required) - Unique identifier for the control
   * `map_id` (required) - ID of the map to add the control to
-  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"bottom-left"`
-  * `max_width` - Maximum width of the scale control in pixels. Defaults to `100`
-  * `unit` - Unit of measurement: `"imperial"` (miles/feet), `"metric"` (kilometers/meters), or `"nautical"` (nautical miles). Defaults to `"metric"`
+  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"bottom-left"`.
+    A new value moves the control to that corner
+  * `max_width` - Maximum width of the scale control in pixels. Defaults to `100`.
+    A new value applies to the scale at once
+  * `unit` - Unit of measurement: `"imperial"` (miles/feet), `"metric"` (kilometers/meters), or `"nautical"` (nautical miles). Defaults to `"metric"`.
+    A new value applies to the scale at once
+
+  The control appears once its map is on the page, whether the map is
+  rendered before or after it, and comes back on a map rendered again with
+  the same id. Several controls in one corner are stacked in the order they
+  come in the template, the first nearest the corner, also after one of
+  them changes or moves. A map style change leaves the control alone.
 
   ## Slots
 

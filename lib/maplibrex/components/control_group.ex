@@ -14,9 +14,9 @@ defmodule MaplibreX.Components.ControlGroup do
         map_id="my-map"
         position="top-right"
       >
-        <.control_button icon="+" tooltip="Zoom In" phx-click="zoom_in" />
-        <.control_button icon="-" tooltip="Zoom Out" phx-click="zoom_out" />
-        <.control_button icon="🏠" tooltip="Home" phx-click="go_home" />
+        <.control_button id="zoom-in" map_id="my-map" icon="+" tooltip="Zoom In" phx-click="zoom_in" />
+        <.control_button id="zoom-out" map_id="my-map" icon="-" tooltip="Zoom Out" phx-click="zoom_out" />
+        <.control_button id="home" map_id="my-map" icon="🏠" tooltip="Home" phx-click="go_home" />
       </.control_group>
 
   Horizontal control group:
@@ -27,9 +27,9 @@ defmodule MaplibreX.Components.ControlGroup do
         position="top-left"
         orientation="horizontal"
       >
-        <.control_button icon="✏️" tooltip="Draw" phx-click="start_draw" />
-        <.control_button icon="📐" tooltip="Measure" phx-click="start_measure" />
-        <.control_button icon="🗑️" tooltip="Clear" phx-click="clear_all" />
+        <.control_button id="draw" map_id="my-map" icon="✏️" tooltip="Draw" phx-click="start_draw" />
+        <.control_button id="measure" map_id="my-map" icon="📐" tooltip="Measure" phx-click="start_measure" />
+        <.control_button id="clear" map_id="my-map" icon="🗑️" tooltip="Clear" phx-click="clear_all" />
       </.control_group>
 
   Group with mixed content:
@@ -45,18 +45,24 @@ defmodule MaplibreX.Components.ControlGroup do
           class="layer-controls-group"
         >
           <.control_button
+            id="layers"
+            map_id="my-map"
             icon="🗺️"
             tooltip="Layers"
             active={@layers_visible}
             phx-click="toggle_layers"
           />
           <.control_button
+            id="search"
+            map_id="my-map"
             icon="🔍"
             tooltip="Search"
             active={@search_visible}
             phx-click="toggle_search"
           />
           <.control_button
+            id="info"
+            map_id="my-map"
             icon="ℹ️"
             tooltip="Info"
             phx-click="show_info"
@@ -68,13 +74,13 @@ defmodule MaplibreX.Components.ControlGroup do
   Multiple groups at different positions:
 
       <.control_group id="nav-group" map_id="my-map" position="top-right">
-        <.control_button icon="⬆️" tooltip="North" phx-click="face_north" />
-        <.control_button icon="📍" tooltip="Location" phx-click="my_location" />
+        <.control_button id="north" map_id="my-map" icon="⬆️" tooltip="North" phx-click="face_north" />
+        <.control_button id="location" map_id="my-map" icon="📍" tooltip="Location" phx-click="my_location" />
       </.control_group>
 
       <.control_group id="tool-group" map_id="my-map" position="top-left">
-        <.control_button icon="📏" tooltip="Measure" phx-click="measure" />
-        <.control_button icon="✏️" tooltip="Draw" phx-click="draw" />
+        <.control_button id="ruler" map_id="my-map" icon="📏" tooltip="Measure" phx-click="measure" />
+        <.control_button id="pencil" map_id="my-map" icon="✏️" tooltip="Draw" phx-click="draw" />
       </.control_group>
   """
 
@@ -88,11 +94,26 @@ defmodule MaplibreX.Components.ControlGroup do
 
   ## Attributes
 
+  After mount, the group follows a change to any of these attributes except
+  `id` and `map_id`, which are read when it mounts only; each entry says
+  what a change does.
+
   * `id` (required) - Unique identifier for the control group
   * `map_id` (required) - ID of the map to add the control group to
-  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`
-  * `orientation` - Layout orientation: `"vertical"` or `"horizontal"`. Defaults to `"vertical"`
+  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`.
+    A new value moves the group to that corner
+  * `orientation` - Layout orientation: `"vertical"` or `"horizontal"`. Defaults to `"vertical"`.
+    A new value applies at once
   * `class` - Additional CSS classes to apply to the control group container
+    (and to the element that holds the slot). A new value applies to both at
+    once
+
+  The control appears once its map is on the page, whether the map is
+  rendered before or after it, and comes back on a map rendered again with
+  the same id: while it is not on a map, its content stays hidden in the
+  component's element. Several controls in one corner are stacked in the
+  order they come in the template, the first nearest the corner, also after
+  one of them moves. A map style change leaves the control alone.
 
   ## Slots
 

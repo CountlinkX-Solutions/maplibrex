@@ -98,13 +98,32 @@ defmodule MaplibreX.Components.ControlButton do
 
   ## Attributes
 
+  After mount, the button follows a change to any of these attributes
+  except `id` and `map_id`, which are read when it mounts only; each entry
+  says what a change does.
+
   * `id` (required) - Unique identifier for the control button
   * `map_id` (required) - ID of the map to add the control to
-  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`
-  * `icon` - Text icon or emoji to display (if no slot provided)
-  * `tooltip` - Tooltip text shown on hover
-  * `active` - Whether the button is in active state (for styling). Defaults to `false`
-  * `class` - Additional CSS classes to apply to the button
+  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`.
+    A new value moves the button to that corner
+  * `icon` - Text icon or emoji to display (if no slot provided). A new
+    value, or new slot content, is shown at once
+  * `tooltip` - Tooltip text shown on hover, also the button's accessible
+    name. A new value applies at once
+  * `active` - Whether the button is in active state (for styling). Defaults to `false`.
+    A new value applies at once
+  * `class` - Additional CSS classes to apply to the button. A new value
+    applies at once
+
+  The `phx-*` event bindings given to the component (`phx-click`,
+  `phx-value-*`, `phx-target`, ...) apply to the button, and follow the
+  component's attributes too.
+
+  The button appears once its map is on the page, whether the map is
+  rendered before or after it, and comes back on a map rendered again with
+  the same id. Several controls in one corner are stacked in the order they
+  come in the template, the first nearest the corner, also after one of
+  them changes or moves. A map style change leaves the button alone.
 
   ## Slots
 
