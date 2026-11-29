@@ -216,6 +216,39 @@ defmodule MaplibreX.Components.PopupTest do
     end
   end
 
+  describe "docs" do
+    test "name only functions the module defines (#37)" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
+        Code.fetch_docs(MaplibreX.Components.Popup)
+
+      {_, _, _, %{"en" => doc}, _} =
+        Enum.find(docs, &match?({{:function, :popup, 1}, _, _, _, _}, &1))
+
+      calls =
+        for text <- [moduledoc, doc],
+            [call] <- Regex.scan(~r/MaplibreX\.Components\.Popup\.\w+\(.*\)/, text) do
+          {{:., _, [_module, name]}, _, args} = Code.string_to_quoted!(call)
+          {name, length(args)}
+        end
+
+      assert calls != []
+
+      for {name, arity} <- calls do
+        assert function_exported?(MaplibreX.Components.Popup, name, arity),
+               "the docs call Popup.#{name}/#{arity}, which does not exist"
+      end
+    end
+
+    test "say that the default anchor lets MapLibre choose" do
+      {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(MaplibreX.Components.Popup)
+
+      {_, _, _, %{"en" => doc}, _} =
+        Enum.find(docs, &match?({{:function, :popup, 1}, _, _, _, _}, &1))
+
+      assert doc =~ "lets MapLibre choose"
+    end
+  end
+
   describe "JS commands" do
     test "open/2 generates correct JS command" do
       command = MaplibreX.Components.Popup.open("my-popup", [-74.5, 40])

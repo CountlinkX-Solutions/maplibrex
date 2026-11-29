@@ -1328,15 +1328,39 @@ class MapLibreMap extends FakeMap {
 
 export { MapLibreMap as Map };
 
+/** The anchors MapLibre has an offset and a translation for; `ui/popup.ts` throws positioning a popup at any other. */
+const POPUP_ANCHORS = ['center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
+
+/**
+ * MapLibre's Popup, as maplibre-gl 5.24.0 and 6.5.0 (`ui/popup.ts`) behave:
+ *
+ * - `options` is a copy of the options given; `setMaxWidth` and `setOffset`
+ *   change it, as MapLibre's do. The other options are read only when the
+ *   popup is created (`closeButton`) or added to a map (`closeOnClick`,
+ *   `closeOnMove`, `className`), so the mock does nothing with them.
+ * - `isOpen()` is whether the popup is on a map. `addTo` puts it there (an
+ *   open popup is removed first) and fires `open`; `remove` takes it off and
+ *   fires `close`, only when it was on one.
+ * - MapLibre positions the popup (`_update`) whenever it is on a map with a
+ *   position and content: on `addTo`, `setLngLat`, new content, `setMaxWidth`
+ *   and `setOffset`. With an `anchor` option that is set but not one of its
+ *   anchors, such as `"auto"`, that throws (`offset[anchor]` is undefined),
+ *   as in a browser (#37); `addTo` then leaves the popup on the map without
+ *   firing `open`. Without an anchor MapLibre picks one that fits.
+ */
 export class Popup extends Emitter {
   static instances: Popup[] = [];
   text?: string;
   html?: string;
   open = false;
   lngLat?: [number, number];
+  /** The map the popup is on, while it is open. */
+  map?: unknown;
+  options: Record<string, any>;
 
-  constructor(public options: Record<string, any> = {}) {
+  constructor(options: Record<string, any> = {}) {
     super();
+    this.options = { ...options };
     Popup.instances.push(this);
   }
   on(type: string, handler: Handler): this {
@@ -1349,30 +1373,60 @@ export class Popup extends Emitter {
   }
   setLngLat = vi.fn((lngLat: [number, number]) => {
     this.lngLat = lngLat;
+    this.position();
     return this;
   });
   getLngLat = () =>
     this.lngLat && { lng: this.lngLat[0], lat: this.lngLat[1], toArray: () => [...(this.lngLat as [number, number])] };
   isOpen = () => this.open;
-  addTo = vi.fn(() => {
+  addTo = vi.fn((map?: unknown) => {
+    if (this.open) this.remove();
     this.open = true;
+    this.map = map;
+    this.position();
+    this.emit('open', { type: 'open', target: this });
     return this;
   });
   remove = vi.fn(() => {
-    this.open = false;
+    if (this.open) {
+      this.open = false;
+      this.map = undefined;
+      this.emit('close', { type: 'close', target: this });
+    }
     return this;
   });
   // As in MapLibre, new content replaces the popup's content, whichever kind it was.
   setText = vi.fn((text: string) => {
     this.text = text;
     this.html = undefined;
+    this.position();
     return this;
   });
   setHTML = vi.fn((html: string) => {
     this.html = html;
     this.text = undefined;
+    this.position();
     return this;
   });
+  setMaxWidth = vi.fn((maxWidth: string) => {
+    this.options.maxWidth = maxWidth;
+    this.position();
+    return this;
+  });
+  setOffset = vi.fn((offset?: unknown) => {
+    this.options.offset = offset;
+    this.position();
+    return this;
+  });
+
+  /** MapLibre's `_update`, which places the popup on the map. */
+  private position(): void {
+    if (!this.open || !this.lngLat || (this.text === undefined && this.html === undefined)) return;
+    const anchor = this.options.anchor;
+    if (anchor && !POPUP_ANCHORS.includes(anchor)) {
+      throw new TypeError("Cannot read properties of undefined (reading 'x')");
+    }
+  }
 }
 
 const MARKER_HEIGHT = 41 - 5.8 / 2;
@@ -1471,10 +1525,15 @@ export class Marker extends Emitter {
     return this;
   });
   getPopup = () => this.popup;
+  /** As in MapLibre: an open popup is closed, a closed one opened at the marker. */
   togglePopup = vi.fn(() => {
     if (this.popup) {
-      if (this.popup.isOpen()) this.popup.remove();
-      else this.popup.addTo(null);
+      if (this.popup.isOpen()) {
+        this.popup.remove();
+      } else {
+        this.popup.setLngLat(this.lngLat);
+        this.popup.addTo(this.map);
+      }
     }
     return this;
   });

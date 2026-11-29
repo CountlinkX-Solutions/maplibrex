@@ -129,6 +129,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never appeared: the hook logged that the map was not found. It now
   waits for the map and adds the marker, with its current attributes, as
   soon as the map is on the page.
+- A `<.popup>` with its default `anchor`, `"auto"`, made MapLibre throw
+  `TypeError: Cannot read properties of undefined (reading 'x')` at mount
+  ([#37]): MapLibre has no `"auto"` anchor, and lets the popup pick one
+  only when none is given. The popup appeared, but the hook's setup was
+  cut short, so it no longer followed its assigns. `"auto"` and `nil` now
+  give MapLibre no anchor. Every attribute now follows its assigns after
+  mount: a new `lng_lat` moves the popup, new slot content replaces its
+  content, and `max_width` and `offset` change in place; `anchor`,
+  `close_button`, `close_on_click`, `close_on_move` and `class_name`, which
+  MapLibre reads only when a popup is created or opened, replace the popup
+  with a new one, with the same content and position, open if the old one
+  was, and no `popup:closed` or `popup:opened` for the swap. The open state
+  is applied when `open` or `lng_lat` changes: a popup the user closed no
+  longer opens again on an unrelated re-render (it did with an explicit
+  `anchor`), and a new `lng_lat` with `open` still `true` opens it there.
+  The popup waits for its map, as the marker does, and a popup removed
+  from the page no longer pushes `popup:closed`. The docs no longer show
+  `Popup.set_content/2`, which does not exist: the content follows the
+  slot.
 
 ## [0.2.1] - 2026-11-26
 
@@ -555,6 +574,7 @@ First public release.
 [#28]: https://github.com/CountlinkX-Solutions/maplibrex/issues/28
 [#35]: https://github.com/CountlinkX-Solutions/maplibrex/issues/35
 [#36]: https://github.com/CountlinkX-Solutions/maplibrex/issues/36
+[#37]: https://github.com/CountlinkX-Solutions/maplibrex/issues/37
 [#41]: https://github.com/CountlinkX-Solutions/maplibrex/issues/41
 [#42]: https://github.com/CountlinkX-Solutions/maplibrex/issues/42
 [#45]: https://github.com/CountlinkX-Solutions/maplibrex/issues/45

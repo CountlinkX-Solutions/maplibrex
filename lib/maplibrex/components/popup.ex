@@ -2,8 +2,10 @@ defmodule MaplibreX.Components.Popup do
   @moduledoc """
   Popup component for displaying information on MapLibre maps.
 
-  Popups are independent overlays that can be positioned at specific coordinates
-  or attached to markers. They support both plain text and HTML content.
+  Popups are independent overlays positioned at specific coordinates. Their
+  content is the component's slot, plain text or HTML. For a popup that a
+  click on a marker opens, see the `popup_text` and `popup_html` attributes
+  of `MaplibreX.Components.Marker.marker/1`.
 
   ## Examples
 
@@ -76,7 +78,7 @@ defmodule MaplibreX.Components.Popup do
   * `close_button` - Show close button. Defaults to `true`
   * `close_on_click` - Close popup when clicking on the map. Defaults to `true`
   * `close_on_move` - Close popup when moving the map. Defaults to `false`
-  * `anchor` - Popup anchor point. One of: `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`, `"auto"`. Defaults to `"auto"`
+  * `anchor` - Popup anchor point. One of: `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`, `"auto"`. Defaults to `"auto"`, which, like `nil`, lets MapLibre choose the anchor that keeps the popup in view
   * `offset` - Pixel offset as `[x, y]` or single number for all sides
   * `class_name` - CSS class name for the popup container
   * `open` - Whether the popup should be open. Defaults to `true` when `lng_lat` is provided
@@ -95,6 +97,33 @@ defmodule MaplibreX.Components.Popup do
   * `popup:opened` - Fired when the popup is opened
   * `popup:closed` - Fired when the popup is closed
 
+  Both fire whenever the popup opens or closes after mount: by a change to
+  `open` or `lng_lat`, by a command, or by the user (the close button, a
+  click on the map with `close_on_click`, a map move with `close_on_move`).
+  The popup opening as rendered, when it mounts or when its map arrives, a
+  rebuild (see below) and the popup's removal push nothing.
+
+  ## Updates
+
+  Every attribute other than `id` and `map_id` follows its assigns after
+  mount:
+
+  * a new `lng_lat` moves the popup, and new slot content replaces its
+    content; `max_width` and `offset` change in place (an `offset` no longer
+    given goes back to none);
+  * `anchor`, `close_button`, `close_on_click`, `close_on_move` and
+    `class_name` are read by MapLibre only when a popup is created or
+    opened, so a change to one of them replaces the popup with a new one,
+    with the same content and position, open if the old one was;
+  * the open state is applied when `open` or `lng_lat` changes: the popup
+    opens if `open` is not `false` and it has a position, and closes
+    otherwise. A popup the user closed stays closed through re-renders that
+    change neither, and a new `lng_lat` with `open` still `true` opens it
+    there.
+
+  The popup waits for its map, so it may be rendered before the map. A map
+  style change leaves it alone.
+
   ## JavaScript Commands
 
   You can control popups from LiveView using:
@@ -108,8 +137,11 @@ defmodule MaplibreX.Components.Popup do
       # Toggle popup
       MaplibreX.Components.Popup.toggle("popup-id")
 
-      # Update popup content
-      MaplibreX.Components.Popup.set_content("popup-id", "<h3>New Content</h3>")
+      # Move popup without opening it
+      MaplibreX.Components.Popup.set_location("popup-id", [-74.5, 40])
+
+  The content follows the slot: to change it, change the assigns the slot
+  renders.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
