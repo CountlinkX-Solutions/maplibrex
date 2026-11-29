@@ -14,7 +14,11 @@
  *   drops it (#4), which `styledata` reports; in the common case (the source
  *   is on the map) that costs one `getSource` lookup;
  * - `destroy()` removes the source it added, or, while layers still use it,
- *   waits until none does (#18).
+ *   waits until none does (#18);
+ * - while the map hook changes the style (#51), it leaves the map alone: an
+ *   update, a hand-over's catch-up and the removal by `destroy()` wait until
+ *   the new style is in place, and an update is then applied to the source as
+ *   put back on it.
  *
  * Replacing a source. MapLibre refuses to remove a source that a layer uses,
  * so a change no method can apply takes every layer using the source off the
@@ -127,6 +131,8 @@ const owners = new globalThis.Map<string, globalThis.Map<string, ManagedSource>>
 
 export class ManagedSource extends ManagedItem {
   private desired: SourceSpec;
+  /** The specification the source on the map was last given, by an add, an update or the previous owner. */
+  private applied: SourceSpec;
   private readonly label: string;
   /** `onFirstAdd` has run, here or in the owner this one took over from. */
   private wasAdded = false;
@@ -158,6 +164,7 @@ export class ManagedSource extends ManagedItem {
   ) {
     super(mapId, id, ['styledata']);
     this.desired = spec;
+    this.applied = spec;
     this.label = options.label ?? `source "${id}"`;
 
     let sources = owners.get(mapId);
@@ -198,31 +205,21 @@ export class ManagedSource extends ManagedItem {
    * Make `spec` the source's desired specification. If the source is on the
    * map it is changed now, in place where MapLibre allows it, otherwise
    * replaced, unless this class did not add it; if it is not on the map, the
-   * next add uses it.
+   * next add uses it. While the map hook changes the style, the change waits
+   * until the new style is in place (#51).
    */
   update(spec: SourceSpec): void {
-    if (this.destroyed || this.released) return;
-    const previous = this.desired;
-    if (isEqual(previous, spec)) return;
+    if (this.destroyed || this.released || isEqual(this.desired, spec)) return;
     this.desired = spec;
     this.refused = false;
-
-    const map = this.map;
-    if (!map || !map.getSource(this.id)) {
-      this.reconcile();
-      return;
-    }
-    try {
-      this.change(map, previous);
-    } catch (error) {
-      this.fail('updating', error);
-    }
+    this.whenStyleSettles(() => this.sync());
   }
 
   /**
-   * Stop keeping the source: cancel every pending wait, detach the
-   * component's listeners and remove the source if this class added it, now
-   * if no layer uses it, otherwise once none does. Idempotent.
+   * Stop keeping the source: cancel every pending wait (an update waiting for
+   * a style change included), detach the component's listeners and remove
+   * the source if this class added it, once a style change of the map hook
+   * has settled (#51), and no layer uses it. Idempotent.
    */
   destroy(): void {
     if (this.destroyed) return;
@@ -242,10 +239,10 @@ export class ManagedSource extends ManagedItem {
       return;
     }
     this.removalPending = true;
-    this.retryRemoval();
+    this.whenStyleSettles(() => this.retryRemoval());
     if (this.removalPending) {
       map.on('remove', this.onMapRemoved);
-      logger.debug(`[MaplibreX] ${this.label} is still used by a layer; it will be removed with the last one`);
+      logger.debug(`[MaplibreX] ${this.label} will be removed once no layer uses it and the style is in place`);
     }
   }
 
@@ -293,11 +290,30 @@ export class ManagedSource extends ManagedItem {
       return;
     }
     this.claim(source);
+    this.applied = this.desired;
     logger.debug(`[MaplibreX] ${this.label} added to map "${this.mapId}"`);
 
     if (!this.wasAdded) {
       this.wasAdded = true;
       this.options.onFirstAdd?.();
+    }
+  }
+
+  /** Take the source on the map from the specification it was last given to the desired one, or add it. */
+  private sync(): void {
+    const map = this.map;
+    if (!map || this.destroyed || this.released) return;
+    if (!map.getSource(this.id)) {
+      this.reconcile();
+      return;
+    }
+    const previous = this.applied;
+    if (isEqual(previous, this.desired)) return;
+    this.applied = this.desired;
+    try {
+      this.change(map, previous);
+    } catch (error) {
+      this.fail('updating', error);
     }
   }
 
@@ -357,14 +373,12 @@ export class ManagedSource extends ManagedItem {
   /** Continue from the owner this one took over from. */
   private takeOver(map: Map, inherited: Handover): void {
     this.wasAdded = inherited.added;
-    try {
-      const source = map.getSource(this.id);
-      if (adderOf(source) === inherited.from) this.claim(source);
-      if (!source || isEqual(inherited.spec, this.desired)) return;
-      this.change(map, inherited.spec);
-    } catch (error) {
-      this.fail('updating', error);
-    }
+    const source = map.getSource(this.id);
+    if (adderOf(source) === inherited.from) this.claim(source);
+    // The source on the map has the previous owner's specification; a missing
+    // one is added by the reconcile that follows.
+    this.applied = inherited.spec;
+    if (source) this.whenStyleSettles(() => this.sync());
   }
 
   /** Stop for good because another ManagedSource took the source over, and say what it takes over. */

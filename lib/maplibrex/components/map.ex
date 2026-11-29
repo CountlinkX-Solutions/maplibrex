@@ -125,7 +125,10 @@ defmodule MaplibreX.Components.Map do
     the map opens at the configured `default_zoom`, `10` unless configured.
     After mount it behaves as `center`
   * `style` - Map style URL or style object. Without it, or with `nil`, the
-    configured `default_style`. A new value after mount replaces the style
+    configured `default_style`. A new value after mount replaces the style;
+    the layers, sources and terrain of the map's components come back on the
+    new style, and changes to them that arrive while it loads (in the same
+    update, say) are applied once it is in place
   * `min_zoom` - Minimum zoom level. Optional. A new value after mount
     applies at once and, when the map is outside the new range, zooms it
     into the range (which pushes `map:moved`); no longer giving it restores

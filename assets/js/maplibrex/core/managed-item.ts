@@ -10,6 +10,13 @@
  * `whilePaused()` lets one item change several things on a map at once
  * without the other items reacting to the events those changes fire halfway.
  *
+ * Style changes the map hook makes (#51; see core/style-change.ts). While one
+ * is in progress, or about to start, an item does not touch the map: it
+ * reconciles once the change has settled, and a change it gets meanwhile
+ * (`whenStyleSettles`) waits too, then applies on top of the item put back on
+ * the new style. Only the last change that waited is applied, so several
+ * updates during one style change end as the last of them.
+ *
  * What an item owns (#46). A layer or source already on the map when an item
  * finds it there (from the map style, application code or another component)
  * is taken over: the item applies its updates to it, but never removes it. An
@@ -26,6 +33,7 @@
 import type { Map } from 'maplibre-gl';
 
 import { MapManager } from './map-manager';
+import { afterStyleChange } from './style-change';
 import { whenStyleReady } from './style-ready';
 
 /** Maps on which managed items ignore map events for now; see `whilePaused`. */
@@ -91,6 +99,10 @@ export abstract class ManagedItem {
   protected destroyed = false;
   private cancelMapWait: () => void = () => {};
   private cancelStyleWait?: () => void;
+  /** Cancels the wait for a style change to settle, while the item waits for one. */
+  private cancelSettleWait?: () => void;
+  /** The change that waits for that style change, if any; see `whenStyleSettles`. */
+  private heldChange?: () => void;
   /** The listener attached for each of `mapEvents`, kept to detach it. */
   private mapListeners: [string, (event: unknown) => void][] = [];
   /** The take-over warning was logged; once per item is enough. */
@@ -119,11 +131,12 @@ export abstract class ManagedItem {
     this.mapListeners = this.mapEvents.map((type) => [
       type,
       (event: unknown) => {
-        if (!paused.has(map) && this.reactsTo(type, event)) this.reconcile();
+        if (!paused.has(map) && this.reactsTo(type, event)) this.reconcileOnceSettled(false);
       }
     ]);
     for (const [type, listener] of this.mapListeners) map.on(type as never, listener);
-    this.reconcile();
+    // A component mounted in the patch that changes the style is mounted before the map hook is updated.
+    this.reconcileOnceSettled(true);
   }
 
   /** Bring the map in line with the item's desired state. Idempotent. */
@@ -137,11 +150,14 @@ export abstract class ManagedItem {
     return true;
   }
 
-  /** Cancel the waits for the map and for its style. */
+  /** Cancel the waits for the map, for its style and for a style change, and drop the change that waits. */
   protected cancelWaits(): void {
     this.cancelMapWait();
     this.cancelStyleWait?.();
     this.cancelStyleWait = undefined;
+    this.cancelSettleWait?.();
+    this.cancelSettleWait = undefined;
+    this.heldChange = undefined;
   }
 
   /** Cancel every wait and detach the listeners that call `reconcile()`. */
@@ -161,9 +177,46 @@ export abstract class ManagedItem {
     const cancel = whenStyleReady(map, () => {
       ran = true;
       this.cancelStyleWait = undefined;
-      this.reconcile();
+      this.reconcileOnceSettled(false);
     });
     if (!ran) this.cancelStyleWait = cancel;
+  }
+
+  /**
+   * Make `change`, a change to the item on the map, now, or, while a style
+   * change of the map hook is in progress or about to start, once it has
+   * settled, after the item has reconciled with the new style. A change that
+   * waits replaces the one that waited before it.
+   */
+  protected whenStyleSettles(change: () => void): void {
+    const map = this.map;
+    if (map && this.waitForStyleChange(map, true)) {
+      this.heldChange = change;
+      return;
+    }
+    change();
+  }
+
+  /** Reconcile now, or once the style change in progress (or, with `includeAnnounced`, announced) has settled. */
+  private reconcileOnceSettled(includeAnnounced: boolean): void {
+    const map = this.map;
+    if (map && this.waitForStyleChange(map, includeAnnounced)) return;
+    this.reconcile();
+  }
+
+  /** Whether a style change holds the item back; it then waits for it, once. */
+  private waitForStyleChange(map: Map, includeAnnounced: boolean): boolean {
+    if (this.cancelSettleWait) return true;
+    this.cancelSettleWait = afterStyleChange(map, () => this.styleChangeSettled(), includeAnnounced);
+    return this.cancelSettleWait !== undefined;
+  }
+
+  private styleChangeSettled(): void {
+    this.cancelSettleWait = undefined;
+    const change = this.heldChange;
+    this.heldChange = undefined;
+    this.reconcile();
+    change?.();
   }
 
   /** Whether `map` is still the registered map: its own hook removes it first when it goes. */

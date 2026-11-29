@@ -38,6 +38,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attribution control. The `<.map>` docs now say what a change to each
   attribute does after mount; `class` is still read only when the map
   mounts.
+- One update that changed the map's `style` and a layer, source or terrain
+  component too (a theme switch that also restyles a hillshade layer, say)
+  made MapLibre throw `TypeError: Cannot read properties of undefined
+  (reading 'shaderPreludeCode')` from its render loop while terrain was on
+  ([#51]). The component's change reached the outgoing style, before or
+  after the map's `setStyle` depending on where the component is rendered,
+  and MapLibre then drew a frame while it rebuilt the style. Now, while a
+  style change is in progress (a new `style`, `set_style/2` or the
+  `map:set_style` event), the layer, source, terrain and GeoJSON layer
+  components leave the map alone: a change they get meanwhile waits, only
+  the last one counts, and it is applied once the new style is in place, on
+  top of the component put back on it. A component mounted or removed
+  meanwhile is added or removed then (a removed terrain is turned off at
+  once). The end state is the one the two changes reach one after the other.
+  This holds whichever order LiveView updates the hooks in. A style change
+  that fails, or that another one replaces, holds the components no longer
+  than that, and none holds them for more than 5 seconds. Event names and
+  payloads are unchanged; for a component mounted during a style change,
+  `layer:added`, `source:added` and `terrain:enabled` now come once the new
+  style is in place, and so does `source:removed` for a source component
+  removed during one. Changes rendered in the same reply as a
+  `push_event("map:set_style", ...)` still reach the map before the style
+  change, as LiveView patches the page before it dispatches events: change
+  the `style` assign instead to have them wait.
 
 ## [0.2.1] - 2026-11-26
 
@@ -468,6 +492,7 @@ First public release.
 [#48]: https://github.com/CountlinkX-Solutions/maplibrex/issues/48
 [#49]: https://github.com/CountlinkX-Solutions/maplibrex/issues/49
 [#50]: https://github.com/CountlinkX-Solutions/maplibrex/issues/50
+[#51]: https://github.com/CountlinkX-Solutions/maplibrex/issues/51
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0
