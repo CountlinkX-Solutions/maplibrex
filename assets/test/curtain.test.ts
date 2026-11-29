@@ -260,7 +260,7 @@ describe('The curtain (#57)', () => {
     mounted.map.emit('idle');
     vi.advanceTimersByTime(10_000);
 
-    expect(mounted.map.setStyle).toHaveBeenCalledWith('https://tiles.example.com/other.json');
+    expect(mounted.map.setStyle).toHaveBeenCalledWith('https://tiles.example.com/other.json', { transformStyle: expect.any(Function) });
     expect(stateOf(mounted)).toEqual(LIFTED);
   });
 

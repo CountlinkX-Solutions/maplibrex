@@ -583,9 +583,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without terrain, and the terrain is set again once the new style and its
   DEM source are in place (`terrain:enabled` is not pushed again).
   Continuous repaint is paused while a change is in progress and given
-  back once it is done, failed or timed out. Several changes in a row end
-  on the last one, with the terrain set once. A terrain removed during the
-  change stays off and pushes `terrain:disabled` once. Visible changes:
+  back once it is done, failed or timed out. Changes in quick succession
+  end on the style last asked for, and the terrain (set once), continuous
+  repaint and the components wait for that style, also when MapLibre
+  applies the response to an earlier style URL after it: once it has
+  aborted one style request, MapLibre GL JS 5 and 6 lose track of the next
+  one, which a later `setStyle` then no longer aborts, so its style arrived
+  whenever it came and could replace the last one, with or without
+  terrain. Such a late style is no longer taken in. A `styledata` the
+  outgoing style fires while a style URL is fetched no longer ends the
+  change early either. A terrain removed during the change stays off and
+  pushes `terrain:disabled` once. Visible changes:
   with terrain on, the map is flat while a style URL is fetched, and its
   terrain comes back once the new style is in, where the map used to stay
   in 3D during the fetch and then go blank while MapLibre rebuilt the
