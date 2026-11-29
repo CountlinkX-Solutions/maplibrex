@@ -7,7 +7,10 @@
  * and source components: it is enabled once the map is registered, its style
  * accepts it and the DEM source is there, in any template order; it follows
  * `updated()`; it comes back after a style change; and `destroyed()` turns it
- * off if it is still this component's terrain.
+ * off if it is still this component's terrain. While a `<.terrain_control>`
+ * is on the same map, the control decides the terrain and this component
+ * stands by: its terrain goes off, and comes back when the last control goes
+ * (#19). Its events are not pushed again for that.
  *
  * Events pushed to the server
  * (through `push`, core/push.ts: only those the component's `events` list
@@ -55,6 +58,7 @@ export const TerrainHook: LiveViewHook = {
       }
 
       this._maplibrex_terrain = new ManagedTerrain(config.mapId, desiredTerrain(config), {
+        standsByForControls: true,
         onFirstEnable: (terrain) =>
           push(this, 'terrain:enabled', { source_id: terrain.source, exaggeration: terrain.exaggeration }),
         onError: (error) =>

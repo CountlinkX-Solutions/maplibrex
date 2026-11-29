@@ -26,7 +26,12 @@
  * - while the map hook changes the style (#51), an update waits until the new
  *   style is in place, and the terrain is set once, then. `destroy()` does
  *   not wait: with the terrain off, MapLibre draws a style still loading
- *   without throwing.
+ *   without throwing;
+ * - a terrain control decides the terrain of the map it is on (#19): while
+ *   one is there (`claimTerrain`), a terrain created with
+ *   `standsByForControls` (the `<.terrain>` component's) stands by: it turns
+ *   off the terrain it set, if it is still on, and sets none, until the last
+ *   terrain control leaves the map; then it sets its terrain again.
  *
  * Style changes are detected through `styledata` and the arrival of the DEM
  * source through that source's `sourcedata`. Both fire often, so reconciling
@@ -53,6 +58,38 @@ export interface ManagedTerrainOptions {
   onFirstEnable?: (terrain: DesiredTerrain) => void;
   /** Called when MapLibre throws while the terrain is set. */
   onError?: (error: unknown) => void;
+  /** Stand by while a terrain control is on the map (see `claimTerrain`). */
+  standsByForControls?: boolean;
+}
+
+/** How many terrain controls are on each map (#19). */
+const controlsOn = new WeakMap<Map, number>();
+
+/** The terrains that stand by while a terrain control is on their map. */
+const standingBy = new WeakMap<Map, Set<ManagedTerrain>>();
+
+/**
+ * Note that a terrain control is on `map`: until the returned function is
+ * called, every terrain on it created with `standsByForControls` stands by
+ * (see the module comment). Idempotent release.
+ */
+export function claimTerrain(map: Map): () => void {
+  const count = controlsOn.get(map) ?? 0;
+  controlsOn.set(map, count + 1);
+  if (count === 0) controlsChanged(map);
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (controlsOn.get(map) ?? 1) - 1;
+    controlsOn.set(map, left);
+    if (left === 0) controlsChanged(map);
+  };
+}
+
+function controlsChanged(map: Map): void {
+  for (const terrain of [...(standingBy.get(map) ?? [])]) terrain.reconsider();
 }
 
 export class ManagedTerrain extends ManagedItem {
@@ -94,6 +131,13 @@ export class ManagedTerrain extends ManagedItem {
     return this.wasEnabled;
   }
 
+  /** A terrain control came onto the map, or the last one left it: stand by, or set the terrain again. */
+  reconsider(): void {
+    if (this.destroyed) return;
+    this.refused = false;
+    this.whenStyleSettles(() => this.reconcile());
+  }
+
   /**
    * Make `desired` the terrain wanted; it is set now if the map, its style and
    * the source allow it, or, while the map hook changes the style, once the
@@ -119,11 +163,24 @@ export class ManagedTerrain extends ManagedItem {
     this.stopWatching();
 
     const map = this.map;
+    if (map) standingBy.get(map)?.delete(this);
     // A map removed by its own hook first has no style left to change.
     if (!map || !this.isRegistered(map) || !this.applied || map.getTerrain() !== this.applied) return false;
     map.setTerrain(null);
     logger.debug(`[MaplibreX] Terrain on map "${this.mapId}" disabled`);
     return true;
+  }
+
+  protected attach(map: Map): void {
+    if (this.options.standsByForControls) {
+      let terrains = standingBy.get(map);
+      if (!terrains) {
+        terrains = new Set();
+        standingBy.set(map, terrains);
+      }
+      terrains.add(this);
+    }
+    super.attach(map);
   }
 
   /** Only the `sourcedata` of the DEM source can let the terrain be set. */
@@ -137,6 +194,10 @@ export class ManagedTerrain extends ManagedItem {
     if (!map || this.destroyed) return;
 
     try {
+      if (this.options.standsByForControls && (controlsOn.get(map) ?? 0) > 0) {
+        this.standBy(map);
+        return;
+      }
       if (isOn(map, this.desired) || this.refused) return;
       if (!isStyleReady(map)) {
         this.waitForStyle(map);
@@ -152,6 +213,14 @@ export class ManagedTerrain extends ManagedItem {
       console.error(`[MaplibreX] Error enabling terrain on map "${this.mapId}":`, error);
       this.options.onError?.(error);
     }
+  }
+
+  /** Turn off the terrain this class set, if it is still the map's, and set none. */
+  private standBy(map: Map): void {
+    if (!this.applied || map.getTerrain() !== this.applied) return;
+    this.applied = undefined;
+    map.setTerrain(null);
+    logger.debug(`[MaplibreX] Terrain on map "${this.mapId}" stands by for a terrain control`);
   }
 
   private enable(map: Map): void {

@@ -332,6 +332,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer pushed when the map moves, and it is now pushed for the positions
   that come while the camera does not follow. The `coords` fields are now
   documented.
+- `<.terrain_control enabled={true}>` failed at mount and left terrain on
+  when removed ([#19]). It set the terrain while the control was added,
+  usually before the style had loaded and the DEM source was there, so
+  MapLibre threw, the control pushed `terrain_control:error` and showed
+  the terrain on while the map had none, and nothing retried; and removing
+  the control left the terrain it had turned on, with no button left to
+  turn it off. The control now keeps its terrain with the machinery of
+  `<.terrain>`: switched on, at mount, by a click or by a new `enabled`, the
+  terrain goes on as soon as the style and the source can take it, in any
+  template order, follows `terrain_source_id` and `exaggeration`, and comes
+  back after a basemap switch; switched off, or with the control removed,
+  the terrain it turned on goes off. `terrain_control:toggled` is now pushed
+  for a click once the terrain is really on or off, and not for a click
+  MapLibre refuses, which pushes `terrain_control:error` and leaves the
+  button off; a change of `enabled` from the LiveView pushes none, as
+  before. The button now has `aria-pressed`. With a `<.terrain>` on the
+  same map, the terrain control decides while it is there: `<.terrain>`
+  stands by (its terrain goes off, also while the control is off) and its
+  terrain comes back when the last terrain control leaves the map, with no
+  new `terrain:enabled` or `terrain:disabled`. Visible changes:
+  `terrain_control:toggled` for a click on a map whose DEM source is not
+  there yet now comes once the source is, and the second `toggled` of a
+  click whose change failed is gone; a page with both components now shows
+  the terrain the control asks for (no terrain while it is off), where the
+  two used to overwrite each other.
 
 ## [0.2.1] - 2026-11-26
 
@@ -751,6 +776,7 @@ First public release.
 [#16]: https://github.com/CountlinkX-Solutions/maplibrex/issues/16
 [#17]: https://github.com/CountlinkX-Solutions/maplibrex/issues/17
 [#18]: https://github.com/CountlinkX-Solutions/maplibrex/issues/18
+[#19]: https://github.com/CountlinkX-Solutions/maplibrex/issues/19
 [#20]: https://github.com/CountlinkX-Solutions/maplibrex/issues/20
 [#22]: https://github.com/CountlinkX-Solutions/maplibrex/issues/22
 [#23]: https://github.com/CountlinkX-Solutions/maplibrex/issues/23

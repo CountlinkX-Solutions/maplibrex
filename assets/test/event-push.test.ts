@@ -250,10 +250,10 @@ function terrainControlScenario(): Scenario {
       button.click();
       return m;
     },
+    // A click whose change MapLibre refuses pushes no toggled (#19).
     pushes: [
       ['terrain_control:toggled', { enabled: true, source_id: 'dem', exaggeration: 1.5 }],
-      ['terrain_control:error', { error: 'Terrain failed' }],
-      ['terrain_control:toggled', { enabled: false, source_id: 'dem', exaggeration: 1.5 }]
+      ['terrain_control:error', { error: 'Terrain failed' }]
     ]
   };
 }
