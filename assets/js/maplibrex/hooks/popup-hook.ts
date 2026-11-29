@@ -3,11 +3,15 @@
  *
  * Keeps a MapLibre popup for a `<.popup>`. Its content is the component's
  * slot (the element's `[data-popup-content]` child), and everything else
- * comes from the element's `data-config`.
+ * comes from the element's `data-config`. The popup shows the slot's own
+ * elements, moved into it while it is on the page, so LiveView keeps
+ * patching them and each exists once in the document (#66; see
+ * core/popup-content.ts): the hook brings the slot home in `beforeUpdate`
+ * and shows it again in `updated`.
  *
  * The popup follows the config after mount (#37):
- * - `lngLat`, the slot content, `maxWidth` and `offset` are applied to the
- *   popup in place;
+ * - `lngLat`, `maxWidth` and `offset` are applied to the popup in place,
+ *   and the slot content is what LiveView patched;
  * - `anchor`, `closeButton`, `closeOnClick`, `closeOnMove` and `className`
  *   are options MapLibre reads only when a popup is created or added to the
  *   map, so a change to one of them replaces the popup with a new one, with
@@ -52,13 +56,14 @@ import { MapManager } from '../core/map-manager';
 import { isEqual } from '../core/managed-item';
 import { logger } from '../core/logger';
 import { given } from '../core/options';
+import { PopupContent } from '../core/popup-content';
 import { push } from '../core/push';
 
 interface PopupHookState {
   config: PopupConfig;
   popup: maplibregl.Popup;
-  /** The HTML the popup was last given, from the slot. */
-  content: string;
+  /** The slot, and where it is shown. */
+  content: PopupContent;
   /** The map, once it is registered. */
   map?: maplibregl.Map;
   /** Where the popup is, from `lngLat` or a command; none until it is given one (#65). */
@@ -94,9 +99,9 @@ function popupOptions(config: PopupConfig): maplibregl.PopupOptions {
   return { ...lastingOptions(config), ...given({ maxWidth: config.maxWidth || '240px', offset: config.offset }) };
 }
 
-function createPopup(config: PopupConfig, content: string, lngLat?: [number, number]): maplibregl.Popup {
+function createPopup(config: PopupConfig, content: PopupContent, lngLat?: [number, number]): maplibregl.Popup {
   const popup = new maplibregl.Popup(popupOptions(config));
-  popup.setHTML(content);
+  popup.setDOMContent(content.body);
   if (lngLat) popup.setLngLat(lngLat);
   return popup;
 }
@@ -106,16 +111,20 @@ function readConfig(el: HTMLElement): PopupConfig | undefined {
   return config ? JSON.parse(config) : undefined;
 }
 
-function readContent(el: HTMLElement): string | undefined {
-  return el.querySelector<HTMLElement>('[data-popup-content]')?.innerHTML;
+function readSlot(el: HTMLElement): HTMLElement | null {
+  return el.querySelector<HTMLElement>(':scope > [data-popup-content]');
 }
 
 /** Push `popup:opened` and `popup:closed` for `popup`, unless the hook is quiet; returns a function that stops. */
 function listen(hook: HookContext, state: PopupHookState, popup: maplibregl.Popup): () => void {
+  // The content's own elements move it as the popup opens and closes;
+  // `place` here only matters where custom elements are not available.
   const opened = () => {
+    state.content.place();
     if (!state.quiet) push(hook, 'popup:opened', { popupId: state.config.id, lngLat: popup.getLngLat()?.toArray() });
   };
   const closed = () => {
+    state.content.place();
     if (!state.quiet) push(hook, 'popup:closed', { popupId: state.config.id });
   };
   popup.on('open', opened);
@@ -168,6 +177,7 @@ function rebuild(hook: HookContext, state: PopupHookState): void {
   const open = isOpen(state);
   state.detach();
   old.remove();
+  state.content.place();
 
   state.popup = createPopup(state.config, state.content, state.lngLat);
   state.detach = listen(hook, state, state.popup);
@@ -205,12 +215,13 @@ export const PopupHook: LiveViewHook = {
         return;
       }
 
-      const content = readContent(el);
-      if (content === undefined) {
+      const slot = readSlot(el);
+      if (!slot) {
         console.error(`[MaplibreX] No content element found for popup "${config.id}"`);
         return;
       }
 
+      const content = new PopupContent(el, slot);
       const popup = createPopup(config, content, config.lngLat);
       const state: PopupHookState = {
         config,
@@ -253,24 +264,27 @@ export const PopupHook: LiveViewHook = {
     }
   },
 
+  // LiveView is about to patch the element: the slot must be where it rendered it (#66).
+  beforeUpdate(this: PopupHookContext) {
+    this._maplibrex_popup?.content.hold();
+  },
+
   updated(this: PopupHookContext) {
     const state = this._maplibrex_popup;
     if (!state) return;
 
     try {
+      // Show the patched slot again before the popup opens or is rebuilt, so
+      // that MapLibre measures it and focuses into it as it does on open.
+      state.content.release();
       const next = readConfig(this.el);
       if (!next) return;
       const previous = state.config;
       state.config = next;
 
-      const content = readContent(this.el);
-      const newContent = content !== undefined && content !== state.content;
-      if (content !== undefined) state.content = content;
-
       if (!isEqual(lastingOptions(next), lastingOptions(previous))) {
         rebuild(this, state);
       } else {
-        if (newContent) state.popup.setHTML(state.content);
         if (next.maxWidth !== previous.maxWidth) state.popup.setMaxWidth(next.maxWidth || '240px');
         if (!isEqual(next.offset, previous.offset)) state.popup.setOffset(next.offset ?? undefined);
       }
@@ -282,6 +296,9 @@ export const PopupHook: LiveViewHook = {
         else state.lngLat = undefined;
       }
       if (moved || next.open !== previous.open) setOpen(state, next.open !== false);
+      // MapLibre places a popup for its size (the anchor it picks), which
+      // the patched content may have changed; setOffset with its offset only does that.
+      if (state.content.shown) state.popup.setOffset(state.popup.options.offset);
     } catch (error) {
       console.error('[MaplibreX] Error updating popup:', error);
     }
@@ -298,6 +315,7 @@ export const PopupHook: LiveViewHook = {
       state.stopCommands();
       state.detach();
       state.popup.remove();
+      state.content.dispose();
       logger.debug(`[MaplibreX] Popup "${state.config.id}" destroyed`);
     } catch (error) {
       console.error('[MaplibreX] Error destroying popup:', error);

@@ -3,9 +3,10 @@ defmodule MaplibreX.Components.Popup do
   Popup component for displaying information on MapLibre maps.
 
   Popups are independent overlays positioned at specific coordinates. Their
-  content is the component's slot, plain text or HTML. For a popup that a
-  click on a marker opens, see the `popup_text` and `popup_html` attributes
-  of `MaplibreX.Components.Marker.marker/1`.
+  content is the component's slot: text, HTML, other components, LiveView
+  bindings (see Content). For a popup that a click on a marker opens, see
+  the `popup_text` and `popup_html` attributes of
+  `MaplibreX.Components.Marker.marker/1`.
 
   ## Examples
 
@@ -90,7 +91,38 @@ defmodule MaplibreX.Components.Popup do
 
   ## Slots
 
-  * `inner_block` (required) - The content to display in the popup
+  * `inner_block` (required) - The content to display in the popup (see
+    Content)
+
+  ## Content
+
+  The slot is the popup's content, and it exists once in the page: while
+  the popup is open, the elements LiveView rendered in the slot are shown
+  in the MapLibre popup, moved there rather than copied, and they go back
+  into the component's element when it closes. So ids inside are unique, a
+  `<label for>` finds its input, and `phx-click`, forms (`phx-change`,
+  `phx-submit`), `phx-hook` elements and `Phoenix.LiveView.JS` commands
+  aimed at them work, and keep working through re-renders: LiveView patches
+  the content where it is, open or closed. An input being typed in keeps
+  its focus when the popup re-renders.
+
+      <.popup id="place" map_id="map" lng_lat={@place.lng_lat}>
+        <h3>{@place.name}</h3>
+        <button id="place-save" phx-click="save" phx-value-id={@place.id}>Save</button>
+      </.popup>
+
+  The popup shows it inside the map's element, in MapLibre's
+  `.maplibregl-popup-content`, wrapped in a `<maplibrex-popup-body>`
+  element and the component's `[data-popup-content]` element, both
+  `display: contents`, so the popup lays out the slot's children as its
+  own. `Phoenix.LiveViewTest` runs no JavaScript and finds the content where
+  the component renders it, so `element/3` and `render_click/1` reach it as
+  before.
+
+  In a LiveComponent, a binding without `phx-target` goes to the closest
+  component around the element where the popup shows it, inside the map's
+  element: give bindings in the popup `phx-target={@myself}` unless the map
+  is in the same component.
 
   ## Events
 
@@ -220,7 +252,7 @@ defmodule MaplibreX.Components.Popup do
       style="display: none;"
       {@rest}
     >
-      <div id={"#{@id}-content"} data-popup-content>
+      <div id={"#{@id}-content"} data-popup-content style="display: contents;">
         <%= render_slot(@inner_block) %>
       </div>
     </div>

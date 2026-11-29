@@ -15,8 +15,12 @@ export interface MountedHook {
   serverHandlers: Map<string, HookEventHandler[]>;
   /** Simulate `push_event` from the server. */
   pushFromServer(event: string, payload: any): void;
-  /** Re-render the element with a new config and run `updated()`. */
-  update(config: Record<string, unknown>): void;
+  /**
+   * Re-render the element with a new config, as LiveView patches it: run
+   * `beforeUpdate()`, give the element its new `data-config` and let
+   * `patch` change what is inside it, then run `updated()`.
+   */
+  update(config: Record<string, unknown>, patch?: (el: HTMLElement) => void): void;
   destroy(): void;
 }
 
@@ -39,6 +43,19 @@ export function registerMap(id = 'map', container?: HTMLElement, options?: FakeM
 export interface LiveViewHarness {
   /** Apply a server re-render: LiveView patches the view to `html`. */
   render(html: string): void;
+  /**
+   * Apply a re-render of the LiveComponent given as `component` only: a
+   * diff with nothing but that component, which LiveView patches on its own,
+   * with the component's element as the root of the patch.
+   */
+  renderComponent(html: string): void;
+  /** Rejoin after a lost connection: the server's new first render, `html`, patched over the page. */
+  rejoin(html: string): void;
+  /**
+   * The events LiveView's own bindings pushed (`phx-click`, `phx-submit`,
+   * `phx-change`, ...), with `bindings: true`: [type, event, value, cid].
+   */
+  events: [string, string, unknown, number | undefined][];
   /** Every event a hook pushed to the server (`pushEvent`), in order, as [event, payload]. */
   pushes: [string, unknown][];
   /** Deliver the server's answers to the pushes so far, in order (see `server`). */
@@ -64,6 +81,41 @@ export interface LiveViewOptions {
    * promise `pushEvent` returned resolves.
    */
   server?: (event: string, payload: any) => string | undefined;
+  /** More hooks, by name, next to MaplibreX's. */
+  hooks?: Record<string, object>;
+  /**
+   * Bind LiveView's page-wide event handling (clicks, forms, keys), as
+   * connecting the LiveSocket does, and record what the bindings push in
+   * `events` instead of sending it. `resetEnvironment` removes the
+   * listeners.
+   */
+  bindings?: boolean;
+  /**
+   * A LiveComponent (cid 1) rendered after `html`: its root element, with
+   * everything in it. `renderComponent` re-renders it alone.
+   */
+  component?: string;
+}
+
+/**
+ * The page-wide listeners LiveSockets bound with `bindings`, which
+ * `resetEnvironment` removes: left on `window`, they would act for the next
+ * test's view, which they find through its root element.
+ */
+const boundListeners: [string, EventListenerOrEventListenerObject, boolean | AddEventListenerOptions | undefined][] = [];
+
+/** `liveSocket.bindTopLevelEvents()`, recording the listeners it adds to `window`. */
+function bindPageEvents(liveSocket: LiveSocket): void {
+  const add = window.addEventListener;
+  window.addEventListener = function (this: Window, type: string, listener: any, options?: any) {
+    boundListeners.push([type, listener, options]);
+    return add.call(this, type, listener, options);
+  } as typeof window.addEventListener;
+  try {
+    (liveSocket as any).bindTopLevelEvents();
+  } finally {
+    window.addEventListener = add;
+  }
 }
 
 /**
@@ -82,7 +134,7 @@ export interface LiveViewOptions {
  */
 export function renderLiveView(
   html: string,
-  { connected = true, realMapHook = false, server }: LiveViewOptions = {}
+  { connected = true, realMapHook = false, server, hooks: extraHooks = {}, bindings = false, component }: LiveViewOptions = {}
 ): LiveViewHarness {
   const root = document.createElement('div');
   root.id = 'phx-test';
@@ -93,9 +145,15 @@ export function renderLiveView(
   const FakeMapHook = {
     mounted(this: { el: HTMLElement }) {
       registerMap(this.el.id, this.el);
+    },
+    // As MapHook does: the map goes with its element.
+    destroyed(this: { el: HTMLElement }) {
+      const map = MapManager.get(this.el.id) as unknown as FakeMap | undefined;
+      MapManager.unregister(this.el.id);
+      map?.remove();
     }
   };
-  const hooks = realMapHook ? MapHooks : { ...MapHooks, MapHook: FakeMapHook };
+  const hooks = { ...(realMapHook ? MapHooks : { ...MapHooks, MapHook: FakeMapHook }), ...extraHooks };
   const liveSocket = new LiveSocket('/live', Socket, { hooks });
   // What joining over the socket would do: create the root view, then apply
   // the server's first render.
@@ -116,12 +174,36 @@ export function renderLiveView(
       });
     };
   }
-  view.onJoin({ rendered: { s: ['', ''], 0: html }, liveview_version: liveSocket.version() });
+  const events: LiveViewHarness['events'] = [];
+  if (bindings) {
+    bindPageEvents(liveSocket);
+    view.isConnected = () => true;
+    // What a binding sends the server, answered at once with no re-render.
+    view.pushWithReply = (_refs: unknown, _event: string, payload: { type: string; event: string; value: unknown; cid?: number }) => {
+      events.push([payload.type, payload.event, payload.value, payload.cid]);
+      return Promise.resolve({ type: 'ok', resp: {}, reply: null, ref: null });
+    };
+  }
+  const rendered = (body: string) =>
+    component === undefined
+      ? { s: ['', ''], 0: body }
+      : { s: ['', '', ''], 0: body, 1: 1, c: { 1: { s: ['', ''], 0: component, r: 1 } } };
+  view.onJoin({ rendered: rendered(html), liveview_version: liveSocket.version() });
 
   return {
     render(next) {
       view.update({ 0: next }, []);
     },
+    renderComponent(next) {
+      view.update({ c: { 1: { 0: next } } }, []);
+    },
+    rejoin(next) {
+      // A rejoin collects the view's forms for recovery with `CSS.escape`, which jsdom lacks.
+      const css = ((globalThis as any).CSS ??= {});
+      css.escape ??= (value: string) => value.replace(/[^\w-]/g, (char) => `\\${char}`);
+      view.onJoin({ rendered: rendered(next), liveview_version: liveSocket.version() });
+    },
+    events,
     pushes,
     answer() {
       answers.splice(0).forEach((send) => send());
@@ -180,8 +262,10 @@ export function mountHook(
     pushFromServer(event, payload) {
       (serverHandlers.get(event) ?? []).forEach((h) => h(payload));
     },
-    update(next) {
+    update(next, patch) {
+      hook.beforeUpdate?.();
       el.dataset.config = JSON.stringify(next);
+      patch?.(el);
       hook.updated?.();
     },
     destroy() {
@@ -193,6 +277,7 @@ export function mountHook(
 
 /** Clean slate between tests. */
 export function resetEnvironment(): void {
+  boundListeners.splice(0).forEach(([type, listener, options]) => window.removeEventListener(type, listener, options));
   MapManager.clear();
   resetMocks();
   document.body.innerHTML = '';
