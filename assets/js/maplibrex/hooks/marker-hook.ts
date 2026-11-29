@@ -66,6 +66,8 @@ function popupOptions(popupConfig: PopupConfig): maplibregl.PopupOptions {
   return given({
     closeButton: popupConfig.closeButton !== false,
     closeOnClick: popupConfig.closeOnClick !== false,
+    // MapLibre moves the focus into the popup as it opens unless told not to (#75).
+    focusAfterOpen: popupConfig.focusAfterOpen !== false,
     maxWidth: popupConfig.maxWidth || '240px',
     offset: popupConfig.offset
   });

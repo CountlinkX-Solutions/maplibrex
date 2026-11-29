@@ -82,6 +82,13 @@ defmodule MaplibreX.Components.Popup do
   * `anchor` - Popup anchor point. One of: `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`, `"auto"`. Defaults to `"auto"`, which, like `nil`, lets MapLibre choose the anchor that keeps the popup in view
   * `offset` - Pixel offset as `[x, y]` or single number for all sides
   * `class_name` - CSS class name for the popup container
+  * `focus_after_open` - Whether the popup moves the keyboard focus to its
+    first focusable element (a link, a button, a field; else the close
+    button) as it opens, MapLibre's `focusAfterOpen`. Defaults to `true`.
+    `false` leaves the focus where it is: for a popup the server opens
+    while the visitor may be typing in a field elsewhere on the page, or
+    one a page control opens, whose next Space or Enter should stay with
+    that control
   * `open` - Whether the popup should be open. Defaults to `true` when `lng_lat` is provided.
     A popup without a position stays closed even with `open={true}`, and the
     browser console warns; it opens once it gets a position
@@ -146,10 +153,11 @@ defmodule MaplibreX.Components.Popup do
   * a new `lng_lat` moves the popup, and new slot content replaces its
     content; `max_width` and `offset` change in place (an `offset` no longer
     given goes back to none);
-  * `anchor`, `close_button`, `close_on_click`, `close_on_move` and
-    `class_name` are read by MapLibre only when a popup is created or
-    opened, so a change to one of them replaces the popup with a new one,
-    with the same content and position, open if the old one was;
+  * `anchor`, `close_button`, `close_on_click`, `close_on_move`,
+    `class_name` and `focus_after_open` are read by MapLibre only when a
+    popup is created or opened, so a change to one of them replaces the
+    popup with a new one, with the same content and position, open if the
+    old one was;
   * the open state is applied when `open` or `lng_lat` changes: the popup
     opens if `open` is not `false` and it has a position, and closes
     otherwise. A popup the user closed stays closed through re-renders that
@@ -210,6 +218,7 @@ defmodule MaplibreX.Components.Popup do
   attr :anchor, :string, default: "auto"
   attr :offset, :any, default: nil
   attr :class_name, :string, default: nil
+  attr :focus_after_open, :boolean, default: true
   attr :open, :boolean, default: nil
   attr :rest, :global
   attr :events, :list, default: nil
@@ -234,6 +243,7 @@ defmodule MaplibreX.Components.Popup do
         closeButton: assigns.close_button,
         closeOnClick: assigns.close_on_click,
         closeOnMove: assigns.close_on_move,
+        focusAfterOpen: assigns.focus_after_open,
         anchor: assigns.anchor,
         open: open
       }

@@ -62,6 +62,11 @@ defmodule MaplibreX.Components.Marker do
     It is inserted as is, so sanitise anything that comes from users. For
     popup content written in HEEx, render a `<.popup>` at the marker's
     position instead
+  * `popup_focus_after_open` - Whether that popup moves the keyboard focus
+    to its first focusable element (its close button, or a link or button
+    in `popup_html`) as it opens, MapLibre's `focusAfterOpen`. Defaults to
+    `true`; `false` leaves the focus where it is. A change rebuilds the
+    popup, open if it was
   * `events` - List of the events to push to the LiveView, e.g.
     `["marker:drag_end"]`. Optional: without it, every event listed under Events
     is pushed
@@ -109,32 +114,16 @@ defmodule MaplibreX.Components.Marker do
 
   attr :popup_text, :string, default: nil
   attr :popup_html, :string, default: nil
+  attr :popup_focus_after_open, :boolean, default: true
   attr :events, :list, default: nil
 
   def marker(assigns) do
     # A popup only for text or HTML that is given and not empty (#36)
     popup_config =
       cond do
-        present?(assigns.popup_text) ->
-          %{
-            id: "#{assigns.id}-popup",
-            text: assigns.popup_text,
-            closeButton: true,
-            closeOnClick: true,
-            maxWidth: "240px"
-          }
-
-        present?(assigns.popup_html) ->
-          %{
-            id: "#{assigns.id}-popup",
-            html: assigns.popup_html,
-            closeButton: true,
-            closeOnClick: true,
-            maxWidth: "240px"
-          }
-
-        true ->
-          nil
+        present?(assigns.popup_text) -> popup_config(assigns, :text, assigns.popup_text)
+        present?(assigns.popup_html) -> popup_config(assigns, :html, assigns.popup_html)
+        true -> nil
       end
 
     # Build marker configuration
@@ -172,4 +161,16 @@ defmodule MaplibreX.Components.Marker do
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
   defp present?(value), do: value not in [nil, false, ""]
+
+  # The marker's popup, with `content` as its `text` or `html`.
+  defp popup_config(assigns, content_key, content) do
+    %{
+      :id => "#{assigns.id}-popup",
+      content_key => content,
+      :closeButton => true,
+      :closeOnClick => true,
+      :focusAfterOpen => assigns.popup_focus_after_open,
+      :maxWidth => "240px"
+    }
+  end
 end
