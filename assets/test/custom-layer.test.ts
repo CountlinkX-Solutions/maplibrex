@@ -213,6 +213,19 @@ describe('a custom layer follows its data-config after mount (#34)', () => {
     expect(drawnUniforms(map)).toMatchObject({ u_speed: 2, u_point_size: 3 });
   });
 
+  it('ignores an update_uniforms_<id> push without uniforms, as it always has, and warns about uniforms that are not a map', () => {
+    const map = mapWithBasemap();
+    const m = mountHook(CustomLayerHook, configFor());
+
+    m.pushFromServer(`update_uniforms_${ID}`, {});
+    m.pushFromServer(`update_uniforms_${ID}`, { uniforms: null });
+    expect(warn).not.toHaveBeenCalled();
+    m.pushFromServer(`update_uniforms_${ID}`, { uniforms: [1, 2] });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(drawnUniforms(map)).toMatchObject({ u_speed: 1, u_point_size: 3 });
+  });
+
   it('animates while its uniforms have u_time: the map repaints every frame and u_time is the time since mount', () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(10_000);
     const map = mapWithBasemap();
