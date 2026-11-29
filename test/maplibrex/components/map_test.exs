@@ -108,8 +108,11 @@ defmodule MaplibreX.Components.MapTest do
     test "a map without debug, or with debug false, sends no debug key" do
       assigns = %{}
 
-      refute Map.has_key?(config_of(rendered_to_string(~H"<.map id='m' />")), "debug")
-      refute Map.has_key?(config_of(rendered_to_string(~H"<.map id='m' debug={false} />")), "debug")
+      without = config_of(rendered_to_string(~H"<.map id='m' />"))
+      off = config_of(rendered_to_string(~H"<.map id='m' debug={false} />"))
+
+      refute Map.has_key?(without, "debug")
+      refute Map.has_key?(off, "debug")
     end
   end
 
