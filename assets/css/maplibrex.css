@@ -54,9 +54,16 @@
   color: #333;
 }
 
-/* Control styles */
+/*
+ * Control styles
+ *
+ * A control's corners are rounded with `--maplibrex-control-radius`
+ * (default: 8px; MapLibre's own is 4px), set on `:root`, a wrapper or the
+ * map element. The buttons at its ends take the corners on their side; see
+ * below.
+ */
 .maplibregl-ctrl-group {
-  border-radius: 8px;
+  border-radius: var(--maplibrex-control-radius, 8px);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
@@ -93,16 +100,45 @@
   border-left: 1px solid #ddd;
 }
 
-.maplibregl-ctrl-group .maplibrex-control-group-horizontal > button:focus:first-child {
-  border-radius: 4px 0 0 4px;
+/*
+ * The buttons at the ends of a control take its rounded corners on their
+ * side, and a control's only button all four, so that a background (active,
+ * hovered, pressed) and the focus ring stay inside the control's corners,
+ * which do not clip them. MapLibre rounds a button only while it has the
+ * focus, with its own 4px, and only among sibling buttons, which a
+ * `<.control_button>` in a `<.control_group>` has none of: it sits alone
+ * in its component's element. These rules are as specific as MapLibre's
+ * focus rules or more, and come after them, so they hold with the focus
+ * too. The buttons of MapLibre's controls and of a `<.control_button>` on
+ * its own are stacked; those of a `<.control_group>` follow its
+ * `orientation`. The buttons in between stay square.
+ */
+.maplibregl-ctrl-group > button:only-child,
+.maplibregl-ctrl-group > .maplibrex-control-group > button:only-child,
+.maplibregl-ctrl-group > .maplibrex-control-group > .maplibrex-control-button:only-child > button {
+  border-radius: var(--maplibrex-control-radius, 8px);
 }
 
-.maplibregl-ctrl-group .maplibrex-control-group-horizontal > button:focus:last-child {
-  border-radius: 0 4px 4px 0;
+.maplibregl-ctrl-group > button:first-child:not(:only-child),
+.maplibregl-ctrl-group > .maplibrex-control-group-vertical > button:first-child:not(:only-child),
+.maplibregl-ctrl-group > .maplibrex-control-group-vertical > .maplibrex-control-button:first-child:not(:only-child) > button {
+  border-radius: var(--maplibrex-control-radius, 8px) var(--maplibrex-control-radius, 8px) 0 0;
 }
 
-.maplibregl-ctrl-group .maplibrex-control-group-horizontal > button:focus:only-child {
-  border-radius: inherit;
+.maplibregl-ctrl-group > button:last-child:not(:only-child),
+.maplibregl-ctrl-group > .maplibrex-control-group-vertical > button:last-child:not(:only-child),
+.maplibregl-ctrl-group > .maplibrex-control-group-vertical > .maplibrex-control-button:last-child:not(:only-child) > button {
+  border-radius: 0 0 var(--maplibrex-control-radius, 8px) var(--maplibrex-control-radius, 8px);
+}
+
+.maplibregl-ctrl-group > .maplibrex-control-group-horizontal > button:first-child:not(:only-child),
+.maplibregl-ctrl-group > .maplibrex-control-group-horizontal > .maplibrex-control-button:first-child:not(:only-child) > button {
+  border-radius: var(--maplibrex-control-radius, 8px) 0 0 var(--maplibrex-control-radius, 8px);
+}
+
+.maplibregl-ctrl-group > .maplibrex-control-group-horizontal > button:last-child:not(:only-child),
+.maplibregl-ctrl-group > .maplibrex-control-group-horizontal > .maplibrex-control-button:last-child:not(:only-child) > button {
+  border-radius: 0 var(--maplibrex-control-radius, 8px) var(--maplibrex-control-radius, 8px) 0;
 }
 
 @media (forced-colors: active) {

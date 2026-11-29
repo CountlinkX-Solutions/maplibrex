@@ -104,7 +104,9 @@ defmodule MaplibreX.Components.ControlGroup do
     A new value moves the group to that corner
   * `orientation` - Layout orientation: `"vertical"` or `"horizontal"`. Defaults to `"vertical"`.
     With `maplibrex.css`, a horizontal group lays its buttons out in a row,
-    separated on the left. A new value applies at once
+    separated on the left, and the buttons at the ends of the group take its
+    rounded corners on their side (`--maplibrex-control-radius` sets them).
+    A new value applies at once
   * `class` - Additional CSS classes to apply to the control group container
     (and to the element that holds the slot). A new value applies to both at
     once

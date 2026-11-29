@@ -9,7 +9,10 @@
  * - a horizontal `control_group` lays its buttons out in a row, with the
  *   separator on the left, and an active `control_button` looks active
  *   (#39), also hovered or pressed, where MapLibre's own hover and press
- *   rules are more specific than the active one.
+ *   rules are more specific than the active one;
+ * - the buttons at the ends of a control, and a control's only button,
+ *   have the control's rounded corners on their side, focused or not, so
+ *   that a background or the focus ring stays inside them.
  *
  * jsdom's `getComputedStyle` ignores specificity and cannot hover, so what
  * depends on either is checked with `cascaded()` (css-cascade.ts).
@@ -31,6 +34,9 @@ const MAPLIBRE = `
 .maplibregl-ctrl-group button + button { border-top: 1px solid #ddd; }
 @media (hover:hover){.maplibregl-ctrl button:not(:disabled):hover{background-color:rgba(0,0,0,.05)}}
 .maplibregl-ctrl button:not(:disabled):active{background-color:rgba(0,0,0,.05)}
+.maplibregl-ctrl-group button:focus:first-child{border-radius:4px 4px 0 0}
+.maplibregl-ctrl-group button:focus:last-child{border-radius:0 0 4px 4px}
+.maplibregl-ctrl-group button:focus:only-child{border-radius:inherit}
 `;
 
 /** The stylesheets of a page that imports both, in the documented order. */
@@ -134,6 +140,15 @@ describe('the cascade of css-cascade.ts', () => {
     expect(button.hasAttribute('data-cascade-hover')).toBe(false);
     document.body.innerHTML = '';
   });
+
+  it('gives inherit the value of the parent', () => {
+    document.body.innerHTML = '<div id="d"><button id="b"></button></div>';
+    const button = document.getElementById('b')!;
+
+    expect(cascaded(button, 'border-radius', { sheets: ['div { border-radius: 3px } button { border-radius: inherit }'] })).toBe('3px');
+    expect(cascaded(button, 'border-radius', { sheets: ['button { border-radius: inherit }'] })).toBeUndefined();
+    document.body.innerHTML = '';
+  });
 });
 
 describe('maplibrex.css: an active control button, hovered or pressed (#39)', () => {
@@ -183,5 +198,90 @@ describe('maplibrex.css: an active control button, hovered or pressed (#39)', ()
     expect(background('b-button', { media: forced })?.toLowerCase()).toBe('highlight');
     expect(background('b-button', { hovered: true, media: forced })?.toLowerCase()).toBe('highlight');
     expect(background('b-button', { pressed: true, media: forced })?.toLowerCase()).toBe('highlight');
+  });
+});
+
+describe('maplibrex.css: the corners of the buttons at the ends of a control', () => {
+  /** The four corners `value`, a border-radius shorthand, gives, from the top left; square without one. */
+  function corners(value: string | undefined): string[] {
+    const parts = (value ?? '0').match(/var\([^)]*\)|\S+/g) ?? ['0'];
+    const [tl, tr = tl, br = tl, bl = tr] = parts;
+    return [tl, tr, br, bl].map((corner) => (corner === '0px' ? '0' : corner));
+  }
+
+  /** The corners of the button `id`, as it is and with the focus. */
+  function both(id: string): [string[], string[]] {
+    const button = document.getElementById(id) as HTMLButtonElement;
+    const unfocused = corners(cascaded(button, 'border-radius', { sheets: SHEETS }));
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    const focused = corners(cascaded(button, 'border-radius', { sheets: SHEETS }));
+    button.blur();
+    return [unfocused, focused];
+  }
+
+  /** A control's container on the map, with `inner` in it, and its corner radius. */
+  function control(inner: string): string {
+    const container = document.createElement('div');
+    container.id = 'ctrl';
+    container.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+    container.innerHTML = inner;
+    document.body.appendChild(container);
+    return cascaded(container, 'border-radius', { sheets: SHEETS })!;
+  }
+
+  const radiusOf = (element: HTMLElement) => cascaded(element, 'border-radius', { sheets: SHEETS })!;
+  const square = ['0', '0', '0', '0'];
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('gives a control\'s only button all four corners: a control_button on its own, the terrain control', () => {
+    const r = control('<button id="only" type="button" class="maplibregl-ctrl-icon maplibregl-ctrl-active">x</button>');
+
+    expect(both('only')).toEqual([[r, r, r, r], [r, r, r, r]]);
+  });
+
+  it('gives the first of stacked buttons the top corners and the last the bottom ones: MapLibre\'s controls', () => {
+    const r = control(['in', 'out', 'compass'].map((id) => `<button id="${id}" type="button"></button>`).join(''));
+
+    expect(both('in')).toEqual([[r, r, '0', '0'], [r, r, '0', '0']]);
+    expect(both('out')).toEqual([square, square]);
+    expect(both('compass')).toEqual([['0', '0', r, r], ['0', '0', r, r]]);
+  });
+
+  it('does the same for the control_button components of a vertical control_group', () => {
+    const content = group('vertical', nested('a') + nested('b') + nested('c'));
+    const r = radiusOf(content.parentElement!);
+
+    expect(both('a-button')).toEqual([[r, r, '0', '0'], [r, r, '0', '0']]);
+    expect(both('b-button')).toEqual([square, square]);
+    expect(both('c-button')).toEqual([['0', '0', r, r], ['0', '0', r, r]]);
+  });
+
+  it('gives the first button of a horizontal control_group the left corners and the last the right ones', () => {
+    const content = group('horizontal', nested('a') + nested('b') + '<button id="c-button" type="button">c</button>');
+    const r = radiusOf(content.parentElement!);
+
+    expect(both('a-button')).toEqual([[r, '0', '0', r], [r, '0', '0', r]]);
+    expect(both('b-button')).toEqual([square, square]);
+    expect(both('c-button')).toEqual([['0', r, r, '0'], ['0', r, r, '0']]);
+  });
+
+  it('gives the only button of a control_group, nested or not, all four corners', () => {
+    const vertical = group('vertical', nested('a'));
+    const r = radiusOf(vertical.parentElement!);
+    expect(both('a-button')).toEqual([[r, r, r, r], [r, r, r, r]]);
+
+    document.body.innerHTML = '';
+    group('horizontal', '<button id="raw" type="button">raw</button>');
+    expect(both('raw')).toEqual([[r, r, r, r], [r, r, r, r]]);
+  });
+
+  it('rounds the control and its corner buttons with --maplibrex-control-radius', () => {
+    const r = control('<button id="only" type="button">x</button>');
+
+    expect(r).toContain('var(--maplibrex-control-radius');
   });
 });
