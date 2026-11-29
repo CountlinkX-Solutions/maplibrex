@@ -24,7 +24,8 @@ import {
   TerrainHook
 } from '../js/maplibrex/hooks';
 import type { FakeMap, StyleSpec } from './mocks/maplibre-gl';
-import { type MountedHook, mountHook, renderLiveView, resetEnvironment } from './helpers';
+import { afterStyleChange, changeStyle, followStyleChanges } from '../js/maplibrex/core/style-change';
+import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
 
 const LIGHT_URL = 'https://tiles.example.com/light.json';
 const DARK_URL = 'https://tiles.example.com/dark.json';
@@ -463,5 +464,48 @@ describe('in a LiveView, which runs the hooks’ updated() in document order (#5
     expect(fake.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
     expect(lv.pushes.filter(([event]) => event === 'layer:added')).toHaveLength(1);
     expect(error).not.toHaveBeenCalled();
+  });
+});
+
+describe('followStyleChanges()', () => {
+  it('tells every follower of a map of each style change, in the order they started following', () => {
+    const map = registerMap('map');
+    const told: string[] = [];
+    followStyleChanges(map as never, () => told.push('first'));
+    const stop = followStyleChanges(map as never, () => told.push('second'));
+    followStyleChanges(map as never, () => told.push('third'));
+
+    changeStyle(map as never, LIGHT);
+    stop();
+    changeStyle(map as never, DARK);
+
+    expect(told).toEqual(['first', 'second', 'third', 'first', 'third']);
+  });
+
+  it('tells a follower while the change is in progress, also one the map diffs in at once, so that it can wait for it', () => {
+    const map = registerMap('map');
+    const happened: string[] = [];
+    followStyleChanges(map as never, () => {
+      const waiting = afterStyleChange(map as never, () => happened.push('settled'), false);
+      happened.push(waiting ? 'told, waiting' : 'told, settled already');
+    });
+
+    changeStyle(map as never, LIGHT);
+
+    expect(happened).toEqual(['told, waiting', 'settled']);
+  });
+
+  it('a follower that throws is logged and the others are still told', () => {
+    const map = registerMap('map');
+    const told: string[] = [];
+    followStyleChanges(map as never, () => {
+      throw new Error('boom');
+    });
+    followStyleChanges(map as never, () => told.push('second'));
+
+    changeStyle(map as never, LIGHT);
+
+    expect(told).toEqual(['second']);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('style change'), expect.any(Error));
   });
 });

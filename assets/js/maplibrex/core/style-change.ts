@@ -44,9 +44,14 @@
  * progress; if the map hook does not make it in that patch, they go ahead at
  * the end of the task.
  *
- * The map hook also follows every change it makes (`followStyleChanges`),
- * whichever of its paths makes it: the map's projection goes back on each
- * new style (#68).
+ * What has to follow every style change the map hook makes, whichever of
+ * its paths makes it, follows it with `followStyleChanges`: the map's
+ * projection goes back on each new style (#68), and a custom layer, which a
+ * style diff does not see and leaves under the new style's layers, goes back
+ * to its place (#27). Followers are told while the change is in progress,
+ * also one the map diffs in at once, so that what they wait for with
+ * `afterStyleChange` comes once it has settled, after the items the change
+ * itself held back.
  */
 
 import type { Map, StyleSpecification } from 'maplibre-gl';
@@ -75,13 +80,13 @@ const changes = new WeakMap<Map, StyleChange>();
 /** Whether the map hook is about to change each map's style; see `announceStyleChanges`. */
 const announcers = new WeakMap<Map, () => boolean>();
 
-/** What follows each style change on each map; see `followStyleChanges`. */
-const followers = new WeakMap<Map, () => void>();
+/** What follows each style change on each map, in the order it started to; see `followStyleChanges`. */
+const followers = new WeakMap<Map, Set<() => void>>();
 
 /**
  * Change the style of `map` to `style` with `map.setStyle(style)`, and hold
- * managed items back until the change has settled. The map's follower, if
- * any, is told once the change has begun.
+ * managed items back until the change has settled. The map's followers are
+ * told once the change has begun, before it settles.
  */
 export function changeStyle(map: Map, style: StyleSpecification | string): void {
   const change = changes.get(map) ?? { waiters: new Set<Waiter>(), begun: false };
@@ -98,26 +103,47 @@ export function changeStyle(map: Map, style: StyleSpecification | string): void 
     throw error;
   }
 
+  // Still in progress, even when it is about to settle at once: see the module comment.
+  tellFollowers(map);
   // A style object is diffed in at once, unless MapLibre rebuilds the style.
   if (typeof style !== 'string' && isStyleReady(map)) {
     settle(map, change);
   } else {
     watch(map, change);
   }
-  followers.get(map)?.();
 }
 
 /**
  * Call `follower` after each `changeStyle()` on `map`, once the change has
- * begun: settled already, or in progress, so that `afterStyleChange` can
- * wait for it. One follower per map, the last one given; the returned
- * function removes it.
+ * begun and before it settles, so that `afterStyleChange` waits for it. A
+ * map has any number of followers, told in the order they started to
+ * follow; one that throws is logged and does not stop the others. The
+ * returned function stops `follower`.
  */
 export function followStyleChanges(map: Map, follower: () => void): () => void {
-  followers.set(map, follower);
+  let following = followers.get(map);
+  if (!following) {
+    following = new Set();
+    followers.set(map, following);
+  }
+  // A function of its own, so that one follower given twice is stopped once per call.
+  const entry = () => follower();
+  following.add(entry);
+  const set = following;
   return () => {
-    if (followers.get(map) === follower) followers.delete(map);
+    set.delete(entry);
   };
+}
+
+function tellFollowers(map: Map): void {
+  // Iterated live: a follower stopped by an earlier one is skipped.
+  for (const follower of followers.get(map) ?? []) {
+    try {
+      follower();
+    } catch (error) {
+      console.error('[MaplibreX] Error following a style change:', error);
+    }
+  }
 }
 
 /**
