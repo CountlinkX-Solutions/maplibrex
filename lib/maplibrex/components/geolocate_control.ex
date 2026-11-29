@@ -76,16 +76,36 @@ defmodule MaplibreX.Components.GeolocateControl do
 
   ## Attributes
 
+  After mount, the control follows a change to any of these attributes
+  except `id` and `map_id`, which are read when it mounts only; each entry
+  says what a change does.
+
   * `id` (required) - Unique identifier for the control
   * `map_id` (required) - ID of the map to attach to
-  * `position` - Position of the control. One of: `#{inspect(@valid_positions)}`. Defaults to `"top-right"`
-  * `track_user_location` - If true, the control will actively track user's location. Defaults to `false`
-  * `show_accuracy_circle` - Show a circle representing location accuracy. Defaults to `true`
-  * `show_user_heading` - Show user's heading/direction as they move. Defaults to `true`
-  * `fit_bounds_options` - Options for fitting map bounds when location is found. Map with keys like `maxZoom`, `padding`
+  * `position` - Position of the control. One of: `#{inspect(@valid_positions)}`. Defaults to `"top-right"`.
+    A new value moves the control to that corner, still tracking if it was
+  * `track_user_location` - If true, the control will actively track user's location. Defaults to `false`.
+    MapLibre reads it only when it creates the control, so a new value
+    replaces the control with a new one, in the same place. A control that
+    was following the user goes on following: its replacement starts
+    tracking as soon as MapLibre has set it up, with no event for the swap;
+    one that stops tracking because `track_user_location` became `false`
+    pushes `geolocate:tracking_stopped`
+  * `show_accuracy_circle` - Show a circle representing location accuracy. Defaults to `true`.
+    A new value replaces the control, as `track_user_location` does
+  * `show_user_heading` - Show user's heading/direction as they move. Defaults to `true`.
+    A new value replaces the control, as `track_user_location` does
+  * `fit_bounds_options` - Options for fitting map bounds when location is found. Map with keys like `maxZoom`, `padding`.
+    A new value applies to the next location found
   * `events` - List of the events to push to the LiveView, e.g.
     `["geolocate:location_found"]`. Optional: without it, every event listed under Events
-    is pushed
+    is pushed. A new list applies to the next event
+
+  The control appears once its map is on the page, whether the map is
+  rendered before or after it, and comes back on a map rendered again with
+  the same id. Several controls in one corner are stacked in the order they
+  come in the template, the first nearest the corner, also after one of
+  them changes or moves. A map style change leaves the control alone.
 
   ## Events
 

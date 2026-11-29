@@ -92,10 +92,23 @@ defmodule MaplibreX.Components.Control do
 
   ## Attributes
 
+  After mount, the control follows a change to any of these attributes
+  except `id` and `map_id`, which are read when it mounts only; each entry
+  says what a change does.
+
   * `id` (required) - Unique identifier for the control
   * `map_id` (required) - ID of the map to add the control to
-  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`
-  * `class` - Additional CSS classes to apply to the control container
+  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`.
+    A new value moves the control to that corner
+  * `class` - Additional CSS classes to apply to the control container (and
+    to the element that holds the slot). A new value applies to both at once
+
+  The control appears once its map is on the page, whether the map is
+  rendered before or after it, and comes back on a map rendered again with
+  the same id: while it is not on a map, its content stays hidden in the
+  component's element. Several controls in one corner are stacked in the
+  order they come in the template, the first nearest the corner, also after
+  one of them moves. A map style change leaves the control alone.
 
   ## Slots
 

@@ -59,13 +59,29 @@ defmodule MaplibreX.Components.FullscreenControl do
 
   ## Attributes
 
+  After mount, the control follows a change to any of these attributes
+  except `id` and `map_id`, which are read when it mounts only; each entry
+  says what a change does.
+
   * `id` (required) - Unique identifier for the control
   * `map_id` (required) - ID of the map to add the control to
-  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`
-  * `container_id` - ID of the HTML element to make fullscreen. If not provided, defaults to the map container
+  * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`.
+    A new value moves the control to that corner
+  * `container_id` - ID of the HTML element to make fullscreen. If not provided, defaults to the map container.
+    The element has to be on the page when the control is created. MapLibre
+    takes it only when it creates the control, so a new value replaces the
+    control with a new one, in the same place. A page in fullscreen through
+    the control it replaces stays in fullscreen, and leaving it pushes no
+    `fullscreen:exited`
   * `events` - List of the events to push to the LiveView, e.g.
     `["fullscreen:entered"]`. Optional: without it, every event listed under Events
-    is pushed
+    is pushed. A new list applies to the next event
+
+  The control appears once its map is on the page, whether the map is
+  rendered before or after it, and comes back on a map rendered again with
+  the same id. Several controls in one corner are stacked in the order they
+  come in the template, the first nearest the corner, also after one of
+  them changes or moves. A map style change leaves the control alone.
 
   ## Slots
 

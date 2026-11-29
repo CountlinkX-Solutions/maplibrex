@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import * as entry from '../js/maplibrex';
 
-const CONTROL_HOOKS = ['ControlHook', 'ControlButtonHook', 'ControlGroupHook', 'ZoomRangeHook'];
+const CONTROL_HOOKS = [
+  'NavigationControlHook',
+  'ScaleControlHook',
+  'FullscreenControlHook',
+  'GeolocateControlHook',
+  'AttributionControlHook',
+  'TerrainControlHook',
+  'ControlHook',
+  'ControlButtonHook',
+  'ControlGroupHook',
+  'ZoomRangeHook'
+];
 
 describe('MapHooks registration', () => {
   it.each(CONTROL_HOOKS)('registers %s', (name) => {

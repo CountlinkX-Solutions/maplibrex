@@ -1,130 +1,106 @@
 /**
  * ZoomRangeHook - Hook for zoom-based visibility control
- * 
- * Shows or hides content based on the current map zoom level.
- * Listens to map zoom events and toggles CSS display property.
+ *
+ * Shows or hides the component's content (its `#<id>-content` element) as
+ * the map's zoom enters and leaves the component's range: it hides the
+ * content with `display: none` outside the range and shows it inside.
+ *
+ * It follows its map through `followMap` (core/managed-control.ts), as the
+ * controls do (#3): it starts once the map is registered, in any template
+ * order, and again on the next map registered under the id. A new `min` or
+ * `max` applies at once and to every zoom after it, and `destroyed()` stops
+ * listening to the map.
  */
 
-// maplibre-gl v6 is ESM-only and no longer has a default export.
-import * as maplibregl from 'maplibre-gl';
-import type { LiveViewHook, ZoomRangeConfig } from '../types';
-import { MapManager } from '../core/map-manager';
+import type { Map } from 'maplibre-gl';
 
+import type { HookContext, LiveViewHook, ZoomRangeConfig } from '../types';
+import { renderedChild } from '../core/content-control';
+import { followMap } from '../core/managed-control';
 import { logger } from '../core/logger';
+import { readConfig } from './map-control-hook';
 
-interface ZoomRangeHookState {
+interface ZoomRangeState {
   config: ZoomRangeConfig;
-  map: maplibregl.Map;
-  contentElement: HTMLElement;
-  zoomHandler: () => void;
+  content: HTMLElement;
+  /** The map, while the component follows one. */
+  map?: Map;
+  stop: () => void;
 }
 
-/**
- * Helper to check if zoom level is within the configured range
- */
+interface ZoomRangeHookContext extends HookContext {
+  _maplibrex_zoom_range?: ZoomRangeState;
+}
+
+/** Whether `zoom` is within the range; a bound that is not given does not count. */
 function isZoomInRange(zoom: number, min?: number | null, max?: number | null): boolean {
   const minOk = min === undefined || min === null || zoom >= min;
   const maxOk = max === undefined || max === null || zoom <= max;
   return minOk && maxOk;
 }
 
+/** Show the content if the map's zoom is within the current range, hide it otherwise. */
+function showForZoom(state: ZoomRangeState): void {
+  if (!state.map) return;
+  const visible = isZoomInRange(state.map.getZoom(), state.config.min, state.config.max);
+  state.content.style.display = visible ? '' : 'none';
+}
+
 export const ZoomRangeHook: LiveViewHook = {
-  mounted(this: any) {
-    const el = this.el as HTMLElement;
-    
+  mounted(this: ZoomRangeHookContext) {
     try {
-      const configStr = el.dataset.config;
-      if (!configStr) {
+      const config = readConfig<ZoomRangeConfig>(this.el);
+      if (!config) {
         console.error('[MaplibreX] No config found on zoom range element');
         return;
       }
 
-      const config: ZoomRangeConfig = JSON.parse(configStr);
-      const map = MapManager.get(config.mapId || 'default');
-
-      if (!map) {
-        console.error(`[MaplibreX] Map "${config.mapId}" not found for zoom range "${config.id}"`);
-        return;
-      }
-
-      // Find the content element
-      const contentElement = el.querySelector(`#${config.id}-content`) as HTMLElement;
-      if (!contentElement) {
+      const content = renderedChild(this.el, `${config.id}-content`);
+      if (!content) {
         console.error(`[MaplibreX] Content element not found for zoom range "${config.id}"`);
         return;
       }
 
-      // Function to check if current zoom is in range and update visibility
-      const updateVisibility = () => {
-        const currentZoom = map.getZoom();
-        const isVisible = isZoomInRange(currentZoom, config.min, config.max);
-        
-        contentElement.style.display = isVisible ? '' : 'none';
-      };
-
-      // Create zoom handler
-      const zoomHandler = () => {
-        updateVisibility();
-      };
-
-      // Add zoom event listener
-      map.on('zoom', zoomHandler);
-
-      // Set initial visibility
-      updateVisibility();
-
-      // Save state
-      (this as any)._maplibrex_zoom_range = {
-        config,
-        map,
-        contentElement,
-        zoomHandler
-      };
+      const state: ZoomRangeState = { config, content, stop: () => {} };
+      this._maplibrex_zoom_range = state;
+      state.stop = followMap(config.mapId || 'default', (map) => {
+        const onZoom = () => showForZoom(state);
+        state.map = map;
+        map.on('zoom', onZoom);
+        showForZoom(state);
+        return () => {
+          map.off('zoom', onZoom);
+          state.map = undefined;
+        };
+      });
 
       logger.debug(`[MaplibreX] ZoomRange "${config.id}" initialized (min: ${config.min ?? 'none'}, max: ${config.max ?? 'none'})`);
-
     } catch (error) {
       console.error('[MaplibreX] Error mounting zoom range:', error);
     }
   },
 
-  updated(this: any) {
-    const state: ZoomRangeHookState | undefined = (this as any)._maplibrex_zoom_range;
+  updated(this: ZoomRangeHookContext) {
+    const state = this._maplibrex_zoom_range;
     if (!state) return;
 
     try {
-      // Re-parse config in case min/max changed
-      const configStr = (this.el as HTMLElement).dataset.config;
-      if (!configStr) return;
-
-      const newConfig: ZoomRangeConfig = JSON.parse(configStr);
-      
-      // Update config
-      state.config = newConfig;
-
-      // Re-check visibility with new config
-      const currentZoom = state.map.getZoom();
-      const isVisible = isZoomInRange(currentZoom, newConfig.min, newConfig.max);
-      state.contentElement.style.display = isVisible ? '' : 'none';
-
-      logger.debug(`[MaplibreX] ZoomRange "${newConfig.id}" updated (min: ${newConfig.min ?? 'none'}, max: ${newConfig.max ?? 'none'})`);
-
+      const config = readConfig<ZoomRangeConfig>(this.el);
+      if (!config) return;
+      state.config = config;
+      // LiveView renders the content again, with its server-rendered style.
+      state.content = renderedChild(this.el, `${config.id}-content`) ?? state.content;
+      showForZoom(state);
     } catch (error) {
       console.error('[MaplibreX] Error updating zoom range:', error);
     }
   },
 
-  destroyed(this: any) {
-    const state: ZoomRangeHookState | undefined = (this as any)._maplibrex_zoom_range;
+  destroyed(this: ZoomRangeHookContext) {
+    const state = this._maplibrex_zoom_range;
     if (!state) return;
-
-    try {
-      // Remove zoom event listener
-      state.map.off('zoom', state.zoomHandler);
-      logger.debug(`[MaplibreX] ZoomRange "${state.config.id}" removed`);
-
-    } catch (error) {
-      console.error('[MaplibreX] Error destroying zoom range:', error);
-    }
+    this._maplibrex_zoom_range = undefined;
+    state.stop();
+    logger.debug(`[MaplibreX] ZoomRange "${state.config.id}" removed`);
   }
 };

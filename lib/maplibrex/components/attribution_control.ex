@@ -58,11 +58,25 @@ defmodule MaplibreX.Components.AttributionControl do
 
   ## Attributes
 
+  After mount, the control follows a change to any of these attributes
+  except `id` and `map_id`, which are read when it mounts only; each entry
+  says what a change does.
+
   * `id` (required) - Unique identifier for the control
   * `map_id` (required) - ID of the map to attach to
-  * `position` - Position of the control. One of: `#{inspect(@valid_positions)}`. Defaults to `"bottom-right"`
-  * `compact` - If true, displays attribution in compact mode (collapsed). Defaults to `true`
-  * `custom_attribution` - Additional custom attribution text to display (optional)
+  * `position` - Position of the control. One of: `#{inspect(@valid_positions)}`. Defaults to `"bottom-right"`.
+    A new value moves the control to that corner
+  * `compact` - If true, displays attribution in compact mode (collapsed). Defaults to `true`.
+    MapLibre reads it only when it creates the control, so a new value
+    replaces the control with a new one, in the same place
+  * `custom_attribution` - Additional custom attribution text to display (optional).
+    A new value replaces the control, as `compact` does
+
+  The control appears once its map is on the page, whether the map is
+  rendered before or after it, and comes back on a map rendered again with
+  the same id. Several controls in one corner are stacked in the order they
+  come in the template, the first nearest the corner, also after one of
+  them changes or moves. A map style change leaves the control alone.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true

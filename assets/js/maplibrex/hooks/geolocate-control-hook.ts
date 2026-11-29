@@ -1,58 +1,84 @@
 /**
  * GeolocateControlHook - Hook for the GeolocateControl component
- * 
- * This hook manages a MapLibre GL JS geolocate control,
- * letting users find their current location and optionally
- * track their movement in real time.
+ *
+ * Keeps MapLibre's geolocate control, which finds the user's location and
+ * can track it, on the map, through the shared control lifecycle
+ * (hooks/map-control-hook.ts):
+ *
+ * - MapLibre reads `trackUserLocation`, `showAccuracyCircle` and
+ *   `showUserLocation` only when it creates the control, so a new
+ *   `track_user_location`, `show_accuracy_circle` or `show_user_heading`
+ *   replaces the control, in the same place. A control that was following
+ *   the user goes on following: its replacement starts tracking as soon as
+ *   MapLibre has set it up, and the LiveView hears nothing of the swap. One
+ *   that stops tracking because of the change (no more
+ *   `track_user_location`) pushes `geolocate:tracking_stopped`.
+ * - MapLibre reads `fitBoundsOptions` on every position, so new
+ *   `fit_bounds_options` apply to the same control.
+ * - A new `position` moves the control, tracking and all.
+ *
+ * Events pushed to the server (through `push`, core/push.ts: only those the
+ * component's `events` list names, when it has one): see the component.
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
 import * as maplibregl from 'maplibre-gl';
-import type { LiveViewHook } from '../types';
-import { MapManager } from '../core/map-manager';
-
+import type { ManagedControlConfig } from '../core/managed-control';
+import { isEqual } from '../core/managed-item';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
+import { createControlHook } from './map-control-hook';
 
-interface GeolocateControlConfig {
-  id: string;
-  mapId: string;
-  position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+interface GeolocateControlConfig extends ManagedControlConfig {
   trackUserLocation: boolean;
   showAccuracyCircle: boolean;
   showUserHeading: boolean;
-  fitBoundsOptions: any;
+  fitBoundsOptions: maplibregl.FitBoundsOptions;
 }
 
-interface GeolocateControlHookState {
-  control: maplibregl.GeolocateControl;
-  config: GeolocateControlConfig;
+type Control = maplibregl.GeolocateControl;
+
+/** The controls following the user: tracking, between `trackuserlocationstart` and `trackuserlocationend`. */
+const following = new WeakSet<Control>();
+/** Replacements resuming what the control they replaced was doing: their first `trackuserlocationstart` is no news. */
+const resuming = new WeakSet<Control>();
+/** Stops waiting for a replacement to be set up. */
+const setUpWaits = new WeakMap<Control, () => void>();
+
+/**
+ * Call `callback` once MapLibre has set up the geolocate control whose
+ * element is `element`: it builds the control's button disabled and enables
+ * it a moment later, once it knows the browser lets the page locate the user
+ * (`checkGeolocationSupport`), in the same step that lets `trigger()` work.
+ * A button that stays disabled (the user denied the permission) never calls
+ * back.
+ *
+ * @returns a function that stops waiting
+ */
+function whenSetUp(element: HTMLElement, callback: () => void): () => void {
+  const ready = () => {
+    const button = element.querySelector<HTMLButtonElement>('.maplibregl-ctrl-geolocate');
+    return button !== null && !button.disabled;
+  };
+  if (ready()) {
+    callback();
+    return () => {};
+  }
+  const observer = new MutationObserver(() => {
+    if (!ready()) return;
+    observer.disconnect();
+    callback();
+  });
+  observer.observe(element, { attributes: true, attributeFilter: ['disabled'], childList: true, subtree: true });
+  return () => observer.disconnect();
 }
 
-export const GeolocateControlHook: LiveViewHook = {
-  mounted(this: any) {
-    const el = this.el as HTMLElement;
-
-    try {
-      // Read the configuration
-      const configStr = el.dataset.config;
-      if (!configStr) {
-        console.error('[MaplibreX] No config found on geolocate control element');
-        return;
-      }
-
-      const config: GeolocateControlConfig = JSON.parse(configStr);
-      const mapId = config.mapId;
-
-      // Get the map instance
-      const map = MapManager.get(mapId);
-      if (!map) {
-        console.error(`[MaplibreX] Map "${mapId}" not found for geolocate control "${config.id}"`);
-        return;
-      }
-
-      // Create the geolocate control
-      const control = new maplibregl.GeolocateControl({
+export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Control>({
+  name: 'geolocate control',
+  defaultPosition: 'top-right',
+  behaviour: (hook) => ({
+    create: (config) =>
+      new maplibregl.GeolocateControl({
         positionOptions: {
           enableHighAccuracy: true
         },
@@ -60,91 +86,79 @@ export const GeolocateControlHook: LiveViewHook = {
         showAccuracyCircle: config.showAccuracyCircle,
         showUserLocation: config.showUserHeading, // MapLibre uses showUserLocation instead
         fitBoundsOptions: config.fitBoundsOptions
-      });
+      }),
+    replaceOn: ['trackUserLocation', 'showAccuracyCircle', 'showUserHeading'],
 
-      // Add the control to the map at the given position
-      map.addControl(control, config.position);
+    update(control, next, prev) {
+      if (!isEqual(next.fitBoundsOptions, prev.fitBoundsOptions)) control.options.fitBoundsOptions = next.fitBoundsOptions;
+    },
 
-      // Event: geolocate (location found)
-      control.on('geolocate', (e: any) => {
-        const coords = {
-          latitude: e.coords.latitude,
-          longitude: e.coords.longitude,
-          accuracy: e.coords.accuracy,
-          altitude: e.coords.altitude,
-          altitudeAccuracy: e.coords.altitudeAccuracy,
-          heading: e.coords.heading,
-          speed: e.coords.speed,
-          timestamp: e.timestamp
-        };
-
-        push(this, 'geolocate:location_found', { coords });
-        logger.debug(`[MaplibreX] Geolocate control "${config.id}": Location found`, coords);
-      });
-
-      // Event: trackuserlocationstart
-      control.on('trackuserlocationstart', () => {
-        push(this, 'geolocate:tracking_started', {});
-        logger.debug(`[MaplibreX] Geolocate control "${config.id}": Tracking started`);
-      });
-
-      // Event: trackuserlocationend
-      control.on('trackuserlocationend', () => {
-        push(this, 'geolocate:tracking_stopped', {});
-        logger.debug(`[MaplibreX] Geolocate control "${config.id}": Tracking stopped`);
-      });
-
-      // Event: error
-      control.on('error', (e: any) => {
-        const error = {
-          code: e.code,
-          message: e.message
-        };
-
-        push(this, 'geolocate:location_error', error);
-        console.error(`[MaplibreX] Geolocate control "${config.id}": Error`, error);
-      });
-
-      // Event: user location updated (durante tracking)
-      // This fires continuously while trackUserLocation is on
-      map.on('moveend', () => {
+    listen(control, config, { map }) {
+      const handlers: Record<string, (event: any) => void> = {
+        geolocate: (e) => {
+          const coords = {
+            latitude: e.coords.latitude,
+            longitude: e.coords.longitude,
+            accuracy: e.coords.accuracy,
+            altitude: e.coords.altitude,
+            altitudeAccuracy: e.coords.altitudeAccuracy,
+            heading: e.coords.heading,
+            speed: e.coords.speed,
+            timestamp: e.timestamp
+          };
+          push(hook, 'geolocate:location_found', { coords });
+          logger.debug(`[MaplibreX] Geolocate control "${config.id}": Location found`, coords);
+        },
+        trackuserlocationstart: () => {
+          following.add(control);
+          if (resuming.delete(control)) return;
+          push(hook, 'geolocate:tracking_started', {});
+          logger.debug(`[MaplibreX] Geolocate control "${config.id}": Tracking started`);
+        },
+        trackuserlocationend: () => {
+          following.delete(control);
+          push(hook, 'geolocate:tracking_stopped', {});
+          logger.debug(`[MaplibreX] Geolocate control "${config.id}": Tracking stopped`);
+        },
+        error: (e) => {
+          const error = { code: e.code, message: e.message };
+          push(hook, 'geolocate:location_error', error);
+          console.error(`[MaplibreX] Geolocate control "${config.id}": Error`, error);
+        }
+      };
+      // While the camera follows the user, each move is a new location.
+      const moved = () => {
         if (control._watchState === 'ACTIVE_LOCK') {
           const center = map.getCenter();
-          const coords = {
-            latitude: center.lat,
-            longitude: center.lng
-          };
-          push(this, 'geolocate:user_location_updated', { coords });
+          push(hook, 'geolocate:user_location_updated', { coords: { latitude: center.lat, longitude: center.lng } });
         }
-      });
-
-      // Guardar estado
-      (this as any)._maplibrex_geolocate = {
-        control,
-        config
       };
 
-      logger.debug(`[MaplibreX] Geolocate control "${config.id}" mounted on map "${mapId}"`);
+      for (const [type, handler] of Object.entries(handlers)) control.on(type as never, handler);
+      map.on('moveend', moved);
+      return () => {
+        for (const [type, handler] of Object.entries(handlers)) control.off(type as never, handler);
+        map.off('moveend', moved);
+        setUpWaits.get(control)?.();
+        setUpWaits.delete(control);
+      };
+    },
 
-    } catch (error) {
-      console.error('[MaplibreX] Error mounting geolocate control:', error);
-    }
-  },
-
-  destroyed(this: any) {
-    const state: GeolocateControlHookState | undefined = (this as any)._maplibrex_geolocate;
-    if (!state) return;
-
-    try {
-      const map = MapManager.get(state.config.mapId);
-      if (map && state.control) {
-        // Remove the control from the map
-        map.removeControl(state.control);
+    handOver(from, to, { element }) {
+      if (!following.has(from)) return;
+      following.delete(from);
+      if (!to.options.trackUserLocation) {
+        push(hook, 'geolocate:tracking_stopped', {});
+        return;
       }
-
-      logger.debug(`[MaplibreX] Geolocate control "${state.config.id}" destroyed`);
-    } catch (error) {
-      console.error('[MaplibreX] Error destroying geolocate control:', error);
+      resuming.add(to);
+      setUpWaits.set(
+        to,
+        whenSetUp(element, () => {
+          setUpWaits.delete(to);
+          if (!to.trigger()) resuming.delete(to);
+        })
+      );
     }
-  }
-};
+  })
+});

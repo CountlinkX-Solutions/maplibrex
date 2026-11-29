@@ -91,10 +91,17 @@ defmodule MaplibreX.Components.ZoomRange do
 
   ## Attributes
 
+  After mount, the component follows a change to `min` and `max`; `id` and
+  `map_id` are read when it mounts only.
+
   * `id` (required) - Unique identifier for the zoom range component
-  * `map_id` (required) - ID of the map to monitor for zoom changes
-  * `min` - Minimum zoom level (inclusive). If not provided, no minimum constraint
-  * `max` - Maximum zoom level (inclusive). If not provided, no maximum constraint
+  * `map_id` (required) - ID of the map to monitor for zoom changes. The
+    content is shown as rendered until that map is on the page, whether the
+    map is rendered before or after the component
+  * `min` - Minimum zoom level (inclusive). If not provided, no minimum constraint.
+    A new value applies at once and to every zoom after it
+  * `max` - Maximum zoom level (inclusive). If not provided, no maximum constraint.
+    A new value applies as `min` does
 
   ## Slots
 

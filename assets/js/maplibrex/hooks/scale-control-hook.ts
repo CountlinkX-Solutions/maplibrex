@@ -1,78 +1,33 @@
 /**
  * ScaleControlHook - Hook for the ScaleControl component
- * 
- * Gestiona controles de escala nativos de MapLibre.
+ *
+ * Keeps MapLibre's scale bar on the map, through the shared control
+ * lifecycle (hooks/map-control-hook.ts). MapLibre draws the scale from the
+ * control's `options` on every map move, and `setUnit` draws it again, so a
+ * new `unit` or `max_width` applies to the same control; a new `position`
+ * moves it.
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
 import * as maplibregl from 'maplibre-gl';
-import type { LiveViewHook, ScaleControlConfig } from '../types';
-import { MapManager } from '../core/map-manager';
+import type { ScaleControlConfig } from '../types';
+import type { ManagedControlConfig } from '../core/managed-control';
+import { createControlHook } from './map-control-hook';
 
-import { logger } from '../core/logger';
+type Config = ScaleControlConfig & ManagedControlConfig;
 
-interface ScaleControlHookState {
-  config: ScaleControlConfig;
-  map: maplibregl.Map;
-  control: maplibregl.ScaleControl;
-}
+const maxWidthOf = (config: Config): number => config.maxWidth || 100;
+const unitOf = (config: Config): maplibregl.Unit => config.unit || 'metric';
 
-export const ScaleControlHook: LiveViewHook = {
-  mounted(this: any) {
-    const el = this.el as HTMLElement;
-    
-    try {
-      const configStr = el.dataset.config;
-      if (!configStr) {
-        console.error('[MaplibreX] No config found on scale control element');
-        return;
-      }
-
-      const config: ScaleControlConfig = JSON.parse(configStr);
-      const map = MapManager.get(config.mapId || 'default');
-
-      if (!map) {
-        console.error(`[MaplibreX] Map "${config.mapId}" not found for scale control "${config.id}"`);
-        return;
-      }
-
-      // Create scale control with options
-      const controlOptions: maplibregl.ScaleControlOptions = {
-        maxWidth: config.maxWidth || 100,
-        unit: (config.unit || 'metric') as 'imperial' | 'metric' | 'nautical'
-      };
-
-      const control = new maplibregl.ScaleControl(controlOptions);
-
-      // Add control to map at specified position
-      const position = (config.position || 'bottom-left') as 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
-      map.addControl(control, position);
-
-      // Save state
-      (this as any)._maplibrex_scale_control = {
-        config,
-        map,
-        control
-      };
-
-      logger.debug(`[MaplibreX] Scale Control "${config.id}" added at ${position} (${config.unit})`);
-
-    } catch (error) {
-      console.error('[MaplibreX] Error mounting scale control:', error);
+export const ScaleControlHook = createControlHook<Config, maplibregl.ScaleControl>({
+  name: 'scale control',
+  defaultPosition: 'bottom-left',
+  behaviour: () => ({
+    create: (config) => new maplibregl.ScaleControl({ maxWidth: maxWidthOf(config), unit: unitOf(config) }),
+    update(control, next, prev) {
+      if (maxWidthOf(next) === maxWidthOf(prev) && unitOf(next) === unitOf(prev)) return;
+      control.options.maxWidth = maxWidthOf(next);
+      control.setUnit(unitOf(next));
     }
-  },
-
-  destroyed(this: any) {
-    const state: ScaleControlHookState | undefined = (this as any)._maplibrex_scale_control;
-    if (!state) return;
-
-    try {
-      // Remove the control from the map
-      state.map.removeControl(state.control);
-      logger.debug(`[MaplibreX] Scale Control "${state.config.id}" removed`);
-
-    } catch (error) {
-      console.error('[MaplibreX] Error destroying scale control:', error);
-    }
-  }
-};
+  })
+});
