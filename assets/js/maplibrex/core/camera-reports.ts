@@ -19,11 +19,19 @@
  * and it is applied. A report whose push gave no promise is kept until
  * `MAX_REPORTS` newer ones push it out.
  *
- * Values are compared with a tolerance (`sameCameraValue`). The centre is
- * sent unrounded and comes back from Jason exactly, so its tolerance only
- * absorbs float noise and a centre rounded to 6 decimals on the server.
- * Zoom, bearing and pitch are sent in `map:moved` rounded to 0.01, so the
- * map is within 0.005 of what it reported; that is their tolerance.
+ * Values are compared with a tolerance (`sameCameraValue`), the one MapHook
+ * also uses to tell whether the server changed a value at all (#67). The
+ * centre is sent unrounded and comes back from Jason exactly, so its
+ * tolerance only absorbs float noise (MapLibre reports a flight to
+ * `-3.7038` as landing at `-3.703800000000001`, say) and a centre rounded
+ * to 6 decimals on the server: half a millionth of a degree, about 5.5 cm.
+ * A centre the server moves by a millionth of a degree (about 11 cm) is
+ * another centre. Longitudes are compared around the world: MapLibre
+ * reports one past 180 after a pan across the antimeridian, and the server
+ * may wrap it back. Zoom, bearing and pitch are sent in `map:moved` rounded
+ * to 0.01, so the map is within 0.005 of what it reported; that is their
+ * tolerance. A whole number needs nothing: `11` and `11.0`, as Elixir may
+ * write a float, are the same number once parsed.
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
@@ -45,8 +53,12 @@ export const CAMERA_FIELDS: readonly CameraField[] = ['center', 'zoom', 'bearing
 /** How many unanswered reports are kept at most. */
 export const MAX_REPORTS = 32;
 
-/** Degrees of longitude and latitude: about 11 cm, under a pixel up to zoom 19. */
-const CENTER_TOLERANCE = 1e-6;
+/**
+ * Degrees of longitude and latitude: half the 0.000001 step of a centre
+ * rounded to 6 decimals (about 5.5 cm), plus float noise. Float noise is
+ * some 1e-15 degrees; a millionth of a degree is twice this tolerance.
+ */
+const CENTER_TOLERANCE = 5e-7 + 1e-9;
 
 /** Half the 0.01 step `map:moved` rounds zoom, bearing and pitch to, plus float noise. */
 const ROUNDING_TOLERANCE = 0.005 + 1e-9;
@@ -55,25 +67,29 @@ function isLngLat(value: unknown): value is LngLat {
   return Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === 'number');
 }
 
+/** A difference of angles in degrees, taken the short way around the circle: in [-180, 180). */
+function aroundCircle(difference: number): number {
+  return ((((difference + 180) % 360) + 360) % 360) - 180;
+}
+
 /**
  * Whether `a` and `b` are the same value of the camera `field`, within its
- * tolerance. Bearings are compared around the circle (-180 and 180 are the
- * same). A value that is not a number (or, for the centre, a pair of
- * numbers) is never the same as anything.
+ * tolerance. Longitudes and bearings are compared around the circle (-180
+ * and 180 are the same). A value that is not a number (or, for the centre,
+ * a pair of numbers) is never the same as anything.
  */
 export function sameCameraValue(field: CameraField, a: unknown, b: unknown): boolean {
   if (field === 'center') {
     return (
       isLngLat(a) &&
       isLngLat(b) &&
-      Math.abs(a[0] - b[0]) <= CENTER_TOLERANCE &&
+      Math.abs(aroundCircle(a[0] - b[0])) <= CENTER_TOLERANCE &&
       Math.abs(a[1] - b[1]) <= CENTER_TOLERANCE
     );
   }
   if (typeof a !== 'number' || typeof b !== 'number') return false;
 
-  let difference = a - b;
-  if (field === 'bearing') difference = ((((difference + 180) % 360) + 360) % 360) - 180;
+  const difference = field === 'bearing' ? aroundCircle(a - b) : a - b;
   return Math.abs(difference) <= ROUNDING_TOLERANCE;
 }
 

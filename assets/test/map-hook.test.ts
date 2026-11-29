@@ -422,6 +422,9 @@ describe('MapHook.updated() adds and removes the attribution control (#26)', () 
 const PARIS: [number, number] = [2.35, 48.85];
 const LONDON: [number, number] = [-0.12, 51.5];
 const AMSTERDAM: [number, number] = [4.9, 52.37];
+const MADRID: [number, number] = [-3.7038, 40.4168];
+/** Where MapLibre lands a flight to MADRID: within float noise of it, as seen in #67. The FakeMap lands exactly. */
+const LANDED_AT_MADRID: [number, number] = [-3.703800000000001, 40.4168];
 const CAMERA_SETTERS = ['setCenter', 'setZoom', 'setBearing', 'setPitch'] as const;
 
 /** The payloads of every `event` a hook pushed through a `pushEvent` spy. */
@@ -506,6 +509,20 @@ describe('MapHook does not send the map its own camera back (#49)', () => {
     m.update(configFor({ zoom: changed.zoom }));
 
     expect(map.setZoom).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['with float noise', LANDED_AT_MADRID],
+    ['with its longitude wrapped around the world', [MADRID[0] + 360, MADRID[1]]]
+  ])('does not apply the centre it reported when it comes back %s (#67)', (_how, echoed) => {
+    const { m, map } = mountMap();
+    userMoves(map, { center: MADRID });
+
+    m.update(configFor({ center: echoed }));
+    vi.advanceTimersByTime(1000);
+
+    expect(map.setCenter).not.toHaveBeenCalled();
+    expect(pushed(m)).toHaveLength(1);
   });
 
   it('does not apply the bearing and pitch it reported, rounded as map:moved sends them', () => {
@@ -596,6 +613,25 @@ describe('MapHook applies a camera the LiveView sets (#49)', () => {
     m.update(configFor({ events: ['map:clicked'], center: PARIS, zoom: 6.13 }));
 
     expect(map.setZoom).toHaveBeenCalledWith(6.13);
+  });
+
+  it('applies a centre a millionth of a degree (about 11 cm) from the one the map reported (#67)', () => {
+    const { m, map } = mountMap();
+    userMoves(map, { center: MADRID });
+    const nudged = [MADRID[0], MADRID[1] + 1e-6];
+
+    m.update(configFor({ center: nudged }));
+
+    expect(map.setCenter).toHaveBeenCalledWith(nudged);
+  });
+
+  it('follows a zoom the server changes in steps too small to apply one by one: they add up', () => {
+    const { m, map } = mountMap({ events: ['map:clicked'] });
+
+    for (const zoom of [5.003, 5.006]) m.update(configFor({ events: ['map:clicked'], zoom }));
+
+    expect(map.setZoom).toHaveBeenCalledTimes(1);
+    expect(map.setZoom).toHaveBeenCalledWith(5.006);
   });
 
   it('moves the map back to a position it reported, once LiveView has answered that report', async () => {
@@ -714,22 +750,24 @@ describe('MapHook in a LiveView that keeps map:moved in its assigns, as the READ
   });
 });
 
-const MADRID: [number, number] = [-3.7038, 40.4168];
-/** Where MapLibre lands a flight to MADRID: within float noise of it, as seen in #67. The FakeMap lands exactly. */
-const LANDED_AT_MADRID: [number, number] = [-3.703800000000001, 40.4168];
 const FLY = { from: { center: [80, -20], zoom: 0.8, bearing: 0, pitch: 0 }, duration: 2800 };
 
 /**
  * The LiveView of #67: it keeps `center` and `zoom` from map:moved and
  * renders them to the map on the page, and `replay()` replaces that map with
- * a new one with the same id and `fly`, at MADRID.
+ * a new one with the same id and `fly`, at MADRID. It answers each
+ * map:moved at once or, with `answerLater`, when `answer()` is called.
  */
-function replayingLiveView() {
+function replayingLiveView({ answerLater = false } = {}) {
   const pushes: [string, any][] = [];
+  const answers: (() => void)[] = [];
   let onPage: MountedHook | undefined;
   const pushEvent = (event: string, payload: any) => {
     pushes.push([event, payload]);
-    if (event === 'map:moved') onPage?.update(configFor({ fly: FLY, center: payload.center, zoom: payload.zoom }));
+    if (event !== 'map:moved') return;
+    const render = () => onPage?.update(configFor({ fly: FLY, center: payload.center, zoom: payload.zoom }));
+    if (answerLater) answers.push(render);
+    else render();
   };
   const replay = () => {
     onPage?.destroy();
@@ -738,7 +776,8 @@ function replayingLiveView() {
     onPage = mounted.m;
     return mounted;
   };
-  return { pushes, replay };
+  const answer = () => answers.splice(0).forEach((render) => render());
+  return { pushes, replay, answer };
 }
 
 describe('MapHook pushes nothing once the map is destroyed (#67)', () => {
@@ -778,4 +817,45 @@ describe('MapHook pushes nothing once the map is destroyed (#67)', () => {
     expect(fresh.map.flyTo).toHaveBeenCalledTimes(1);
     expect(cameraOf(fresh.map)).toEqual({ center: MADRID, zoom: 11, bearing: 0, pitch: 0 });
   });
+});
+
+describe('A new map with fly is not cut by the camera of the map it replaced (#67)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['before', 0],
+    ['during', 1000]
+  ])(
+    'the last map:moved of the old map, pushed before it was replaced and rendered to the new one %s its flight, does not cancel the flight',
+    (_when, flown) => {
+      const lv = replayingLiveView({ answerLater: true });
+      const old = lv.replay();
+      old.map.emit('idle');
+      vi.advanceTimersByTime(2800);
+      old.map.center = LANDED_AT_MADRID;
+      vi.advanceTimersByTime(150);
+      expect(lv.pushes.at(-1)).toEqual(['map:moved', expect.objectContaining({ center: LANDED_AT_MADRID, zoom: 11 })]);
+
+      // The server handled "Replay" first, then that map:moved, whose answer
+      // renders the old map's centre to the new map: the destination it has.
+      const fresh = lv.replay();
+      if (flown) {
+        fresh.map.emit('idle');
+        vi.advanceTimersByTime(flown);
+      }
+      lv.answer();
+      if (!flown) fresh.map.emit('idle');
+      vi.advanceTimersByTime(2800);
+
+      expect(fresh.map.flyTo).toHaveBeenCalledTimes(1);
+      // Only the jump to the starting camera: the flight was not abandoned.
+      expect(fresh.map.jumpTo).toHaveBeenCalledTimes(1);
+      expect(cameraOf(fresh.map)).toEqual({ center: MADRID, zoom: 11, bearing: 0, pitch: 0 });
+    }
+  );
 });

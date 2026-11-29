@@ -20,7 +20,10 @@ import { logger } from '../core/logger';
 interface MapHookState {
   map: maplibregl.Map;
   dispatcher: ReturnType<typeof createEventDispatcher>;
-  /** The config the hook last applied, and the `data-config` it came from. */
+  /**
+   * The config the hook last applied, with the camera values it went by
+   * (see `keepingCamera`), and the `data-config` it came from.
+   */
   config: MapConfig;
   rawConfig: string;
   /** Whether the `data-config` last checked by `styleChangeComing` carries a new style. */
@@ -152,11 +155,24 @@ function setAttribution(state: MapHookState, show: boolean): void {
 }
 
 /**
+ * Whether the camera `field` of `newConfig` is the one in `oldConfig`: equal,
+ * or the same camera value within the tolerance of `sameCameraValue`, the
+ * one that also recognises the map's own reports (#67). A value that comes
+ * back with float noise, its longitude wrapped, or rounded as `map:moved`
+ * rounds it is the same value.
+ */
+function unchanged(field: CameraField, newConfig: MapConfig, oldConfig: MapConfig): boolean {
+  return isEqual(newConfig[field], oldConfig[field]) || sameCameraValue(field, newConfig[field], oldConfig[field]);
+}
+
+/**
  * The camera fields of `newConfig` the server set: the values it changed
  * since `oldConfig` (#49). A value the server did not change does not count,
  * even when the map is elsewhere: a LiveView that sets only some of the
  * camera (a zoom, say) and leaves the rest to the user re-renders the others
- * unchanged. Nor does a value the map itself reported in `map:moved` or
+ * unchanged, and one that keeps the camera in its assigns re-renders a
+ * freshly mounted map's destination as the map it replaced reported it
+ * (#67). Nor does a value the map itself reported in `map:moved` or
  * `map:zoom_changed` and the server has not answered yet: the echo of a
  * LiveView that keeps the camera in its assigns, which may arrive while the
  * user is still moving the map (see core/camera-reports.ts).
@@ -167,10 +183,24 @@ function cameraSetByServer(state: MapHookState, newConfig: MapConfig, oldConfig:
     return (
       value !== undefined &&
       value !== null &&
-      !isEqual(value, oldConfig[field]) &&
+      !unchanged(field, newConfig, oldConfig) &&
       !state.dispatcher.cameraReports.isEcho(field, value)
     );
   });
+}
+
+/**
+ * `newConfig`, with each camera value that is the same as in `oldConfig`,
+ * within the tolerance of `sameCameraValue`, kept as it was there: the next
+ * update is compared with the value the hook went by, so that steps too
+ * small to count one by one still add up (#67).
+ */
+function keepingCamera(newConfig: MapConfig, oldConfig: MapConfig): MapConfig {
+  const kept: MapConfig = { ...newConfig };
+  for (const field of CAMERA_FIELDS) {
+    if (sameCameraValue(field, newConfig[field], oldConfig[field])) Object.assign(kept, { [field]: oldConfig[field] });
+  }
+  return kept;
 }
 
 /**
@@ -341,7 +371,7 @@ export const MapHook: LiveViewHook = {
       const setsCamera = cameraFields.length > 0 || newBounds(newConfig, oldConfig);
       // Stored first: components the steps below set going (the style
       // change's own events) must not see this config as still to come.
-      state.config = newConfig;
+      state.config = keepingCamera(newConfig, oldConfig);
       state.rawConfig = configStr;
 
       // Each step applies only what changed. A camera the server sets ends
