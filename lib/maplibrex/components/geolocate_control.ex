@@ -35,6 +35,15 @@ defmodule MaplibreX.Components.GeolocateControl do
         fit_bounds_options={%{maxZoom: 15, padding: 50}}
       />
 
+  Asking the device for its most accurate position (GPS where it has one,
+  which takes longer and uses more battery):
+
+      <.geolocate_control
+        id="geolocate-1"
+        map_id="my-map"
+        position_options={%{enableHighAccuracy: true}}
+      />
+
   ## Events
 
   The geolocate control emits the following events to LiveView:
@@ -108,7 +117,18 @@ defmodule MaplibreX.Components.GeolocateControl do
     used to hide the location dot when `false`; use `show_user_location`
     for that.)
   * `fit_bounds_options` - Options for fitting map bounds when location is found. Map with keys like `maxZoom`, `padding`.
+    Without it (or with `%{}`), MapLibre's own, `%{maxZoom: 15}`. Given, it
+    replaces them, as in MapLibre: `%{padding: 50}` has no maximum zoom.
     A new value applies to the next location found
+  * `position_options` - Options for the browser's position requests (the
+    Geolocation API's `PositionOptions`): `enableHighAccuracy`, `timeout`
+    (milliseconds) and `maximumAge` (milliseconds). Without it (or with
+    `%{}`), MapLibre's own: `%{enableHighAccuracy: false, timeout: 6000,
+    maximumAge: 0}`. Each key given replaces MapLibre's, and the others
+    keep theirs, so `%{enableHighAccuracy: true}` keeps the 6 second
+    timeout. A new value applies to the next position request: a control
+    already tracking the user keeps the options it started with until it
+    starts again
   * `events` - List of the events to push to the LiveView, e.g.
     `["geolocate:location_found"]`. Optional: without it, every event listed under Events
     is pushed. A new list applies to the next event
@@ -142,7 +162,8 @@ defmodule MaplibreX.Components.GeolocateControl do
   attr :show_accuracy_circle, :boolean, default: true
   attr :show_user_heading, :boolean, default: true
   attr :show_user_location, :boolean, default: true
-  attr :fit_bounds_options, :map, default: %{}
+  attr :fit_bounds_options, :map, default: nil
+  attr :position_options, :map, default: nil
   attr :events, :list, default: nil
 
   def geolocate_control(assigns) do
@@ -161,9 +182,10 @@ defmodule MaplibreX.Components.GeolocateControl do
         trackUserLocation: assigns.track_user_location,
         showAccuracyCircle: assigns.show_accuracy_circle,
         showUserHeading: assigns.show_user_heading,
-        showUserLocation: assigns.show_user_location,
-        fitBoundsOptions: assigns.fit_bounds_options
+        showUserLocation: assigns.show_user_location
       }
+      |> put_options(:fitBoundsOptions, assigns.fit_bounds_options)
+      |> put_options(:positionOptions, assigns.position_options)
 
     assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
 
@@ -176,4 +198,9 @@ defmodule MaplibreX.Components.GeolocateControl do
     />
     """
   end
+
+  # Options the template does not give, or gives empty, are not sent, so
+  # that MapLibre's own apply (#76).
+  defp put_options(config, _key, options) when options in [nil, %{}], do: config
+  defp put_options(config, key, options), do: Map.put(config, key, options)
 end

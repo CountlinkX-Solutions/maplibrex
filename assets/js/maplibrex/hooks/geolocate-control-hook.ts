@@ -13,8 +13,14 @@
  *   MapLibre has set it up, and the LiveView hears nothing of the swap. One
  *   that stops tracking because of the change (no more
  *   `track_user_location`) pushes `geolocate:tracking_stopped`.
- * - MapLibre reads `fitBoundsOptions` on every position, so new
- *   `fit_bounds_options` apply to the same control.
+ * - MapLibre reads `fitBoundsOptions` on every position, and
+ *   `positionOptions` on every position request, so new
+ *   `fit_bounds_options` and `position_options` apply to the same control.
+ *   One the template does not give is MapLibre's own (#76): the control is
+ *   created without the two, and what MapLibre fills in is kept for the
+ *   control. `fit_bounds_options` replace MapLibre's, as MapLibre takes
+ *   them; `position_options` override them key by key, so that giving
+ *   `enableHighAccuracy` keeps MapLibre's 6 second `timeout`.
  * - A new `position` moves the control, tracking and all.
  * - A control that leaves the map, removed or replaced, takes its accuracy
  *   circle with it, which MapLibre leaves behind for a control created with
@@ -53,10 +59,30 @@ interface GeolocateControlConfig extends ManagedControlConfig {
   showUserHeading?: boolean;
   /** Left out by a component rendered before 0.3.0: the dot is shown, MapLibre's default. */
   showUserLocation?: boolean;
-  fitBoundsOptions: maplibregl.FitBoundsOptions;
+  /** Left out when the template gives none: MapLibre's own apply (#76). */
+  fitBoundsOptions?: maplibregl.FitBoundsOptions;
+  /** Left out when the template gives none: MapLibre's own apply (#76). */
+  positionOptions?: PositionOptions;
 }
 
 type Control = maplibregl.GeolocateControl;
+
+/** MapLibre's own `fitBoundsOptions` and `positionOptions`, as it filled them in for each control. */
+const maplibreDefaults = new WeakMap<Control, { fitBoundsOptions?: maplibregl.FitBoundsOptions; positionOptions?: PositionOptions }>();
+
+/**
+ * Give `control` the `fitBoundsOptions` and `positionOptions` of `config`,
+ * MapLibre's own for those it does not give (#76). MapLibre reads both when
+ * it uses them, so setting them on the control's options is the same as
+ * creating it with them.
+ */
+function applyLiveOptions(control: Control, config: GeolocateControlConfig): void {
+  const defaults = maplibreDefaults.get(control) ?? {};
+  control.options.fitBoundsOptions = config.fitBoundsOptions ?? defaults.fitBoundsOptions;
+  control.options.positionOptions = config.positionOptions
+    ? { ...defaults.positionOptions, ...config.positionOptions }
+    : defaults.positionOptions;
+}
 
 /** The controls following the user: tracking, between `trackuserlocationstart` and `trackuserlocationend`. */
 const following = new WeakSet<Control>();
@@ -112,21 +138,28 @@ export const GeolocateControlHook = createControlHook<GeolocateControlConfig, Co
   name: 'geolocate control',
   defaultPosition: 'top-right',
   behaviour: (hook) => ({
-    create: (config) =>
-      new maplibregl.GeolocateControl({
-        positionOptions: {
-          enableHighAccuracy: true
-        },
+    create: (config) => {
+      // Created without fitBoundsOptions and positionOptions, so that
+      // MapLibre fills in its own, which `applyLiveOptions` falls back to.
+      const control = new maplibregl.GeolocateControl({
         trackUserLocation: config.trackUserLocation,
         showAccuracyCircle: config.showAccuracyCircle,
         // MapLibre copies an undefined option over its default.
-        showUserLocation: config.showUserLocation !== false,
-        fitBoundsOptions: config.fitBoundsOptions
-      }),
+        showUserLocation: config.showUserLocation !== false
+      });
+      maplibreDefaults.set(control, {
+        fitBoundsOptions: control.options.fitBoundsOptions,
+        positionOptions: control.options.positionOptions
+      });
+      applyLiveOptions(control, config);
+      return control;
+    },
     replaceOn: ['trackUserLocation', 'showAccuracyCircle', 'showUserLocation'],
 
     update(control, next, prev) {
-      if (!isEqual(next.fitBoundsOptions, prev.fitBoundsOptions)) control.options.fitBoundsOptions = next.fitBoundsOptions;
+      if (!isEqual(next.fitBoundsOptions, prev.fitBoundsOptions) || !isEqual(next.positionOptions, prev.positionOptions)) {
+        applyLiveOptions(control, next);
+      }
     },
 
     listen(control, config) {
