@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountHook, registerMap, resetEnvironment } from './helpers';
-import { FakeMap, Marker } from './mocks/maplibre-gl';
+import { FakeMap, MARKER_POPUP_OFFSET, Marker, Popup } from './mocks/maplibre-gl';
 import { MarkerHook } from '../js/maplibrex/hooks';
 
 const base = {
@@ -102,6 +102,23 @@ describe('MarkerHook (#8)', () => {
       vi.advanceTimersByTime(200);
 
       expect(pushed(m, 'marker:dragging')).toHaveLength(1);
+    });
+  });
+
+  describe('popup offset (#35)', () => {
+    const popup = { id: 'pin-popup', text: 'Madrid', closeButton: true, closeOnClick: true, maxWidth: '240px' };
+
+    it('leaves a popup without an offset to MapLibre, which puts it above the pin', () => {
+      mountHook(MarkerHook, { ...base, popup });
+
+      expect(Marker.instances[0].popup).toBe(Popup.instances[0]);
+      expect(Popup.instances[0].options.offset).toEqual(MARKER_POPUP_OFFSET);
+    });
+
+    it('passes an offset that is given', () => {
+      mountHook(MarkerHook, { ...base, popup: { ...popup, offset: [0, -30] } });
+
+      expect(Marker.instances[0].popup!.options.offset).toEqual([0, -30]);
     });
   });
 

@@ -108,6 +108,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server rounds to 6 decimals is still the map's own, and one the LiveView
   moves by a millionth of a degree (about 11 cm) is applied, where it could
   be taken for the map's own before.
+- A `<.marker>` popup (`popup_text` or `popup_html`) opened on top of its
+  own marker, hiding it, so a second click landed on the popup and could
+  not close it ([#35]). The hook created the popup with an `offset` key
+  whose value was `undefined`, which keeps MapLibre from giving a marker's
+  popup the offset that puts it above the pin. The popup now opens above
+  the marker, as a plain MapLibre marker's does.
 
 ## [0.2.1] - 2026-11-26
 
@@ -532,6 +538,7 @@ First public release.
 [#25]: https://github.com/CountlinkX-Solutions/maplibrex/issues/25
 [#26]: https://github.com/CountlinkX-Solutions/maplibrex/issues/26
 [#28]: https://github.com/CountlinkX-Solutions/maplibrex/issues/28
+[#35]: https://github.com/CountlinkX-Solutions/maplibrex/issues/35
 [#41]: https://github.com/CountlinkX-Solutions/maplibrex/issues/41
 [#42]: https://github.com/CountlinkX-Solutions/maplibrex/issues/42
 [#45]: https://github.com/CountlinkX-Solutions/maplibrex/issues/45

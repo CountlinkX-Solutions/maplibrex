@@ -16,21 +16,12 @@ import type {
 } from '../types';
 import { debounce } from '../utils/debounce';
 import { type Camera, CameraReports } from './camera-reports';
+import { given } from './options';
 import { type PushOutcome, push, settle } from './push';
 import { changeStyle } from './style-change';
 
 /** The map event names MapLibre accepts. */
 type MapEventName = keyof MapEventType;
-
-/**
- * The options that were actually sent. MapLibre treats a key that is present
- * as set, so `{ bearing: undefined }` would rotate the map to NaN.
- */
-function given<T extends Record<string, unknown>>(options: T): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(options).filter(([, value]) => value !== undefined && value !== null)
-  ) as Partial<T>;
-}
 
 export class EventDispatcher {
   private hook: HookContext;
