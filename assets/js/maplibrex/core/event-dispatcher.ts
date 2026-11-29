@@ -40,6 +40,11 @@ export class EventDispatcher {
   private mapEventListeners: Map<string, any> = new Map();
   /** The camera values `map:moved` and `map:zoom_changed` sent that the server has not answered yet (#49). */
   readonly cameraReports = new CameraReports();
+  /**
+   * Called before a server-pushed command moves the map: every command but
+   * `map:set_style`. MapHook ends the opening flight with it (#56).
+   */
+  beforeCameraCommand?: () => void;
 
   constructor(hook: HookContext, map: MapLibreMap, mapId: string) {
     this.hook = hook;
@@ -161,7 +166,7 @@ export class EventDispatcher {
     this.onMapCommand('map:set_style', (payload: any) => {
       const { style } = payload;
       changeStyle(this.map, style);
-    });
+    }, false);
 
     // Change the bearing
     this.onMapCommand('map:set_bearing', (payload: any) => {
@@ -205,14 +210,16 @@ export class EventDispatcher {
    *
    * The payload may carry an optional `id`. When present and different from
    * this map's id the command is meant for another map and is ignored; when
-   * absent the command applies to every map, as before.
+   * absent the command applies to every map, as before. A command that
+   * `movesCamera` calls `beforeCameraCommand` first.
    */
-  private onMapCommand(event: string, handler: EventHandler): void {
+  private onMapCommand(event: string, handler: EventHandler, movesCamera = true): void {
     this.onLiveViewEvent(event, (payload: any) => {
       const target = payload?.id;
       if (target !== undefined && target !== null && target !== this.mapId) {
         return;
       }
+      if (movesCamera) this.beforeCameraCommand?.();
       handler(payload);
     });
   }

@@ -978,13 +978,91 @@ export class FakeMap extends Emitter {
   // their events synchronously, as MapLibre does. The ones it animates over
   // several frames, firing `moveend` when the animation ends, end at once in
   // the mock, with the same events; `fitBounds` only centres the bounds, as
-  // the mock has no viewport size to fit them to.
+  // the mock has no viewport size to fit them to. With `animateFlights`,
+  // `flyTo` animates (see `flyTo`). As in MapLibre, every camera method and
+  // every gesture first stops a flight under way.
   jumpTo = vi.fn((options: CameraTarget, eventData?: object) => this.moveCamera(options, eventData));
   setCenter = vi.fn((center: LngLatLike, eventData?: object) => this.moveCamera({ center }, eventData));
   setZoom = vi.fn((zoom: number, eventData?: object) => this.moveCamera({ zoom }, eventData));
   setBearing = vi.fn((bearing: number, eventData?: object) => this.moveCamera({ bearing }, eventData));
   setPitch = vi.fn((pitch: number, eventData?: object) => this.moveCamera({ pitch }, eventData));
-  flyTo = vi.fn((options: CameraTarget, eventData?: object) => this.moveCamera(options, eventData));
+
+  /**
+   * Test-only: `true` makes `flyTo` animate, as MapLibre does, instead of
+   * ending at once. The flight takes its `duration`, or a nominal
+   * `NOMINAL_FLIGHT` when it has none (MapLibre works one out from `speed`
+   * and `curve`), and moves on a timer, so fake timers drive it. As
+   * MapLibre's flyTo, it fires `movestart`, `zoomstart` and the `rotatestart`
+   * and `pitchstart` of what it changes, then `move` and those changes on
+   * every frame, then their `*end` events and `moveend` when it ends. It
+   * goes in a straight line, not along MapLibre's zoom-out arc, and lands
+   * exactly on its target. A `duration` of 0 ends at once.
+   */
+  animateFlights = false;
+  private flight?: { timer: ReturnType<typeof setTimeout>; changes: Set<'zoom' | 'rotate' | 'pitch'>; eventData: object };
+
+  flyTo = vi.fn((options: CameraTarget & { duration?: number }, eventData: object = {}) => {
+    if (!this.animateFlights || options.duration === 0) return this.moveCamera(options, eventData);
+    this.endFlight();
+
+    const start = { center: this.center, zoom: this.zoom, bearing: this.bearing, pitch: this.pitch };
+    const target = {
+      center: options.center === undefined ? start.center : ([toLngLat(options.center).lng, toLngLat(options.center).lat] as [number, number]),
+      zoom: options.zoom ?? start.zoom,
+      bearing: options.bearing ?? start.bearing,
+      pitch: options.pitch ?? start.pitch
+    };
+    const duration = options.duration ?? NOMINAL_FLIGHT;
+    const changes = new Set<'zoom' | 'rotate' | 'pitch'>(['zoom']);
+    if (target.bearing !== start.bearing) changes.add('rotate');
+    if (target.pitch !== start.pitch) changes.add('pitch');
+    const fire = (type: string) => this.emit(type, { type, ...eventData });
+
+    fire('movestart');
+    changes.forEach((kind) => fire(`${kind}start`));
+    let elapsed = 0;
+    const frame = () => {
+      elapsed = Math.min(elapsed + FRAME, duration);
+      const k = elapsed / duration;
+      const along = (from: number, to: number) => (k === 1 ? to : from + (to - from) * k);
+      this.applyCamera({
+        center: [along(start.center[0], target.center[0]), along(start.center[1], target.center[1])],
+        zoom: along(start.zoom, target.zoom),
+        bearing: along(start.bearing, target.bearing),
+        pitch: along(start.pitch, target.pitch)
+      });
+      fire('move');
+      changes.forEach(fire);
+      if (k === 1) {
+        this.endFlight();
+      } else if (this.flight) {
+        // The last frame lands on the duration exactly.
+        this.flight.timer = setTimeout(frame, Math.min(FRAME, duration - elapsed));
+      }
+    };
+    this.flight = { timer: setTimeout(frame, Math.min(FRAME, duration)), changes, eventData };
+    return this;
+  });
+
+  /** MapLibre's `stop()`: a flight under way ends where it is, firing its `*end` events and `moveend`. */
+  stop = vi.fn(() => {
+    this.endFlight();
+    return this;
+  });
+
+  /** Whether a flight or a gesture is under way. */
+  isMoving = (): boolean => this.flight !== undefined || this.gesture !== undefined;
+
+  private endFlight(): void {
+    const flight = this.flight;
+    if (!flight) return;
+    this.flight = undefined;
+    clearTimeout(flight.timer);
+    const fire = (type: string) => this.emit(type, { type, ...flight.eventData });
+    flight.changes.forEach((kind) => fire(`${kind}end`));
+    fire('moveend');
+  }
+
   easeTo = vi.fn((options: CameraTarget, eventData?: object) => this.moveCamera(options, eventData));
   fitBounds = vi.fn((bounds: [LngLatLike, LngLatLike], _options?: object, eventData?: object) =>
     this.moveCamera({ center: centreOf(bounds) }, eventData)
@@ -1092,6 +1170,7 @@ export class FakeMap extends Emitter {
    * nothing changed. Every event carries `eventData`.
    */
   private moveCamera(target: CameraTarget, eventData: object = {}): this {
+    this.endFlight();
     const changed = this.applyCamera(target);
     const fire = (type: string) => this.emit(type, { type, ...eventData });
     fire('movestart');
@@ -1142,6 +1221,8 @@ export class FakeMap extends Emitter {
   userMove(camera: CameraTarget, { ended = true }: { ended?: boolean } = {}): void {
     const originalEvent = new MouseEvent('mousemove');
     const fire = (type: string) => this.emit(type, { type, originalEvent });
+    // MapLibre's handlers stop any camera animation when a gesture moves the map.
+    this.endFlight();
     const starting = !this.gesture;
     const gesture = (this.gesture ??= new Set());
     const changed = this.applyCamera(camera);
@@ -1161,6 +1242,12 @@ export class FakeMap extends Emitter {
 }
 
 type LngLatLike = [number, number] | { lng: number; lat: number };
+
+/** The interval between the frames of an animated flight, in milliseconds. */
+const FRAME = 16;
+
+/** How long an animated flight without a `duration` takes, in milliseconds. */
+const NOMINAL_FLIGHT = 1000;
 
 /** What `jumpTo`, `flyTo` and `easeTo` take. */
 interface CameraTarget {
