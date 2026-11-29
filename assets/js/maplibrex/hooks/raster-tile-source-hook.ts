@@ -12,7 +12,9 @@ import { TILE_UPDATES, createSourceHook } from './source-hook';
 export const RasterTileSourceHook = createSourceHook({
   type: 'raster',
   name: 'raster tile source',
-  keys: ['url', 'tiles', 'tileSize', 'minzoom', 'maxzoom', 'attribution', 'bounds', 'scheme', 'tms', 'volatile'],
+  // No `tms`: MapLibre has no such property; the component sends
+  // `tms={true}` as `scheme: "tms"` (#24).
+  keys: ['url', 'tiles', 'tileSize', 'minzoom', 'maxzoom', 'attribution', 'bounds', 'scheme', 'volatile'],
   inPlace: TILE_UPDATES,
   reportsEvents: true
 });

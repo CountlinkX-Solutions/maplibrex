@@ -133,7 +133,9 @@ defmodule MaplibreX.Components.RasterTileSourceTest do
       assert html =~ ~s(&quot;bounds&quot;:[-180,-85,180,85])
     end
 
-    test "renders with TMS scheme" do
+    # MapLibre has no `tms` source property: it reads the TMS row order from
+    # `scheme: "tms"`, and ignored the `tms` key the component sent (#24).
+    test "tms={true} asks MapLibre for TMS tiles with scheme: \"tms\"" do
       assigns = %{
         id: "satellite",
         map_id: "test-map",
@@ -146,7 +148,20 @@ defmodule MaplibreX.Components.RasterTileSourceTest do
         <.raster_tile_source id={@id} map_id={@map_id} url={@url} tms={@tms} />
         """)
 
-      assert html =~ ~s(&quot;tms&quot;:true)
+      assert html =~ ~s(&quot;scheme&quot;:&quot;tms&quot;)
+      refute html =~ ~s(&quot;tms&quot;:)
+    end
+
+    test "a scheme given with tms={true} wins over it" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.raster_tile_source id="s" map_id="m" url="https://example.com/s.json" scheme="xyz" tms={true} />
+        """)
+
+      assert html =~ ~s(&quot;scheme&quot;:&quot;xyz&quot;)
+      refute html =~ ~s(&quot;tms&quot;:)
     end
 
     test "renders with scheme" do
@@ -224,7 +239,7 @@ defmodule MaplibreX.Components.RasterTileSourceTest do
       assert html =~ ~s(&quot;attribution&quot;)
       assert html =~ ~s(&quot;bounds&quot;)
       assert html =~ ~s(&quot;scheme&quot;:&quot;xyz&quot;)
-      assert html =~ ~s(&quot;tms&quot;:false)
+      refute html =~ ~s(&quot;tms&quot;:)
       assert html =~ ~s(&quot;volatile&quot;:false)
     end
 
@@ -255,7 +270,7 @@ defmodule MaplibreX.Components.RasterTileSourceTest do
       refute html =~ "minzoom"
       refute html =~ "maxzoom"
       refute html =~ "scheme"
-      assert html =~ ~s(&quot;tms&quot;:false)
+      refute html =~ ~s(&quot;tms&quot;:)
       assert html =~ ~s(&quot;volatile&quot;:false)
     end
   end
