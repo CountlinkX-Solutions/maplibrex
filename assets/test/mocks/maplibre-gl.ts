@@ -1466,6 +1466,15 @@ const POPUP_ANCHORS = ['center', 'top', 'bottom', 'left', 'right', 'top-left', '
  *   anchors, such as `"auto"`, that throws (`offset[anchor]` is undefined),
  *   as in a browser (#37); `addTo` then leaves the popup on the map without
  *   firing `open`. Without an anchor MapLibre picks one that fits.
+ * - Its DOM (#66): new content (`setDOMContent`, which `setHTML` and
+ *   `setText` call) empties the popup's content element
+ *   (`.maplibregl-popup-content`, created by the first content), appends the
+ *   node and then a close button unless `closeButton` is false. The first
+ *   positioning on a map builds the container (`.maplibregl-popup`) in the
+ *   map container, with the content element in it; so a popup on a map
+ *   without a position has none, and shows nothing. `remove` takes the
+ *   content element out of the container (the node stays in it) and drops
+ *   the container. `addTo` closes the popup when its map fires `remove`.
  */
 export class Popup extends Emitter {
   static instances: Popup[] = [];
@@ -1476,6 +1485,10 @@ export class Popup extends Emitter {
   /** The map the popup is on, while it is open. */
   map?: unknown;
   options: Record<string, any>;
+  /** MapLibre's `_content`: the content element, from the first content on. */
+  content?: HTMLElement;
+  /** MapLibre's `_container`, while the popup is placed on its map. */
+  private container?: HTMLElement;
 
   constructor(options: Record<string, any> = {}) {
     super();
@@ -1498,16 +1511,22 @@ export class Popup extends Emitter {
   getLngLat = () =>
     this.lngLat && { lng: this.lngLat[0], lat: this.lngLat[1], toArray: () => [...(this.lngLat as [number, number])] };
   isOpen = () => this.open;
+  getElement = () => this.container;
   addTo = vi.fn((map?: unknown) => {
     if (this.open) this.remove();
     this.open = true;
     this.map = map;
+    (map as FakeMap | undefined)?.on?.('remove', this.remove);
     this.position();
     this.emit('open', { type: 'open', target: this });
     return this;
   });
   remove = vi.fn(() => {
+    this.content?.remove();
+    this.container?.remove();
+    this.container = undefined;
     if (this.open) {
+      (this.map as FakeMap | undefined)?.off?.('remove', this.remove);
       this.open = false;
       this.map = undefined;
       this.emit('close', { type: 'close', target: this });
@@ -1515,16 +1534,38 @@ export class Popup extends Emitter {
     return this;
   });
   // As in MapLibre, new content replaces the popup's content, whichever kind it was.
-  setText = vi.fn((text: string) => {
-    this.text = text;
-    this.html = undefined;
+  setDOMContent = vi.fn((node: Node) => {
+    if (this.content) {
+      this.content.replaceChildren();
+    } else {
+      this.content = document.createElement('div');
+      this.content.className = 'maplibregl-popup-content';
+      this.container?.appendChild(this.content);
+    }
+    this.content.appendChild(node);
+    if (this.options.closeButton !== false) {
+      const button = document.createElement('button');
+      button.className = 'maplibregl-popup-close-button';
+      button.type = 'button';
+      button.innerHTML = '&#215;';
+      button.addEventListener('click', () => this.remove());
+      this.content.appendChild(button);
+    }
     this.position();
     return this;
   });
+  setText = vi.fn((text: string) => {
+    this.setDOMContent(document.createTextNode(text));
+    this.text = text;
+    this.html = undefined;
+    return this;
+  });
   setHTML = vi.fn((html: string) => {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    this.setDOMContent(template.content);
     this.html = html;
     this.text = undefined;
-    this.position();
     return this;
   });
   setMaxWidth = vi.fn((maxWidth: string) => {
@@ -1538,9 +1579,18 @@ export class Popup extends Emitter {
     return this;
   });
 
-  /** MapLibre's `_update`, which places the popup on the map. */
+  /** MapLibre's `_update`, which places the popup on the map, building its container the first time. */
   private position(): void {
-    if (!this.open || !this.lngLat || (this.text === undefined && this.html === undefined)) return;
+    if (!this.open || !this.map || !this.lngLat || !this.content) return;
+    if (!this.container) {
+      this.container = document.createElement('div');
+      this.container.className = 'maplibregl-popup';
+      (this.map as FakeMap).getContainer().appendChild(this.container);
+      const tip = document.createElement('div');
+      tip.className = 'maplibregl-popup-tip';
+      this.container.appendChild(tip);
+      this.container.appendChild(this.content);
+    }
     const anchor = this.options.anchor;
     if (anchor && !POPUP_ANCHORS.includes(anchor)) {
       throw new TypeError("Cannot read properties of undefined (reading 'x')");
