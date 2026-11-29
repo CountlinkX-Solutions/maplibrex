@@ -389,12 +389,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--maplibrex-control-active-background` restyles, and
   `--maplibrex-control-active-hover-background` its hover shade (by
   default the active background when that is set, else a shade darker
-  than the default tint). The group's content
+  than the default tint). The buttons at the ends of a control, and a
+  control's only button, now have the control's rounded corners on their
+  side (the left and right ends of a horizontal group), focused or not,
+  so that their background and focus ring stay inside those corners;
+  `--maplibrex-control-radius` (default `8px`) rounds the control and
+  them. The group's content
   element has the classes `maplibrex-control-group` and
   `maplibrex-control-group-horizontal` (or `-vertical`) for this, next to
   `control-group-horizontal`, which stays. Visible changes: horizontal
   groups and active buttons, including buttons an application marks with
-  `maplibregl-ctrl-active` itself, now look different.
+  `maplibregl-ctrl-active` itself, now look different; and the buttons at
+  the ends of every control on the page, MapLibre's own included, have
+  rounded corners, so a hovered one no longer shows square corners
+  outside the control's, and its focus ring follows the control's 8px
+  where MapLibre's rule gave it 4px.
 
 ## [0.2.1] - 2026-11-26
 

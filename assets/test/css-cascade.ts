@@ -191,8 +191,17 @@ interface Declaration {
   value: string;
 }
 
-/** The value of `property` that the cascade of `options.sheets` gives `element`, if any rule sets it. */
+/**
+ * The value of `property` that the cascade of `options.sheets` gives
+ * `element`, if any rule sets it; `inherit` is the parent's.
+ */
 export function cascaded(element: Element, property: string, options: CascadeOptions): string | undefined {
+  const value = cascadedHere(element, property, options);
+  if (value !== 'inherit') return value;
+  return element.parentElement ? cascaded(element.parentElement, property, options) : undefined;
+}
+
+function cascadedHere(element: Element, property: string, options: CascadeOptions): string | undefined {
   // jsdom parses a stylesheet only in a document with a browsing context;
   // the parsed sheet outlives its element, which leaves at once.
   const sheets = options.sheets.map((text) => {
