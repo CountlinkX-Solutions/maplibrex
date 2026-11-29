@@ -277,7 +277,12 @@ export function followMap(mapId: string, attach: (map: Map) => (mapRemoved: bool
       const { detach } = current;
       current = undefined;
       map.off('remove', onRemove);
-      detach?.(true);
+      // A throw here would keep the map's other `remove` listeners from running.
+      try {
+        detach?.(true);
+      } catch (error) {
+        console.error(`[MaplibreX] Error leaving removed map "${mapId}":`, error);
+      }
       if (stopped) return;
       cancelWait = MapManager.isRegistered(mapId, map)
         ? MapManager.whenNextRegistered(mapId, follow)

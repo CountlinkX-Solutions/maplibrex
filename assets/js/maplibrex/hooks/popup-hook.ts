@@ -30,11 +30,14 @@
  * pick the anchor that fits; MapLibre has no `"auto"` anchor and throws
  * positioning a popup given one.
  *
- * The popup waits for its map (`MapManager.whenReady`): a popup rendered
- * before its map opens, as last rendered, once the map is registered.
- * Popups are DOM overlays, not part of the map style, so a style change
- * leaves them alone. Opening the popup as rendered, at mount or when the
- * map arrives, pushes nothing: the LiveView rendered it so.
+ * The popup follows the map registered under its map id (`followMap`): a
+ * popup rendered before its map opens, as last rendered, once the map is
+ * registered. When its map is removed, it is taken off quietly, keeping
+ * whether it is open, and opens again on the map rendered in its place under
+ * the same id (#82), with its content. Popups are DOM overlays, not part of
+ * the map style, so a style change leaves them alone. Opening the popup as
+ * rendered, at mount or when a map arrives, and taking it off a removed map
+ * push nothing: the LiveView rendered it so.
  *
  * Commands. `open` (at an optional `lng_lat`), `close`, `toggle` and
  * `set_location` (to `lng_lat`, without opening the popup) come as DOM events
@@ -52,7 +55,7 @@
 import * as maplibregl from 'maplibre-gl';
 import type { HookContext, LiveViewHook, PopupConfig } from '../types';
 import { listenForCommands } from '../core/dom-commands';
-import { MapManager } from '../core/map-manager';
+import { followMap } from '../core/map-manager';
 import { isEqual } from '../core/managed-item';
 import { logger } from '../core/logger';
 import { given } from '../core/options';
@@ -64,7 +67,7 @@ interface PopupHookState {
   popup: maplibregl.Popup;
   /** The slot, and where it is shown. */
   content: PopupContent;
-  /** The map, once it is registered. */
+  /** The map, while one is registered under the map id. */
   map?: maplibregl.Map;
   /** Where the popup is, from `lngLat` or a command; none until it is given one (#65). */
   lngLat?: [number, number];
@@ -72,7 +75,8 @@ interface PopupHookState {
   open: boolean;
   /** Set while the hook opens or closes the popup without telling the LiveView. */
   quiet: boolean;
-  cancelMapWait: () => void;
+  /** Stop following the map: the popup leaves it, or stops waiting for one. */
+  stopFollowing: () => void;
   /** Detach the popup's `open` and `close` listeners. */
   detach: () => void;
   /** Stop taking the commands dispatched to the element. */
@@ -171,10 +175,12 @@ function quietly(state: PopupHookState, change: () => void): void {
   }
 }
 
-/** Replace the popup with one built from the current config, where it was and open if it was, without a push. */
-function rebuild(hook: HookContext, state: PopupHookState): void {
+/**
+ * Replace the popup with one built from the current config, where it was and
+ * open if it was (or as `open` says), without a push.
+ */
+function rebuild(hook: HookContext, state: PopupHookState, open = isOpen(state)): void {
   const old = state.popup;
-  const open = isOpen(state);
   state.detach();
   old.remove();
   state.content.place();
@@ -230,7 +236,7 @@ export const PopupHook: LiveViewHook = {
         lngLat: config.lngLat ?? undefined,
         open: false,
         quiet: false,
-        cancelMapWait: () => {},
+        stopFollowing: () => {},
         detach: () => {},
         stopCommands: () => {}
       };
@@ -252,11 +258,20 @@ export const PopupHook: LiveViewHook = {
         Object.fromEntries(handlers.map(([name, apply]) => [`maplibrex:popup_${name}`, apply]))
       );
 
-      const cancel = MapManager.whenReady(config.mapId || 'default', (map) => {
+      state.stopFollowing = followMap(config.mapId || 'default', (map) => {
         state.map = map;
         quietly(state, () => setOpen(state, state.open));
+        return (mapRemoved) => {
+          // Heard before MapLibre's popup closes itself on its map's `remove`.
+          const open = state.popup.isOpen();
+          state.map = undefined;
+          // `destroyed()` removes the popup. A removed map: a new popup, closed,
+          // to open on the next map as this one was. The old one goes quietly,
+          // and stays the one that closes itself on the old map's `remove`,
+          // which may come after the next map is here.
+          if (mapRemoved) rebuild(this, state, open);
+        };
       });
-      state.cancelMapWait = cancel;
 
       logger.debug(`[MaplibreX] Popup "${config.id}" created`);
     } catch (error) {
@@ -311,9 +326,9 @@ export const PopupHook: LiveViewHook = {
 
     try {
       // The popup goes with the component: nothing to tell the LiveView.
-      state.cancelMapWait();
       state.stopCommands();
       state.detach();
+      state.stopFollowing();
       state.popup.remove();
       state.content.dispose();
       logger.debug(`[MaplibreX] Popup "${state.config.id}" destroyed`);

@@ -4,11 +4,14 @@
  * Manages a map marker, its drag and drop and its popup, and pushes the
  * marker's events.
  *
- * The marker is added once its map is registered (`MapManager.whenReady`),
- * from the config the element carries by then, so it does not depend on the
- * map being rendered first. Markers and their popups are DOM overlays, not
- * part of the map style: a style change leaves them alone, and their updates
- * apply at once.
+ * The marker follows the map registered under its map id (`followMap`): it
+ * is added once that map is registered, from the config the element carries
+ * by then, so it does not depend on the map being rendered first, and again
+ * on the map rendered in place of a removed one under the same id (#82),
+ * where it was (where the user dropped it, unless the config has moved it
+ * since) and with its popup open if it was. Markers and their popups are DOM
+ * overlays, not part of the map style: a style change leaves them alone, and
+ * their updates apply at once.
  *
  * The popup follows the config (#36): a `popup` added after mount is attached
  * to the marker, one no longer rendered is removed (closed if open), new text
@@ -19,7 +22,7 @@
 // maplibre-gl v6 is ESM-only and no longer has a default export.
 import * as maplibregl from 'maplibre-gl';
 import type { LiveViewHook, MarkerConfig } from '../types';
-import { MapManager } from '../core/map-manager';
+import { followMap } from '../core/map-manager';
 
 import { logger } from '../core/logger';
 import { isEqual } from '../core/managed-item';
@@ -40,6 +43,15 @@ interface MarkerHookState {
   popup?: maplibregl.Popup;
   /** A recreation requested during a drag, waiting for it to end. */
   recreateOnDragEnd?: boolean;
+}
+
+/** What a marker whose map was removed takes to the next map (#82). */
+interface LeftMarker {
+  /** Where the marker was. */
+  lngLat: [number, number];
+  /** The config it had then: a new `lngLat` in the config since wins. */
+  config: MarkerConfig;
+  popupOpen: boolean;
 }
 
 /** `marker:dragging` is pushed at most once per this many milliseconds. */
@@ -222,16 +234,33 @@ export const MarkerHook: LiveViewHook = {
       }
 
       // Right away when the map is registered, otherwise once it is, with
-      // the config the element carries by then.
-      this._maplibrex_marker_wait = MapManager.whenReady(config.mapId || 'default', (map) => {
-        this._maplibrex_marker_wait = undefined;
+      // the config the element carries by then; and so on each map
+      // registered in place of a removed one (#82).
+      let left: LeftMarker | undefined;
+      this._maplibrex_marker_follow = followMap(config.mapId || 'default', (map) => {
         const current = readConfig(el) ?? config;
+        const lngLat = left && isEqual(current.lngLat, left.config.lngLat) ? left.lngLat : current.lngLat;
         const popup = current.popup ? createPopup(current.popup) : undefined;
-        const { marker, isDragging, dispose } = createMarker(this, map, current, popup);
+        const { marker, isDragging, dispose } = createMarker(this, map, current, popup, lngLat);
+        if (popup && left?.popupOpen) marker.togglePopup();
+        left = undefined;
 
         const state: MarkerHookState = { marker, isDragging, dispose, map, config: current, popup };
         this._maplibrex_marker = state;
         logger.debug(`[MaplibreX] Marker "${current.id}" created`);
+
+        return (mapRemoved) => {
+          if (this._maplibrex_marker !== state) return;
+          this._maplibrex_marker = undefined;
+          if (mapRemoved) {
+            const position = state.marker.getLngLat().toArray() as [number, number];
+            left = { lngLat: position, config: state.config, popupOpen: state.popup?.isOpen() ?? false };
+          }
+          // Remove the marker; MapLibre closes its popup with it.
+          state.dispose();
+          state.marker.remove();
+          logger.debug(`[MaplibreX] Marker "${state.config.id}" ${mapRemoved ? 'left its removed map' : 'destroyed'}`);
+        };
       });
     } catch (error) {
       console.error('[MaplibreX] Error mounting marker:', error);
@@ -323,20 +352,12 @@ export const MarkerHook: LiveViewHook = {
   },
 
   destroyed(this: any) {
-    // A marker still waiting for its map is never added.
-    this._maplibrex_marker_wait?.();
-    this._maplibrex_marker_wait = undefined;
-
-    const state: MarkerHookState | undefined = (this as any)._maplibrex_marker;
-    if (!state) return;
-    this._maplibrex_marker = undefined;
+    // Removes the marker from its map, or, while it waits for one, stops waiting.
+    const stopFollowing: (() => void) | undefined = this._maplibrex_marker_follow;
+    this._maplibrex_marker_follow = undefined;
 
     try {
-      // Remove the marker; MapLibre closes its popup with it.
-      state.dispose();
-      state.marker.remove();
-      logger.debug(`[MaplibreX] Marker "${state.config.id}" destroyed`);
-
+      stopFollowing?.();
     } catch (error) {
       console.error('[MaplibreX] Error destroying marker:', error);
     }

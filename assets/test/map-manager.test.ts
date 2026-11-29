@@ -125,6 +125,28 @@ describe('followMap (#3, #82)', () => {
     expect(calls).toEqual(['detach', 'own listener']);
   });
 
+  it('logs a detach that throws on removal, and the map’s other listeners and the next map still come', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first = new FakeMap();
+    const second = new FakeMap();
+    const calls: string[] = [];
+    MapManager.register('a', first as never);
+    followMap('a', (map) => {
+      calls.push(map === first ? 'attach first' : 'attach second');
+      return () => {
+        if (map === first) throw new Error('boom');
+      };
+    });
+    first.on('remove', () => calls.push('other listener'));
+
+    MapManager.unregister('a', first as never);
+    first.remove();
+    MapManager.register('a', second as never);
+
+    expect(calls).toEqual(['attach first', 'other listener', 'attach second']);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('"a"'), expect.any(Error));
+  });
+
   it('detaches with `false` when stopped, takes its listener off the map and attaches no more', () => {
     const first = new FakeMap();
     const calls: string[] = [];
