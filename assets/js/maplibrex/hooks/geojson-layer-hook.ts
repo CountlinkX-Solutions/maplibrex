@@ -13,13 +13,18 @@
  * zoom with `setClusterOptions`; any other source change (turning clustering
  * off, cluster properties, `generateId`) replaces the source under the layer.
  *
- * Server commands. `layer:set_paint_property`, `layer:set_layout_property`,
- * `layer:set_filter` and `layer:set_data` change the layer's desired state on
- * top of the rendered config, so what they set survives style changes and
- * re-renders. A commanded value holds until the rendered value of the same
- * property (the same paint or layout property, the filter, the data) changes:
- * whichever changed last wins. A `null` value resets the property to its
- * default.
+ * Commands. `set_paint_property`, `set_layout_property`, `set_filter` and
+ * `set_data` come as DOM events on the element,
+ * `maplibrex:layer_set_paint_property` and so on, which the component's JS
+ * helpers (`GeoJSONLayer.set_paint_property/3`, `hide/1`, ...) dispatch in
+ * the browser (#22; see core/dom-commands.ts), or from the server as
+ * `layer:set_paint_property` and so on (`push_event/3`, with the layer's id
+ * as `layer_id`). Both carry the same payload. They change the layer's
+ * desired state on top of the rendered config, so what they set survives
+ * style changes and re-renders. A commanded value holds until the rendered
+ * value of the same property (the same paint or layout property, the
+ * filter, the data) changes: whichever changed last wins. A `null` value
+ * resets the property to its default.
  *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
@@ -33,6 +38,7 @@
 import type { HookContext, LiveViewHook } from '../types';
 import { type DesiredLayer, type LayerListener, type LayerSpec, ManagedLayer } from '../core/managed-layer';
 import { type InPlaceUpdate, type InPlaceUpdates, ManagedSource, type SourceSpec } from '../core/managed-source';
+import { listenForCommands } from '../core/dom-commands';
 import { isEqual } from '../core/managed-item';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
@@ -76,6 +82,8 @@ interface GeoJSONLayerHookState {
   commanded: Commanded;
   source: ManagedSource;
   layer: ManagedLayer;
+  /** Stop taking the commands dispatched to the element. */
+  stopCommands: () => void;
 }
 
 interface GeoJSONLayerHookContext extends HookContext {
@@ -207,32 +215,40 @@ export const GeoJSONLayerHook: LiveViewHook = {
         label: `GeoJSON layer "${layerId}"`,
         listeners: featureListeners(this, layerId)
       });
-      const state: GeoJSONLayerHookState = { config, commanded, source, layer };
+      const state: GeoJSONLayerHookState = { config, commanded, source, layer, stopCommands: () => {} };
       this._maplibrex_geojson_layer = state;
 
-      const command = (event: string, apply: (payload: any) => void) =>
-        this.handleEvent(event, (payload: any) => {
+      const updateLayer = () => layer.update(desiredLayer(state.config, commanded));
+      const commands: [string, (payload: any) => void][] = [
+        ['set_paint_property', (payload) => {
+          commanded.paint[payload.property] = payload.value;
+          updateLayer();
+        }],
+        ['set_layout_property', (payload) => {
+          commanded.layout[payload.property] = payload.value;
+          updateLayer();
+        }],
+        ['set_filter', (payload) => {
+          commanded.filter = { value: payload.filter };
+          updateLayer();
+        }],
+        ['set_data', (payload) => {
+          commanded.data = { value: payload.data };
+          source.update(desiredSource(state.config, commanded));
+        }]
+      ];
+
+      for (const [name, apply] of commands) {
+        this.handleEvent(`layer:${name}`, (payload: any) => {
           if (payload.layer_id !== layerId || this._maplibrex_geojson_layer !== state) return;
           apply(payload);
         });
-      const updateLayer = () => layer.update(desiredLayer(state.config, commanded));
-
-      command('layer:set_paint_property', (payload) => {
-        commanded.paint[payload.property] = payload.value;
-        updateLayer();
-      });
-      command('layer:set_layout_property', (payload) => {
-        commanded.layout[payload.property] = payload.value;
-        updateLayer();
-      });
-      command('layer:set_filter', (payload) => {
-        commanded.filter = { value: payload.filter };
-        updateLayer();
-      });
-      command('layer:set_data', (payload) => {
-        commanded.data = { value: payload.data };
-        source.update(desiredSource(state.config, commanded));
-      });
+      }
+      // Dispatched to this element, so meant for this layer whatever their `layer_id`.
+      state.stopCommands = listenForCommands(
+        this.el,
+        Object.fromEntries(commands.map(([name, apply]) => [`maplibrex:layer_${name}`, apply]))
+      );
 
       logger.debug(`[MaplibreX] GeoJSON Layer "${layerId}" created`);
     } catch (error) {
@@ -263,6 +279,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
     this._maplibrex_geojson_layer = undefined;
 
     try {
+      state.stopCommands();
       // The layer first: its source cannot go while it uses it.
       state.layer.destroy();
       state.source.destroy();

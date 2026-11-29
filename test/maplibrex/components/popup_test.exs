@@ -249,42 +249,37 @@ defmodule MaplibreX.Components.PopupTest do
     end
   end
 
-  describe "JS commands" do
-    test "open/2 generates correct JS command" do
-      command = MaplibreX.Components.Popup.open("my-popup", [-74.5, 40])
+  describe "JS commands act in the browser (#22)" do
+    # Each one dispatches a DOM event to the popup's element, which its hook
+    # handles, with the payload of the server event of the same name as its
+    # detail: no event reaches the LiveView.
+    alias MaplibreX.Components.Popup
 
-      assert %Phoenix.LiveView.JS{} = command
-      assert [["push", %{event: "popup:open", target: "#my-popup", value: value}]] = command.ops
-      assert value.popup_id == "my-popup"
-      assert value.lng_lat == [-74.5, 40]
+    defp dispatched(%Phoenix.LiveView.JS{ops: ops}) do
+      assert [["dispatch", %{event: event, to: to, detail: detail} = args]] = ops
+      refute Map.has_key?(args, :bubbles)
+      {event, to, detail}
     end
 
-    test "close/1 generates correct JS command" do
-      command = MaplibreX.Components.Popup.close("my-popup")
-
-      assert %Phoenix.LiveView.JS{} = command
-      assert [["push", %{event: "popup:close", target: "#my-popup", value: value}]] = command.ops
-      assert value.popup_id == "my-popup"
+    test "open/2" do
+      assert {"maplibrex:popup_open", "#my-popup", %{popup_id: "my-popup", lng_lat: [-74.5, 40]}} =
+               dispatched(Popup.open("my-popup", [-74.5, 40]))
     end
 
-    test "toggle/1 generates correct JS command" do
-      command = MaplibreX.Components.Popup.toggle("my-popup")
-
-      assert %Phoenix.LiveView.JS{} = command
-      assert [["push", %{event: "popup:toggle", target: "#my-popup", value: value}]] = command.ops
-      assert value.popup_id == "my-popup"
+    test "close/1" do
+      assert {"maplibrex:popup_close", "#my-popup", %{popup_id: "my-popup"}} =
+               dispatched(Popup.close("my-popup"))
     end
 
-    test "set_location/2 generates correct JS command" do
-      command = MaplibreX.Components.Popup.set_location("my-popup", [-122.4, 37.8])
+    test "toggle/1" do
+      assert {"maplibrex:popup_toggle", "#my-popup", %{popup_id: "my-popup"}} =
+               dispatched(Popup.toggle("my-popup"))
+    end
 
-      assert %Phoenix.LiveView.JS{} = command
-
-      assert [["push", %{event: "popup:set_location", target: "#my-popup", value: value}]] =
-               command.ops
-
-      assert value.popup_id == "my-popup"
-      assert value.lng_lat == [-122.4, 37.8]
+    test "set_location/2" do
+      assert {"maplibrex:popup_set_location", "#my-popup",
+              %{popup_id: "my-popup", lng_lat: [-122.4, 37.8]}} =
+               dispatched(Popup.set_location("my-popup", [-122.4, 37.8]))
     end
   end
 end

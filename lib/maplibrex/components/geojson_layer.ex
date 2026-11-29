@@ -165,13 +165,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
 
   ## JavaScript Commands
 
-  What the `layer:set_paint_property`, `layer:set_layout_property`,
-  `layer:set_filter` and `layer:set_data` commands set is kept on top of the
-  rendered attributes, so it survives style changes and re-renders that leave
-  that property alone; a re-render that changes the same property, or a later
-  command, wins.
-
-  You can control layers from LiveView using:
+  These functions return `Phoenix.LiveView.JS` commands that change the layer
+  in the browser, with no round trip to the server, like the map's
+  `MaplibreX.Components.Map.fly_to/4`. Use them in `phx-click` and the other
+  bindings:
 
       # Update layer paint properties
       MaplibreX.Components.GeoJSONLayer.set_paint_property("layer-id", "fill-color", "#ff0000")
@@ -184,6 +181,25 @@ defmodule MaplibreX.Components.GeoJSONLayer do
 
       # Update source data
       MaplibreX.Components.GeoJSONLayer.set_data("layer-id", new_geojson_data)
+
+      # Show or hide the layer
+      MaplibreX.Components.GeoJSONLayer.hide("layer-id")
+
+  Each one dispatches a DOM event to the layer's element, which its hook
+  handles: `maplibrex:layer_set_paint_property`,
+  `maplibrex:layer_set_layout_property`, `maplibrex:layer_set_filter` or
+  `maplibrex:layer_set_data`, with the payload of the server command of the
+  same name below as its `detail`. Your own JavaScript can dispatch them too.
+
+  From the server, push the same commands with `Phoenix.LiveView.push_event/3`:
+  `layer:set_paint_property` (`layer_id`, `property`, `value`),
+  `layer:set_layout_property` (the same), `layer:set_filter` (`layer_id`,
+  `filter`) and `layer:set_data` (`layer_id`, `data`).
+
+  What a command sets, from either side, is kept on top of the rendered
+  attributes, so it survives style changes and re-renders that leave that
+  property alone; a re-render that changes the same property, or a later
+  command, wins. A `nil` value resets the property to its default.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
@@ -274,7 +290,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
   @doc """
-  Sets a paint property on a layer.
+  Sets a paint property on a layer, in the browser.
 
   ## Examples
 
@@ -282,15 +298,13 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         Change Color
       </button>
   """
+  @spec set_paint_property(String.t(), String.t(), term()) :: JS.t()
   def set_paint_property(layer_id, property, value) do
-    JS.push("layer:set_paint_property",
-      value: %{layer_id: layer_id, property: property, value: value},
-      target: "##{layer_id}"
-    )
+    command(layer_id, "set_paint_property", %{property: property, value: value})
   end
 
   @doc """
-  Sets a layout property on a layer.
+  Sets a layout property on a layer, in the browser.
 
   ## Examples
 
@@ -298,15 +312,13 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         Hide Layer
       </button>
   """
+  @spec set_layout_property(String.t(), String.t(), term()) :: JS.t()
   def set_layout_property(layer_id, property, value) do
-    JS.push("layer:set_layout_property",
-      value: %{layer_id: layer_id, property: property, value: value},
-      target: "##{layer_id}"
-    )
+    command(layer_id, "set_layout_property", %{property: property, value: value})
   end
 
   @doc """
-  Sets a filter on a layer.
+  Sets a filter on a layer, in the browser; `nil` removes it.
 
   ## Examples
 
@@ -314,15 +326,17 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         Show Parks Only
       </button>
   """
+  @spec set_filter(String.t(), term()) :: JS.t()
   def set_filter(layer_id, filter) do
-    JS.push("layer:set_filter",
-      value: %{layer_id: layer_id, filter: filter},
-      target: "##{layer_id}"
-    )
+    command(layer_id, "set_filter", %{filter: filter})
   end
 
   @doc """
-  Updates the source data for a layer.
+  Replaces the source data for a layer, in the browser.
+
+  The data goes into the page with the command (in the `phx-click`
+  attribute, say), so keep it small; for large or changing data, update
+  the `data` assign instead.
 
   ## Examples
 
@@ -330,15 +344,13 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         Update Data
       </button>
   """
+  @spec set_data(String.t(), map()) :: JS.t()
   def set_data(layer_id, data) do
-    JS.push("layer:set_data",
-      value: %{layer_id: layer_id, data: data},
-      target: "##{layer_id}"
-    )
+    command(layer_id, "set_data", %{data: data})
   end
 
   @doc """
-  Shows a layer by setting visibility to "visible".
+  Shows a layer by setting visibility to "visible", in the browser.
 
   ## Examples
 
@@ -346,12 +358,13 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         Show Layer
       </button>
   """
+  @spec show(String.t()) :: JS.t()
   def show(layer_id) do
     set_layout_property(layer_id, "visibility", "visible")
   end
 
   @doc """
-  Hides a layer by setting visibility to "none".
+  Hides a layer by setting visibility to "none", in the browser.
 
   ## Examples
 
@@ -359,7 +372,17 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         Hide Layer
       </button>
   """
+  @spec hide(String.t()) :: JS.t()
   def hide(layer_id) do
     set_layout_property(layer_id, "visibility", "none")
+  end
+
+  # The DOM event the layer's hook takes for `name`, dispatched to its
+  # element with the payload of the `layer:<name>` server command (#22).
+  defp command(layer_id, name, payload) do
+    JS.dispatch("maplibrex:layer_#{name}",
+      to: "##{layer_id}",
+      detail: Map.put(payload, :layer_id, layer_id)
+    )
   end
 end

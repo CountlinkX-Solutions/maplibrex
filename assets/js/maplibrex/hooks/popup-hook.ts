@@ -28,9 +28,13 @@
  * leaves them alone. Opening the popup as rendered, at mount or when the
  * map arrives, pushes nothing: the LiveView rendered it so.
  *
- * Server commands `popup:open`, `popup:close`, `popup:toggle` and
- * `popup:set_location` (`push_event/3`, with the popup's id as `popup_id`)
- * act on the popup until a re-render changes `open` or `lngLat`.
+ * Commands. `open` (at an optional `lng_lat`), `close`, `toggle` and
+ * `set_location` (to `lng_lat`, without opening the popup) come as DOM events
+ * on the element, `maplibrex:popup_open` and so on, which the component's JS
+ * helpers (`Popup.open/2`, ...) dispatch in the browser (#22; see
+ * core/dom-commands.ts), or from the server as `popup:open` and so on
+ * (`push_event/3`, with the popup's id as `popup_id`). What they do holds
+ * until a re-render changes `open` or `lngLat`.
  *
  * Events pushed (through `push`, core/push.ts): `popup:opened` and
  * `popup:closed`, whenever the popup opens or closes otherwise.
@@ -39,6 +43,7 @@
 // maplibre-gl v6 is ESM-only and no longer has a default export.
 import * as maplibregl from 'maplibre-gl';
 import type { HookContext, LiveViewHook, PopupConfig } from '../types';
+import { listenForCommands } from '../core/dom-commands';
 import { MapManager } from '../core/map-manager';
 import { isEqual } from '../core/managed-item';
 import { logger } from '../core/logger';
@@ -59,6 +64,8 @@ interface PopupHookState {
   cancelMapWait: () => void;
   /** Detach the popup's `open` and `close` listeners. */
   detach: () => void;
+  /** Stop taking the commands dispatched to the element. */
+  stopCommands: () => void;
 }
 
 interface PopupHookContext extends HookContext {
@@ -156,7 +163,7 @@ function rebuild(hook: HookContext, state: PopupHookState): void {
   quietly(state, () => setOpen(state, open));
 }
 
-/** The commands a popup takes from the server, by name; `lng_lat` is optional for `open`. */
+/** The commands a popup takes, by name; `lng_lat` is optional for `open`. */
 function commands(state: PopupHookState): Record<string, (payload: { lng_lat?: [number, number] }) => void> {
   return {
     open: ({ lng_lat }) => {
@@ -196,17 +203,24 @@ export const PopupHook: LiveViewHook = {
         open: shouldBeOpen(config),
         quiet: false,
         cancelMapWait: () => {},
-        detach: () => {}
+        detach: () => {},
+        stopCommands: () => {}
       };
       this._maplibrex_popup = state;
       state.detach = listen(this, state, popup);
 
-      for (const [name, apply] of Object.entries(commands(state))) {
+      const handlers = Object.entries(commands(state));
+      for (const [name, apply] of handlers) {
         this.handleEvent(`popup:${name}`, (payload: any) => {
           if (this._maplibrex_popup !== state || payload?.popup_id !== state.config.id) return;
           apply(payload);
         });
       }
+      // Dispatched to this element, so meant for this popup whatever their `popup_id`.
+      state.stopCommands = listenForCommands(
+        el,
+        Object.fromEntries(handlers.map(([name, apply]) => [`maplibrex:popup_${name}`, apply]))
+      );
 
       const cancel = MapManager.whenReady(config.mapId || 'default', (map) => {
         state.map = map;
@@ -258,6 +272,7 @@ export const PopupHook: LiveViewHook = {
     try {
       // The popup goes with the component: nothing to tell the LiveView.
       state.cancelMapWait();
+      state.stopCommands();
       state.detach();
       state.popup.remove();
       logger.debug(`[MaplibreX] Popup "${state.config.id}" destroyed`);

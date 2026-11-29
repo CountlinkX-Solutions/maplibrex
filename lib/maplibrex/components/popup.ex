@@ -126,7 +126,10 @@ defmodule MaplibreX.Components.Popup do
 
   ## JavaScript Commands
 
-  You can control popups from LiveView using:
+  These functions return `Phoenix.LiveView.JS` commands that act on the
+  popup in the browser, with no round trip to the server, like the map's
+  `MaplibreX.Components.Map.fly_to/4`. Use them in `phx-click` and the other
+  bindings:
 
       # Open popup at specific location
       MaplibreX.Components.Popup.open("popup-id", [-74.5, 40])
@@ -140,8 +143,20 @@ defmodule MaplibreX.Components.Popup do
       # Move popup without opening it
       MaplibreX.Components.Popup.set_location("popup-id", [-74.5, 40])
 
-  The content follows the slot: to change it, change the assigns the slot
-  renders.
+  Each one dispatches a DOM event to the popup's element, which its hook
+  handles: `maplibrex:popup_open`, `maplibrex:popup_close`,
+  `maplibrex:popup_toggle` or `maplibrex:popup_set_location`, with the
+  payload of the server command of the same name below as its `detail`. Your
+  own JavaScript can dispatch them too.
+
+  From the server, push the same commands with `Phoenix.LiveView.push_event/3`:
+  `popup:open` (`popup_id`, optional `lng_lat`), `popup:close`,
+  `popup:toggle` (`popup_id`) and `popup:set_location` (`popup_id`,
+  `lng_lat`).
+
+  What a command does, from either side, holds until a re-render changes
+  `open` or `lng_lat` (see Updates). The content follows the slot: to change
+  it, change the assigns the slot renders.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
@@ -209,7 +224,7 @@ defmodule MaplibreX.Components.Popup do
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
   @doc """
-  Opens a popup at the specified coordinates.
+  Opens a popup at the specified coordinates, in the browser.
 
   ## Examples
 
@@ -217,15 +232,13 @@ defmodule MaplibreX.Components.Popup do
         Show Popup
       </button>
   """
+  @spec open(String.t(), [number()]) :: JS.t()
   def open(popup_id, lng_lat) when is_list(lng_lat) do
-    JS.push("popup:open",
-      value: %{popup_id: popup_id, lng_lat: lng_lat},
-      target: "##{popup_id}"
-    )
+    command(popup_id, "open", %{lng_lat: lng_lat})
   end
 
   @doc """
-  Closes a popup.
+  Closes a popup, in the browser.
 
   ## Examples
 
@@ -233,15 +246,13 @@ defmodule MaplibreX.Components.Popup do
         Hide Popup
       </button>
   """
+  @spec close(String.t()) :: JS.t()
   def close(popup_id) do
-    JS.push("popup:close",
-      value: %{popup_id: popup_id},
-      target: "##{popup_id}"
-    )
+    command(popup_id, "close", %{})
   end
 
   @doc """
-  Toggles a popup's visibility.
+  Toggles a popup's visibility, in the browser.
 
   ## Examples
 
@@ -249,15 +260,13 @@ defmodule MaplibreX.Components.Popup do
         Toggle Popup
       </button>
   """
+  @spec toggle(String.t()) :: JS.t()
   def toggle(popup_id) do
-    JS.push("popup:toggle",
-      value: %{popup_id: popup_id},
-      target: "##{popup_id}"
-    )
+    command(popup_id, "toggle", %{})
   end
 
   @doc """
-  Sets the popup location without opening it.
+  Sets the popup location without opening it, in the browser.
 
   ## Examples
 
@@ -265,10 +274,17 @@ defmodule MaplibreX.Components.Popup do
         Move Popup
       </button>
   """
+  @spec set_location(String.t(), [number()]) :: JS.t()
   def set_location(popup_id, lng_lat) when is_list(lng_lat) do
-    JS.push("popup:set_location",
-      value: %{popup_id: popup_id, lng_lat: lng_lat},
-      target: "##{popup_id}"
+    command(popup_id, "set_location", %{lng_lat: lng_lat})
+  end
+
+  # The DOM event the popup's hook takes for `name`, dispatched to its
+  # element with the payload of the `popup:<name>` server command (#22).
+  defp command(popup_id, name, payload) do
+    JS.dispatch("maplibrex:popup_#{name}",
+      to: "##{popup_id}",
+      detail: Map.put(payload, :popup_id, popup_id)
     )
   end
 end

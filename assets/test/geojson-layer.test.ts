@@ -626,3 +626,83 @@ describe('a geojson layer in a LiveView', () => {
     expect(lv.pushes).toEqual([['layer:source_loaded', { ...IDS, sourceId: SOURCE_ID }]]);
   });
 });
+
+describe('JS commands, in the browser (#22)', () => {
+  /** What `GeoJSONLayer.<helper>(...)` renders into a `phx-click`: one dispatch op. */
+  const dispatchOp = (event: string, detail: Record<string, unknown>) =>
+    JSON.stringify([['dispatch', { event, to: `#${ID}`, detail }]]);
+
+  const dispatch = (el: HTMLElement, event: string, detail: Record<string, unknown>) =>
+    el.dispatchEvent(new CustomEvent(event, { detail, bubbles: true }));
+
+  it('act on the layer and its source, as the server commands do, with no event to the server', () => {
+    const map = register();
+    const m = mountHook(GeoJSONLayerHook, configWith());
+
+    dispatch(m.el, 'maplibrex:layer_set_paint_property', { layer_id: ID, property: 'circle-radius', value: 12 });
+    dispatch(m.el, 'maplibrex:layer_set_layout_property', { layer_id: ID, property: 'visibility', value: 'none' });
+    dispatch(m.el, 'maplibrex:layer_set_filter', { layer_id: ID, filter: ['has', 'name'] });
+    dispatch(m.el, 'maplibrex:layer_set_data', { layer_id: ID, data: DATA });
+
+    expect(map.getLayer(ID)).toMatchObject({
+      paint: { 'circle-radius': 12 }, layout: { visibility: 'none' }, filter: ['has', 'name']
+    });
+    expect(map.getSource(SOURCE_ID).setData).toHaveBeenCalledWith(DATA);
+    // Only the layer's own event.
+    expect(pushed(m)).toEqual(['layer:source_loaded']);
+  });
+
+  it('keep what they set through a re-render that does not change it', () => {
+    const map = register();
+    const m = mountHook(GeoJSONLayerHook, configWith());
+    dispatch(m.el, 'maplibrex:layer_set_layout_property', { property: 'visibility', value: 'none' });
+
+    m.update(configWith({ paint: { 'circle-radius': 9, 'circle-color': '#e55e5e' } }));
+
+    expect(map.getLayer(ID)).toMatchObject({ paint: { 'circle-radius': 9 }, layout: { visibility: 'none' } });
+  });
+
+  it('run from the ops the helpers render, through LiveView', () => {
+    const view = renderLiveView(
+      `<div id="map" phx-hook="MapHook"></div><div id="${ID}" phx-hook="GeoJSONLayerHook" data-config='${JSON.stringify(configWith())}'></div><button id="hide">Hide</button>`
+    );
+    const map = MapManager.get('map') as unknown as FakeMap;
+
+    view.execJS(
+      document.getElementById('hide')!,
+      dispatchOp('maplibrex:layer_set_layout_property', { layer_id: ID, property: 'visibility', value: 'none' })
+    );
+
+    expect(map.getLayer(ID).layout).toEqual({ visibility: 'none' });
+    expect(view.pushes.map(([event]) => event)).toEqual(['layer:source_loaded']);
+  });
+
+  it('are not taken from events dispatched to elements inside the layer element', () => {
+    const map = register();
+    const m = mountHook(GeoJSONLayerHook, configWith());
+    const child = document.createElement('span');
+    m.el.appendChild(child);
+
+    dispatch(child, 'maplibrex:layer_set_paint_property', { property: 'circle-radius', value: 30 });
+
+    expect(map.getLayer(ID).paint['circle-radius']).toBe(6);
+  });
+
+  it('stop with the layer: destroyed() removes every listener it added', () => {
+    const add = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+    const remove = vi.spyOn(HTMLElement.prototype, 'removeEventListener');
+    const commands = (spy: typeof add) =>
+      spy.mock.calls.filter(([type]) => String(type).startsWith('maplibrex:')).map(([type, listener]) => [type, listener]);
+    register();
+    const m = mountHook(GeoJSONLayerHook, configWith());
+
+    expect(commands(add).map(([type]) => type).sort()).toEqual([
+      'maplibrex:layer_set_data',
+      'maplibrex:layer_set_filter',
+      'maplibrex:layer_set_layout_property',
+      'maplibrex:layer_set_paint_property'
+    ]);
+    m.destroy();
+    expect(commands(remove)).toEqual(commands(add));
+  });
+});

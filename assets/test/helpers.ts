@@ -43,6 +43,12 @@ export interface LiveViewHarness {
   pushes: [string, unknown][];
   /** Deliver the server's answers to the pushes so far, in order (see `server`). */
   answer(): void;
+  /**
+   * Run `encoded`, a `Phoenix.LiveView.JS` command as it is rendered into a
+   * `phx-click` (its ops as JSON), from `el`, through LiveView's own JS
+   * command runner (`liveSocket.execJS`), as a click on `el` would.
+   */
+  execJS(el: Element, encoded: string): void;
 }
 
 export interface LiveViewOptions {
@@ -119,6 +125,9 @@ export function renderLiveView(
     pushes,
     answer() {
       answers.splice(0).forEach((send) => send());
+    },
+    execJS(el, encoded) {
+      liveSocket.execJS(el, encoded);
     }
   };
 }

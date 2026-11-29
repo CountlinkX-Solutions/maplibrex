@@ -148,6 +148,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the page no longer pushes `popup:closed`. The docs no longer show
   `Popup.set_content/2`, which does not exist: the content follows the
   slot.
+- The JS commands of `geojson_layer` and `popup` did nothing in the
+  browser ([#22]): `GeoJSONLayer.set_paint_property/3`,
+  `set_layout_property/3`, `set_filter/2`, `set_data/2`, `show/1` and
+  `hide/1`, and `Popup.open/2`, `close/1`, `toggle/1` and `set_location/2`
+  returned `JS.push`, which sends the event to the LiveView, where no
+  handler is defined (an unhandled event crashes the LiveView). They now
+  act in the browser, like the map's `fly_to/4`: each one dispatches a DOM
+  event to the component's element (`maplibrex:layer_set_paint_property`,
+  `maplibrex:popup_open` and so on), with the payload of the server
+  command of the same name as its `detail`, and the component's hook
+  applies it, with the same effect as that server command. No event
+  reaches the LiveView. The server commands (`layer:set_paint_property`,
+  `popup:open`, ... sent with `push_event/3`) work as before. Names and
+  arities are unchanged. A LiveView that wrote a `handle_event/3` clause to
+  echo these events back with `push_event/3` no longer receives them; the
+  clause can go.
 
 ## [0.2.1] - 2026-11-26
 
@@ -568,6 +584,7 @@ First public release.
 [#17]: https://github.com/CountlinkX-Solutions/maplibrex/issues/17
 [#18]: https://github.com/CountlinkX-Solutions/maplibrex/issues/18
 [#20]: https://github.com/CountlinkX-Solutions/maplibrex/issues/20
+[#22]: https://github.com/CountlinkX-Solutions/maplibrex/issues/22
 [#23]: https://github.com/CountlinkX-Solutions/maplibrex/issues/23
 [#25]: https://github.com/CountlinkX-Solutions/maplibrex/issues/25
 [#26]: https://github.com/CountlinkX-Solutions/maplibrex/issues/26
