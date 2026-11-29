@@ -27,6 +27,8 @@
  *   `onRemove` get the map's WebGL context (`gl`, see mocks/webgl.ts). The
  *   style diff never sees it; a style rebuilt from scratch and `remove()`
  *   drop it without calling its `onRemove`. `renderFrame()` draws it.
+ * - `renderFrame()` throws MapLibre's render-loop `TypeError` while terrain
+ *   is on and a style rebuilt from scratch is still loading (#51, #78).
  *
  * `styleLog` lists the style calls made on the map, with a mark where a style
  * that `setStyle` asked for is in place, so a test can tell which calls were
@@ -915,8 +917,22 @@ export class FakeMap extends Emitter {
    * and 6 pass, skipping a layer hidden at the map's zoom
    * (`StyleLayer.isHidden`: below its `minzoom`, or at or above its
    * `maxzoom`).
+   *
+   * While terrain is on and a style rebuilt from scratch has not loaded
+   * yet, it throws first, as MapLibre's render loop does (#51, #78):
+   * `Map._render` paints whether or not the style has loaded,
+   * `Painter.render` starts with `maybeDrawDepth`, which with terrain on
+   * draws the terrain's depth through `useProgram`, and `useProgram` reads
+   * `this.style.projection.shaderPreludeCode`, a projection a new Style only
+   * gets in `Style._load` (maplibre-gl 5.24.0: `ui/map.ts` `_render`,
+   * `render/painter.ts` 510, 624-644 and 729-735, `style/style.ts` 495;
+   * 6.5.0: `render/painter.ts` 558, 666 and 831-833). With the terrain off,
+   * a loading style draws nothing and throws nothing.
    */
   renderFrame(): void {
+    if (this.terrain && !this.styleDocumentLoaded) {
+      throw new TypeError("Cannot read properties of undefined (reading 'shaderPreludeCode')");
+    }
     const mainMatrix = new Float32Array(16);
     for (const id of this.layerOrder) {
       const layer = this.layers.get(id);

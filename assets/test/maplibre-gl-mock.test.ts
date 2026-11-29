@@ -659,6 +659,30 @@ describe('FakeMap terrain', () => {
     );
     expect(map.getTerrain()).toBeNull();
   });
+
+  // maplibre-gl 5.24.0 and 6.5.0: Painter.maybeDrawDepth draws the terrain's
+  // depth through useProgram, which reads the style's projection, and a
+  // rebuilt Style has none until Style._load (#51, #78).
+  it('renderFrame() throws as MapLibre’s render loop does while terrain is on and a rebuilt style loads', () => {
+    const map = new FakeMap();
+    map.addSource('dem', { type: 'raster-dem', url: 'dem.json' });
+    map.setTerrain({ source: 'dem' });
+    expect(() => map.renderFrame()).not.toThrow();
+
+    map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+
+    expect(() => map.renderFrame()).toThrow(new TypeError("Cannot read properties of undefined (reading 'shaderPreludeCode')"));
+    map.finishStyleLoad();
+    expect(() => map.renderFrame()).not.toThrow();
+  });
+
+  it('renderFrame() draws a loading style without terrain', () => {
+    const map = new FakeMap();
+
+    map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+
+    expect(() => map.renderFrame()).not.toThrow();
+  });
 });
 
 // maplibre-gl 6.5.0 and 5.24.0 alike: `Map.setProjection` and
