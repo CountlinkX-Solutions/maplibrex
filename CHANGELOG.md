@@ -404,6 +404,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rounded corners, so a hovered one no longer shows square corners
   outside the control's, and its focus ring follows the control's 8px
   where MapLibre's rule gave it 4px.
+- An `active` `<.control_button>` looked active but did not say so to
+  assistive technology. A button given `active` (`true` or `false`) is now
+  a toggle button: its `<button>` has `aria-pressed="true"` or
+  `aria-pressed="false"`, as the terrain control's has. A button without
+  `active` is not a toggle and has no `aria-pressed`; for this the
+  attribute's default is now `nil` instead of `false`, which looks and
+  configures the hook as `false` did.
 
 ## [0.2.1] - 2026-11-26
 
