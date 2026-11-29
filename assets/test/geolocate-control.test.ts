@@ -145,3 +145,46 @@ describe('geolocate:user_location_updated reports the located position (#40)', (
     expect(pushed(m, 'geolocate:user_location_updated')).toEqual([]);
   });
 });
+
+describe('the accuracy circle MapLibre leaves behind', () => {
+  // MapLibre GL JS 5 and 6 create the accuracy circle with the location dot
+  // and place it with every position, whatever `showAccuracyCircle`, but
+  // take it off the map in `onRemove` only when that option is true.
+  async function located(extra: Record<string, unknown>): Promise<{ m: MountedHook; map: ReturnType<typeof registerMap>; control: GeolocateControl }> {
+    const map = registerMap('map');
+    const m = mountHook(GeolocateControlHook, config({ trackUserLocation: false, ...extra }));
+    await settle();
+    const control = GeolocateControl.instances[0];
+    control.locate(COORDS);
+    return { m, map, control };
+  }
+
+  it('show_accuracy_circle={false}: a replaced control leaves no accuracy circle on the map', async () => {
+    const { m, map, control } = await located({ showAccuracyCircle: false });
+    expect(control._accuracyCircleMarker?.map).toBe(map);
+
+    m.update(config({ trackUserLocation: false, showAccuracyCircle: true }));
+
+    expect(GeolocateControl.instances).toHaveLength(2);
+    expect(control._accuracyCircleMarker?.map).toBeUndefined();
+  });
+
+  it('show_accuracy_circle={false}: a removed control leaves no accuracy circle on the map', async () => {
+    const { m, control } = await located({ showAccuracyCircle: false });
+
+    m.destroy();
+
+    expect(control._accuracyCircleMarker?.map).toBeUndefined();
+  });
+
+  it('a control without the circle (show_user_location={false}) is replaced and removed without an error', async () => {
+    const { m, control } = await located({ showUserLocation: false, showAccuracyCircle: false });
+    expect(control._accuracyCircleMarker).toBeUndefined();
+
+    m.update(config({ trackUserLocation: false, showUserLocation: false, showAccuracyCircle: true }));
+    m.destroy();
+
+    expect(GeolocateControl.instances).toHaveLength(2);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+});

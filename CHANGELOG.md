@@ -332,6 +332,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer pushed when the map moves, and it is now pushed for the positions
   that come while the camera does not follow. The `coords` fields are now
   documented.
+- A `<.geolocate_control show_accuracy_circle={false}>` that had located
+  the user left an element on the map each time it was removed or
+  replaced. MapLibre GL JS 5 and 6 create the accuracy circle with the
+  location dot and place it with every position, whatever
+  `showAccuracyCircle`, but take it away only when that option is true;
+  the circle stayed, 1px wide, following every move of the map. The hook
+  now takes it off the map with the control.
 - `<.terrain_control enabled={true}>` failed at mount and left terrain on
   when removed ([#19]). It set the terrain while the control was added,
   usually before the style had loaded and the DEM source was there, so

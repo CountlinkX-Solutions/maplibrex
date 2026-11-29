@@ -1726,6 +1726,38 @@ describe('FakeMap controls', () => {
 
       expect(map.listenerKeys()).toEqual([]);
     });
+
+    it('places the accuracy circle with the dot whatever showAccuracyCircle, and leaves it on the map when that is false, as MapLibre does', async () => {
+      const map = new FakeMap();
+      const withCircle = new GeolocateControl({ showAccuracyCircle: true });
+      const withoutCircle = new GeolocateControl({ showAccuracyCircle: false });
+      map.addControl(withCircle);
+      map.addControl(withoutCircle);
+      await settle();
+
+      withCircle.locate({ latitude: 1, longitude: 2 });
+      withoutCircle.locate({ latitude: 1, longitude: 2 });
+      expect(withoutCircle._accuracyCircleMarker?.map).toBe(map);
+      expect(withoutCircle._accuracyCircleMarker?.lngLat).toEqual([2, 1]);
+
+      map.removeControl(withCircle);
+      map.removeControl(withoutCircle);
+
+      expect(withCircle._accuracyCircleMarker?.map).toBeUndefined();
+      expect(withCircle._userLocationDotMarker?.map).toBeUndefined();
+      expect(withoutCircle._userLocationDotMarker?.map).toBeUndefined();
+      expect(withoutCircle._accuracyCircleMarker?.map).toBe(map);
+    });
+
+    it('creates no markers without showUserLocation', async () => {
+      const map = new FakeMap();
+      const control = new GeolocateControl({ showUserLocation: false });
+      map.addControl(control);
+      await settle();
+
+      expect(control._userLocationDotMarker).toBeUndefined();
+      expect(control._accuracyCircleMarker).toBeUndefined();
+    });
   });
 });
 
