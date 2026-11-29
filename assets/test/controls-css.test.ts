@@ -5,7 +5,10 @@
  *
  * - `control_button` components nested in a `control_group` sit in their
  *   own element, so MapLibre's separator between two buttons
- *   (`button + button`) does not reach them; the stylesheet draws it (#38).
+ *   (`button + button`) does not reach them; the stylesheet draws it (#38);
+ * - a horizontal `control_group` lays its buttons out in a row, with the
+ *   separator on the left, and an active `control_button` looks active
+ *   (#39).
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -57,5 +60,28 @@ describe('maplibrex.css: controls', () => {
     expect(style('a-button').borderTopStyle).not.toBe('solid');
     expect(style('b-button').borderTopStyle).toBe('solid');
     expect(style('b-button').borderLeftStyle).not.toBe('solid');
+  });
+
+  it('lays a horizontal group out in a row, with the separator on the left (#39)', () => {
+    group('horizontal', nested('a') + nested('b') + '<button id="c-button" type="button">c</button><button id="d-button" type="button">d</button>');
+
+    expect(style('g-content').display).toBe('flex');
+    expect(style('g-content').flexDirection).toBe('row');
+    expect(style('b-button').borderTopStyle).not.toBe('solid');
+    expect(style('b-button').borderLeftStyle).toBe('solid');
+    expect(style('d-button').borderTopStyle).not.toBe('solid');
+    expect(style('d-button').borderLeftStyle).toBe('solid');
+  });
+
+  it('leaves a vertical group in a column', () => {
+    group('vertical', nested('a') + nested('b'));
+
+    expect(style('g-content').display).not.toBe('flex');
+  });
+
+  it('gives an active control_button a look of its own (#39)', () => {
+    group('vertical', nested('a') + nested('b', true));
+
+    expect(style('b-button').backgroundColor).not.toBe(style('a-button').backgroundColor);
   });
 });

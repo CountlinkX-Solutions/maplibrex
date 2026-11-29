@@ -103,7 +103,8 @@ defmodule MaplibreX.Components.ControlGroup do
   * `position` - Control position: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`. Defaults to `"top-right"`.
     A new value moves the group to that corner
   * `orientation` - Layout orientation: `"vertical"` or `"horizontal"`. Defaults to `"vertical"`.
-    A new value applies at once
+    With `maplibrex.css`, a horizontal group lays its buttons out in a row,
+    separated on the left. A new value applies at once
   * `class` - Additional CSS classes to apply to the control group container
     (and to the element that holds the slot). A new value applies to both at
     once
@@ -177,7 +178,11 @@ defmodule MaplibreX.Components.ControlGroup do
     >
       <div
         id={"#{@id}-content"}
-        class={"control-group-#{@orientation} #{@class}"}
+        class={[
+          "control-group-#{@orientation}",
+          "maplibrex-control-group maplibrex-control-group-#{@orientation}",
+          @class
+        ]}
         data-maplibrex-control-content
       >
         <%= render_slot(@inner_block) %>

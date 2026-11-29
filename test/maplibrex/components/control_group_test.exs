@@ -231,6 +231,30 @@ defmodule MaplibreX.Components.ControlGroupTest do
       assert html =~ ~r/<div id="group-content"[^>]* data-maplibrex-control-content/
     end
 
+    test "gives its content element the classes the stylesheet lays it out by (#39)" do
+      assigns = %{id: "group", map_id: "test-map"}
+
+      horizontal =
+        rendered_to_string(~H"""
+        <.control_group id={@id} map_id={@map_id} orientation="horizontal">
+          <div>Content</div>
+        </.control_group>
+        """)
+
+      vertical =
+        rendered_to_string(~H"""
+        <.control_group id={@id} map_id={@map_id}>
+          <div>Content</div>
+        </.control_group>
+        """)
+
+      assert horizontal =~
+               ~r/class="[^"]*\bmaplibrex-control-group maplibrex-control-group-horizontal\b/
+
+      assert vertical =~
+               ~r/class="[^"]*\bmaplibrex-control-group maplibrex-control-group-vertical\b/
+    end
+
     test "container has display none" do
       assigns = %{
         id: "group",
