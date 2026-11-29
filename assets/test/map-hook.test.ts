@@ -61,6 +61,72 @@ describe('MapHook', () => {
   });
 });
 
+/** Where the map is, as a config would give it. */
+function cameraOf(map: FakeMap) {
+  const { lng, lat } = map.getCenter();
+  return { center: [lng, lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+}
+
+describe('MapHook opens the map at the defaults the component sends (#25)', () => {
+  // What the component renders for a map without `center` and `zoom`.
+  const WITHOUT_CAMERA = { center: null, zoom: null, defaultCenter: [2.35, 48.85], defaultZoom: 6 };
+
+  it('opens at the default centre and zoom when the config gives none', () => {
+    const { map } = mountMap(WITHOUT_CAMERA);
+
+    expect(cameraOf(map)).toMatchObject({ center: [2.35, 48.85], zoom: 6 });
+  });
+
+  it('opens at the given centre and zoom over the defaults', () => {
+    const { map } = mountMap({ ...WITHOUT_CAMERA, center: [-3.7, 40.4], zoom: 5 });
+
+    expect(cameraOf(map)).toMatchObject({ center: [-3.7, 40.4], zoom: 5 });
+  });
+
+  it('opens on its bounds when it has bounds and no centre or zoom', () => {
+    const { map } = mountMap({ ...WITHOUT_CAMERA, bounds: [[-10, 35], [5, 44]] });
+
+    expect(map.getCenter()).toEqual({ lng: -2.5, lat: 39.5 });
+  });
+
+  it('creates the map when no default is configured either, and leaves the camera to MapLibre and the style', () => {
+    const { map } = mountMap({ center: null, zoom: null });
+
+    const options = (map as unknown as { options: Record<string, unknown> }).options;
+    expect(options.center).toBeUndefined();
+    expect(options.zoom).toBeUndefined();
+  });
+
+  it('does not move the map to the default centre or zoom after mount', () => {
+    vi.useFakeTimers();
+    try {
+      const { m, map } = mountMap(WITHOUT_CAMERA);
+      map.userMove({ center: [4.9, 52.37], zoom: 8 });
+      vi.advanceTimersByTime(150);
+
+      m.update(configFor(WITHOUT_CAMERA));
+      m.update(configFor({ ...WITHOUT_CAMERA, pitch: 20 }));
+
+      expect(map.setCenter).not.toHaveBeenCalled();
+      expect(map.setZoom).not.toHaveBeenCalled();
+      expect(cameraOf(map)).toEqual({ center: [4.9, 52.37], zoom: 8, bearing: 0, pitch: 20 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves the map where it is when the centre and zoom become nil after mount', () => {
+    const { m, map } = mountMap();
+    map.userMove({ center: [4.9, 52.37], zoom: 8 });
+
+    m.update(configFor(WITHOUT_CAMERA));
+
+    expect(map.setCenter).not.toHaveBeenCalled();
+    expect(map.setZoom).not.toHaveBeenCalled();
+    expect(cameraOf(map)).toMatchObject({ center: [4.9, 52.37], zoom: 8 });
+  });
+});
+
 describe('MapHook.updated() applies what changed, and only that (#16)', () => {
   it.each([
     ['a style object', STYLE],
@@ -129,12 +195,6 @@ const PARIS: [number, number] = [2.35, 48.85];
 const LONDON: [number, number] = [-0.12, 51.5];
 const AMSTERDAM: [number, number] = [4.9, 52.37];
 const CAMERA_SETTERS = ['setCenter', 'setZoom', 'setBearing', 'setPitch'] as const;
-
-/** Where the map is, as a config would give it. */
-function cameraOf(map: FakeMap) {
-  const { lng, lat } = map.getCenter();
-  return { center: [lng, lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
-}
 
 /** The payloads of every `event` a hook pushed through a `pushEvent` spy. */
 function pushed(m: MountedHook, event = 'map:moved'): any[] {

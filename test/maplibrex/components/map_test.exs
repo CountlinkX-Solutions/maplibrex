@@ -4,6 +4,87 @@ defmodule MaplibreX.Components.MapTest do
   import Phoenix.LiveViewTest
   import MaplibreX.Components.Map
 
+  # The map element's data-config, decoded.
+  defp config_of(html) do
+    [_, attribute] = Regex.run(~r/data-config="([^"]*)"/, html)
+
+    attribute
+    |> String.replace("&quot;", "\"")
+    |> String.replace("&#39;", "'")
+    |> String.replace("&lt;", "<")
+    |> String.replace("&gt;", ">")
+    |> String.replace("&amp;", "&")
+    |> Jason.decode!()
+  end
+
+  describe "map/1 defaults (#25)" do
+    test "a map without a style gets the configured default style" do
+      assigns = %{}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' />"))
+
+      assert config["style"] == MaplibreX.default_style()
+    end
+
+    test "a nil style gets the configured default style too" do
+      assigns = %{}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' style={nil} />"))
+
+      assert config["style"] == MaplibreX.default_style()
+    end
+
+    test "a given style is sent as given" do
+      assigns = %{style: %{"version" => 8, "sources" => %{}, "layers" => []}}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' style={@style} />"))
+
+      assert config["style"] == %{"version" => 8, "sources" => %{}, "layers" => []}
+    end
+
+    test "a map without a center or zoom sends the configured defaults for the map to open at" do
+      assigns = %{}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' />"))
+
+      # `center` and `zoom` stay null: after mount, a camera value the app
+      # does not give leaves the map where it is (see MapHook.updated()).
+      assert config["center"] == nil
+      assert config["zoom"] == nil
+      assert config["defaultCenter"] == MaplibreX.default_center()
+      assert config["defaultZoom"] == MaplibreX.default_zoom()
+    end
+
+    test "a nil center or zoom sends the configured defaults too" do
+      assigns = %{}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' center={nil} zoom={nil} />"))
+
+      assert config["defaultCenter"] == MaplibreX.default_center()
+      assert config["defaultZoom"] == MaplibreX.default_zoom()
+    end
+
+    test "a given center and zoom send no default" do
+      assigns = %{}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' center={[2.35, 48.85]} zoom={6} />"))
+
+      assert config["center"] == [2.35, 48.85]
+      assert config["zoom"] == 6
+      refute Map.has_key?(config, "defaultCenter")
+      refute Map.has_key?(config, "defaultZoom")
+    end
+
+    test "a map with bounds and no center or zoom still sends its bounds, which the map opens on" do
+      assigns = %{}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' bounds={[[-10, 35], [5, 44]]} />"))
+
+      assert config["bounds"] == [[-10, 35], [5, 44]]
+      assert config["defaultCenter"] == MaplibreX.default_center()
+    end
+  end
+
   describe "map/1 component" do
     test "renders map with required attributes" do
       assigns = %{

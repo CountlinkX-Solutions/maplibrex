@@ -275,6 +275,8 @@ config :maplibrex,
   default_zoom: 10
 ```
 
+A `<.map>` without `style`, `center` or `zoom` uses them.
+
 To see MaplibreX's lifecycle logging in the browser console, set
 `window.__MAPLIBREX_DEBUG__ = true` before the bundle loads, or pass
 `debug={true}` to a `<.map>`. Warnings and errors are always logged.
