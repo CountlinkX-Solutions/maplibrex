@@ -25,7 +25,11 @@ defmodule MaplibreX.Components.DeckGlLayer do
     * `layer_type` (required) - deck.gl layer type, e.g. `"ScatterplotLayer"`, `"ArcLayer"`
     * `data` (required) - List of records to visualise
     * `props` - Layer-specific properties (default: `%{}`)
-    * `before_id` - Insert the layer before this layer id (default: `nil`)
+    * `before_id` - Id of a MapLibre layer to draw the deck.gl layer under,
+      such as a basemap's label layer (default: `nil`, on top of the map's
+      layers). It is deck.gl's `beforeId` and takes precedence over one given
+      in `props`. MapLibre refuses the deck.gl layer, with an error, when no
+      layer on the map has that id
     * `opacity` - Layer opacity, 0-1 (default: `1.0`)
     * `visible` - Layer visibility (default: `true`)
     * `pickable` - Whether the layer responds to pointer events (default: `false`)
@@ -190,7 +194,7 @@ defmodule MaplibreX.Components.DeckGlLayer do
   attr :layer_type, :string, required: true, doc: "deck.gl layer type"
   attr :data, :list, required: true, doc: "Records to visualise"
   attr :props, :map, default: %{}, doc: "Layer-specific properties"
-  attr :before_id, :string, default: nil, doc: "Insert before this layer id"
+  attr :before_id, :string, default: nil, doc: "Id of the MapLibre layer to draw the layer under"
   attr :opacity, :float, default: 1.0, doc: "Opacity, 0-1"
   attr :visible, :boolean, default: true, doc: "Layer visibility"
   attr :pickable, :boolean, default: false, doc: "Whether the layer responds to pointer events"
