@@ -18,6 +18,7 @@ import {
   REMOVED_TWICE,
   ScaleControl
 } from './mocks/maplibre-gl';
+import type { FakeProgram, FakeWebGL } from './mocks/webgl';
 import { registerMap, resetEnvironment } from './helpers';
 
 const NOT_LOADED = 'Style is not done loading.';
@@ -428,6 +429,206 @@ describe('FakeMap layer order and layer properties', () => {
         { id: 'b', type: 'circle', source: 's' }
       ],
       terrain: { source: 'dem', exaggeration: 2 }
+    });
+  });
+});
+
+describe('FakeMap custom layers', () => {
+  afterEach(resetEnvironment);
+
+  const VERTEX = 'attribute vec2 a_position; uniform mat4 u_matrix; uniform float u_size; void main() {}';
+  const FRAGMENT = 'precision mediump float; uniform vec3 u_color; void main() {}';
+
+  /** A custom layer that records what the map calls on it, and draws once per render. */
+  function customLayer(id: string) {
+    const calls: string[] = [];
+    const layer = {
+      id,
+      type: 'custom' as const,
+      onAdd: vi.fn((map: FakeMap, gl: FakeWebGL) => {
+        calls.push(`onAdd ${map.getLayersOrder().join(',')}`);
+        expect(gl).toBe(map.gl);
+      }),
+      render: vi.fn(() => calls.push('render')),
+      onRemove: vi.fn((map: FakeMap, gl: FakeWebGL) => {
+        calls.push(`onRemove ${map.getLayersOrder().join(',')}`);
+        expect(gl).toBe(map.gl);
+      })
+    };
+    return { layer, calls };
+  }
+
+  it('adds a custom layer as a style layer of its own, a new one on each add, and calls onAdd once it is in the order', () => {
+    const map = new FakeMap();
+    const { layer, calls } = customLayer('c');
+
+    map.addLayer(layer);
+    const first = map.getLayer('c');
+    map.removeLayer('c');
+    map.addLayer(layer);
+
+    expect(map.getLayer('c')).toMatchObject({ id: 'c', type: 'custom', implementation: layer });
+    expect(map.getLayer('c')).not.toBe(layer);
+    expect(map.getLayer('c')).not.toBe(first);
+    expect(calls).toEqual(['onAdd c', 'onRemove ', 'onAdd c']);
+  });
+
+  it('refuses a custom layer without a render method, as MapLibre validates it', () => {
+    const map = new FakeMap();
+    const errors: string[] = [];
+    map.on('error', (e: { error: Error }) => errors.push(e.error.message));
+
+    map.addLayer({ id: 'c', type: 'custom' });
+
+    expect(errors).toEqual(['layers.c: missing required method "render"']);
+    expect(map.getLayer('c')).toBeUndefined();
+  });
+
+  it('a diffing setStyle leaves a custom layer on the map, untouched, under the new style’s layers', () => {
+    const map = new FakeMap();
+    map.setStyle({ version: 8, sources: { a: { type: 'vector', url: 'a.json' } }, layers: [{ id: 'old', type: 'fill', source: 'a' }] });
+    const { layer, calls } = customLayer('c');
+    map.addLayer(layer);
+
+    map.setStyle({
+      version: 8,
+      sources: { b: { type: 'vector', url: 'b.json' } },
+      layers: [
+        { id: 'land', type: 'fill', source: 'b' },
+        { id: 'labels', type: 'symbol', source: 'b' }
+      ]
+    });
+
+    expect(map.getLayersOrder()).toEqual(['c', 'land', 'labels']);
+    expect(calls).toEqual(['onAdd old,c']);
+  });
+
+  it('a style rebuilt from scratch and Map.remove() drop a custom layer without calling its onRemove', () => {
+    const rebuilt = new FakeMap();
+    const kept = customLayer('c');
+    rebuilt.addLayer(kept.layer);
+    rebuilt.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+    rebuilt.finishStyleLoad();
+
+    const removed = new FakeMap();
+    const gone = customLayer('c');
+    removed.addLayer(gone.layer);
+    removed.remove();
+
+    expect(rebuilt.getLayer('c')).toBeUndefined();
+    expect(kept.calls).toEqual(['onAdd c']);
+    expect(removed.getLayer('c')).toBeUndefined();
+    expect(gone.calls).toEqual(['onAdd c']);
+  });
+
+  it('Map.remove() loses its WebGL context, as MapLibre does', () => {
+    const map = new FakeMap();
+    expect(map.gl.isContextLost()).toBe(false);
+
+    map.remove();
+
+    expect(map.gl.isContextLost()).toBe(true);
+  });
+
+  it('renderFrame() draws the custom layers in the layer order, with the WebGL context and a matrix, skipping those hidden at the zoom', () => {
+    const map = new FakeMap();
+    map.zoom = 5;
+    const drawn: string[] = [];
+    const draw = (id: string) => ({
+      id,
+      type: 'custom',
+      render: (gl: unknown, args: { defaultProjectionData: { mainMatrix: Float32Array } }) => {
+        expect(gl).toBe(map.gl);
+        expect(args.defaultProjectionData.mainMatrix).toHaveLength(16);
+        drawn.push(id);
+      }
+    });
+    map.addLayer(draw('top'));
+    map.addLayer(draw('under'), 'top');
+    map.addLayer(draw('far'));
+    map.addLayer(draw('near'));
+    map.setLayerZoomRange('far', undefined, 4);
+    map.setLayerZoomRange('near', 6, undefined);
+
+    map.renderFrame();
+
+    expect(map.getLayer('far')).toMatchObject({ maxzoom: 4 });
+    expect(map.getLayer('near')).toMatchObject({ minzoom: 6 });
+    expect(drawn).toEqual(['under', 'top']);
+  });
+
+  it('has triggerRepaint as a spy and repaint off', () => {
+    const map = new FakeMap();
+
+    map.triggerRepaint();
+
+    expect(map.triggerRepaint).toHaveBeenCalledTimes(1);
+    expect(map.repaint).toBe(false);
+  });
+
+  describe('its WebGL context', () => {
+    function program(gl: FakeWebGL, vertex = VERTEX, fragment = FRAGMENT): FakeProgram {
+      const shaders = [
+        [gl.VERTEX_SHADER, vertex],
+        [gl.FRAGMENT_SHADER, fragment]
+      ].map(([type, source]) => {
+        const shader = gl.createShader(type as number)!;
+        gl.shaderSource(shader, source as string);
+        gl.compileShader(shader);
+        expect(gl.getShaderParameter(shader, gl.COMPILE_STATUS)).toBe(true);
+        return shader;
+      });
+      const linked = gl.createProgram()!;
+      shaders.forEach((shader) => gl.attachShader(linked, shader));
+      gl.linkProgram(linked);
+      expect(gl.getProgramParameter(linked, gl.LINK_STATUS)).toBe(true);
+      return linked;
+    }
+
+    it('gives a program the attributes and uniforms its shaders declare, and keeps the uniform values set on it', () => {
+      const gl = new FakeMap().gl;
+      const linked = program(gl);
+      const active = (count: number, info: (i: number) => { name: string } | null) =>
+        Array.from({ length: count }, (_, i) => info(i)!.name);
+
+      expect(active(gl.getProgramParameter(linked, gl.ACTIVE_ATTRIBUTES), (i) => gl.getActiveAttrib(linked, i))).toEqual(['a_position']);
+      expect(active(gl.getProgramParameter(linked, gl.ACTIVE_UNIFORMS), (i) => gl.getActiveUniform(linked, i))).toEqual([
+        'u_matrix',
+        'u_size',
+        'u_color'
+      ]);
+
+      gl.useProgram(linked);
+      gl.uniform1f(gl.getUniformLocation(linked, 'u_size'), 3);
+      gl.uniform3fv(gl.getUniformLocation(linked, 'u_color'), [0.1, 0.2, 0.3]);
+      gl.drawArrays(gl.POINTS, 0, 10);
+
+      expect(gl.programs).toEqual([linked]);
+      expect(gl.valuesOf(linked)).toEqual({ u_size: 3, u_color: [0.1, 0.2, 0.3] });
+      expect(gl.drawsOf(linked)).toBe(1);
+      expect(gl.getParameter(gl.CURRENT_PROGRAM)).toBe(linked);
+    });
+
+    it('marks what is deleted, and does nothing once the context is lost, though it lists every call', () => {
+      const map = new FakeMap();
+      const gl = map.gl;
+      const linked = program(gl);
+      const buffer = gl.createBuffer()!;
+
+      gl.deleteProgram(linked);
+      gl.deleteBuffer(buffer);
+      expect(gl.isDeleted(linked)).toBe(true);
+      expect(gl.isDeleted(buffer)).toBe(true);
+
+      const kept = program(gl);
+      map.remove();
+      gl.deleteProgram(kept);
+      gl.useProgram(kept);
+
+      expect(gl.isDeleted(kept)).toBe(false);
+      expect(gl.createProgram()).toBeNull();
+      expect(gl.getParameter(gl.CURRENT_PROGRAM)).toBeNull();
+      expect(gl.calls.slice(-4)).toEqual(['deleteProgram', 'useProgram', 'createProgram', 'getParameter']);
     });
   });
 });
