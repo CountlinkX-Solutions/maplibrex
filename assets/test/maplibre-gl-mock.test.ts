@@ -1654,6 +1654,119 @@ describe('FakeMap zoom and pitch limits', () => {
   });
 });
 
+// maplibre-gl 5.24.0 and 6.5.0 (#74). While a globe is drawn as one (the
+// "globe" projection below zoom 12, where its transition to mercator ends,
+// and "vertical-perspective" at any zoom), VerticalPerspectiveCameraHelper's
+// handleJumpToCenterZoom, handleEaseTo and handleFlyTo add
+// getZoomAdjustment(oldLat, newLat) = log2(cos(newLat) / cos(oldLat)) to
+// the zoom when they are given a centre and no zoom, to keep the planet's
+// apparent size. And a "globe" map's GlobeTransform constrains its zoom with
+// its inner transforms, which get a new zoom limit only on their next
+// `_calcMatrices`: `setMinZoom` / `setMaxZoom` leave the zoom where it is,
+// with no event, until the next camera change constrains it.
+describe('FakeMap on a globe (#74)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetEnvironment();
+  });
+
+  const MADRID: [number, number] = [-3.7038, 40.4168];
+  const NAIROBI: [number, number] = [36.8219, -1.2921];
+  const ADJUSTED = 11 + Math.log2(Math.cos((-1.2921 * Math.PI) / 180) / Math.cos((40.4168 * Math.PI) / 180));
+
+  function mapIn(projection: string, zoom = 11): FakeMap {
+    const map = new FakeMap();
+    map.setProjection({ type: projection });
+    map.jumpTo({ center: MADRID, zoom });
+    return map;
+  }
+
+  it('a centre alone changes the zoom by the latitude: Madrid to Nairobi at zoom 11 lands at 11.393', () => {
+    const map = mapIn('globe');
+    const fired = recordEvents(map, ['zoomend', 'moveend']);
+
+    map.setCenter(NAIROBI);
+
+    expect(map.getZoom()).toBeCloseTo(11.393, 3);
+    expect(map.getZoom()).toBe(ADJUSTED);
+    expect(fired).toEqual(['zoomend', 'moveend']);
+  });
+
+  it.each([
+    ['jumpTo', (map: FakeMap) => map.jumpTo({ center: NAIROBI })],
+    ['easeTo', (map: FakeMap) => map.easeTo({ center: NAIROBI })],
+    ['flyTo', (map: FakeMap) => map.flyTo({ center: NAIROBI })]
+  ])('%s with a centre alone does the same', (_name, move) => {
+    const map = mapIn('globe');
+    move(map);
+    expect(map.getZoom()).toBe(ADJUSTED);
+  });
+
+  it('an animated flyTo with a centre alone lands at the adjusted zoom', () => {
+    vi.useFakeTimers();
+    const map = mapIn('globe');
+    map.animateFlights = true;
+
+    map.flyTo({ center: NAIROBI, duration: 100 });
+    vi.advanceTimersByTime(100);
+
+    expect(map.getZoom()).toBe(ADJUSTED);
+  });
+
+  it('a zoom given with the centre is the zoom it lands at', () => {
+    const map = mapIn('globe');
+    map.jumpTo({ center: NAIROBI, zoom: 11 });
+    expect(map.getZoom()).toBe(11);
+  });
+
+  it('a vertical-perspective map adjusts at any zoom; a globe drawn as mercator, at zoom 12 and above, and a mercator map do not', () => {
+    const perspective = mapIn('vertical-perspective', 14);
+    const high = mapIn('globe', 12);
+    const mercator = mapIn('mercator');
+
+    [perspective, high, mercator].forEach((map) => map.setCenter(NAIROBI));
+
+    expect(perspective.getZoom()).toBe(ADJUSTED + 3);
+    expect(high.getZoom()).toBe(12);
+    expect(mercator.getZoom()).toBe(11);
+  });
+
+  it('a user pan adjusts the zoom too', () => {
+    const map = mapIn('globe');
+    map.userMove({ center: NAIROBI });
+    expect(map.getZoom()).toBe(ADJUSTED);
+  });
+
+  it.each([
+    ['setMaxZoom', (map: FakeMap) => map.setMaxZoom(6), 6],
+    ['setMinZoom', (map: FakeMap) => map.setMinZoom(14), 14]
+  ])('%s past the zoom leaves the zoom as it is, with no event, until the next camera change', (_name, setLimit, limit) => {
+    const map = mapIn('globe');
+    const fired = recordEvents(map, ['zoom', 'move']);
+
+    setLimit(map);
+
+    expect(map.getZoom()).toBe(11);
+    expect(fired).toEqual([]);
+    // The same centre: no latitude change, only the constraint.
+    map.setCenter(MADRID);
+    expect(map.getZoom()).toBe(limit);
+  });
+
+  it('a vertical-perspective map, which has no inner transforms, keeps to a new limit at once', () => {
+    const map = mapIn('vertical-perspective');
+    map.setMaxZoom(6);
+    expect(map.getZoom()).toBe(6);
+  });
+
+  it('a zoom asked for after a new limit keeps to it', () => {
+    const map = mapIn('globe');
+    map.setMaxZoom(6);
+    map.setZoom(9);
+    expect(map.getZoom()).toBe(6);
+  });
+});
+
 describe('FakeMap max bounds', () => {
   afterEach(resetEnvironment);
 
