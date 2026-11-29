@@ -120,6 +120,29 @@ defmodule MaplibreX.Components.GeolocateControlTest do
       assert html =~ ~s(&quot;padding&quot;:50)
     end
 
+    test "fit_bounds_options={%{}} counts as not given, so MapLibre's own apply (#76)" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.geolocate_control id="geo" map_id="map" fit_bounds_options={%{}} position_options={%{}} />
+        """)
+
+      refute html =~ "fitBoundsOptions"
+      refute html =~ "positionOptions"
+    end
+
+    test "sends position_options as given, for the hook to put over MapLibre's (#76)" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.geolocate_control id="geo" map_id="map" position_options={%{enableHighAccuracy: true}} />
+        """)
+
+      assert html =~ ~s(&quot;positionOptions&quot;:{&quot;enableHighAccuracy&quot;:true})
+    end
+
     test "accepts all valid positions" do
       valid_positions = ~w(top-left top-right bottom-left bottom-right)
 
@@ -216,8 +239,9 @@ defmodule MaplibreX.Components.GeolocateControlTest do
       # Default showUserHeading: true
       assert html =~ ~s(&quot;showUserHeading&quot;:true)
 
-      # Default fitBoundsOptions: {}
-      assert html =~ ~s(&quot;fitBoundsOptions&quot;:{})
+      # No fitBoundsOptions or positionOptions: MapLibre's own apply (#76).
+      refute html =~ "fitBoundsOptions"
+      refute html =~ "positionOptions"
     end
   end
 end

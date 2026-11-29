@@ -502,6 +502,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with reduced motion on no longer see these animations unless the command
   is marked essential. The events are the same: the jump still ends with
   one `map:moved`.
+- `<.geolocate_control>` replaced two of MapLibre's defaults with its own
+  ([#76]). Without `fit_bounds_options` it sent `%{}`, which MapLibre takes
+  as given: the map could zoom in past MapLibre's `maxZoom: 15` when it
+  went to the user's position. And it created every control with
+  `positionOptions: {enableHighAccuracy: true}`, which drops MapLibre's
+  6 second `timeout`, so a position request could wait for ever. Now an
+  option the template does not give, or gives as `%{}`, is not sent, and
+  MapLibre's own apply: `maxZoom: 15` for the fit, and
+  `enableHighAccuracy: false`, `timeout: 6000`, `maximumAge: 0` for the
+  position. A new `position_options` attribute sets the position options;
+  each key given replaces MapLibre's and the others keep theirs, so
+  `position_options={%{enableHighAccuracy: true}}` asks for the most
+  accurate position and keeps the timeout. `fit_bounds_options` given
+  still replace MapLibre's, as before. Both follow the attribute after
+  mount, on the same control; one no longer given goes back to MapLibre's.
+  Visible changes: a control without `fit_bounds_options` stops at zoom 15
+  when it fits the map to the user's position; a control without
+  `position_options` asks the browser for a normal-accuracy position (on a
+  phone, often from Wi-Fi or the network rather than GPS), and reports
+  `geolocate:location_error` (timeout) when the browser has none within 6
+  seconds. Give `position_options={%{enableHighAccuracy: true}}` for the
+  previous accuracy.
 
 ## [0.2.1] - 2026-11-26
 
@@ -957,6 +979,7 @@ First public release.
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67
 [#68]: https://github.com/CountlinkX-Solutions/maplibrex/issues/68
 [#72]: https://github.com/CountlinkX-Solutions/maplibrex/issues/72
+[#76]: https://github.com/CountlinkX-Solutions/maplibrex/issues/76
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0
