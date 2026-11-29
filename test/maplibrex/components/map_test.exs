@@ -17,6 +17,14 @@ defmodule MaplibreX.Components.MapTest do
     |> Jason.decode!()
   end
 
+  # The attributes of the map element `<div id="m">` that `html` is, after
+  # its id, and what the element holds.
+  defp map_element(html) do
+    [_, attributes, inside] = Regex.run(~r{\A<div id="m"([^>]*)>(.*)</div>\z}s, html)
+
+    {attributes, inside}
+  end
+
   describe "map/1 defaults (#25)" do
     test "a map without a style gets the configured default style" do
       assigns = %{}
@@ -282,6 +290,148 @@ defmodule MaplibreX.Components.MapTest do
 
         assert_raise ArgumentError, message, fn ->
           rendered_to_string(~H"<.map id='m' projection={@projection} />")
+        end
+      end
+    end
+  end
+
+  describe "map/1 curtain (#57)" do
+    # The map element as it renders without a curtain: these attributes, in
+    # this order, and nothing inside it.
+    @plain_map ~r{\A<div id="m" phx-hook="MapHook" phx-update="ignore" data-config="[^"]*" data-testid="maplibrex-map-m" class="maplibrex-map"></div>\z}
+
+    test "a map without curtain, or with curtain false or nil, renders exactly as before" do
+      assigns = %{}
+
+      plain = rendered_to_string(~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} />")
+
+      assert plain =~ @plain_map
+      refute Map.has_key?(config_of(plain), "curtain")
+
+      for curtain <- [nil, false] do
+        assigns = %{curtain: curtain}
+
+        assert rendered_to_string(
+                 ~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} curtain={@curtain} />"
+               ) == plain
+      end
+    end
+
+    test "a loader slot without curtain renders nothing" do
+      assigns = %{}
+
+      plain = rendered_to_string(~H"<.map id='m' />")
+
+      with_loader =
+        rendered_to_string(~H"""
+        <.map id="m"><:loader><span class="my-spinner"></span></:loader></.map>
+        """)
+
+      assert String.trim(with_loader) == plain
+    end
+
+    test "curtain renders the curtain inside the map element, which keeps its id, hook, ignore and class" do
+      assigns = %{}
+
+      html = rendered_to_string(~H"<.map id='m' curtain />")
+      {attributes, inside} = map_element(html)
+
+      assert attributes =~
+               ~r{\A phx-hook="MapHook" phx-update="ignore" data-config="[^"]*" data-testid="maplibrex-map-m" class="maplibrex-map" aria-busy="true"\z}
+
+      assert inside ==
+               ~s(<div class="maplibrex-curtain" role="status">) <>
+                 ~s(<span class="maplibrex-loader" aria-hidden="true"></span>) <>
+                 ~s(<span class="maplibrex-curtain-label">Loading map</span>) <>
+                 ~s(</div>)
+    end
+
+    test "curtain alone lifts after 8000 ms at the latest; the label stays on the server" do
+      assigns = %{}
+
+      config = config_of(rendered_to_string(~H"<.map id='m' curtain />"))
+
+      assert config["curtain"] == %{"timeout" => 8000}
+    end
+
+    test "curtain takes a timeout and a label, with atom or string keys; nil counts as not given" do
+      assigns = %{curtain: %{"timeout" => 3000, "label" => "Cargando el mapa"}}
+
+      html = rendered_to_string(~H"<.map id='m' curtain={@curtain} />")
+
+      assert config_of(html)["curtain"] == %{"timeout" => 3000}
+      assert html =~ ~s(<span class="maplibrex-curtain-label">Cargando el mapa</span>)
+
+      for curtain <- [%{}, %{timeout: nil, label: nil}] do
+        assigns = %{curtain: curtain}
+
+        assert rendered_to_string(~H"<.map id='m' curtain={@curtain} />") ==
+                 rendered_to_string(~H"<.map id='m' curtain />")
+      end
+    end
+
+    test "the label is escaped" do
+      assigns = %{curtain: %{label: "<b>Maps & more</b>"}}
+
+      html = rendered_to_string(~H"<.map id='m' curtain={@curtain} />")
+
+      assert html =~ "&lt;b&gt;Maps &amp; more&lt;/b&gt;"
+    end
+
+    test "the loader slot replaces the built-in loader; the label stays for assistive technology" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.map id="m" curtain><:loader><span class="my-spinner" aria-hidden="true"></span></:loader></.map>
+        """)
+
+      {_attributes, inside} = map_element(String.trim(html))
+
+      assert inside ==
+               ~s(<div class="maplibrex-curtain" role="status">) <>
+                 ~s(<span class="my-spinner" aria-hidden="true"></span>) <>
+                 ~s(<span class="maplibrex-curtain-label">Loading map</span>) <>
+                 ~s(</div>)
+    end
+
+    test "the default slot is still rendered after the map element, as its sibling (#15)" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.map id="m" curtain>
+          <div id="legend">Legend</div>
+        </.map>
+        """)
+
+      assert html =~
+               ~r{\A<div id="m"[^>]*><div class="maplibrex-curtain" role="status">.*?</div></div>\s*<div id="legend">Legend</div>\s*\z}s
+    end
+
+    test "unknown options raise, naming the map and the accepted keys" do
+      assigns = %{}
+
+      assert_raise ArgumentError,
+                   ~s(<.map id="m">: unknown curtain option :fade; expected :timeout or :label),
+                   fn -> rendered_to_string(~H"<.map id='m' curtain={%{fade: 300}} />") end
+    end
+
+    test "invalid values raise with what was expected" do
+      for {curtain, message} <- [
+            {"yes", ~r/curtain must be true, false, nil or a map, got: "yes"/},
+            {[timeout: 3000],
+             ~r/curtain must be true, false, nil or a map, got: \[timeout: 3000\]/},
+            {%{timeout: 0}, ~r/curtain :timeout must be a number > 0 \(milliseconds\), got: 0/},
+            {%{timeout: -5}, ~r/curtain :timeout must be a number > 0/},
+            {%{timeout: "8000"}, ~r/curtain :timeout must be a number > 0/},
+            {%{label: ""}, ~r/curtain :label must be a non-empty string, got: ""/},
+            {%{label: :loading}, ~r/curtain :label must be a non-empty string, got: :loading/}
+          ] do
+        assigns = %{curtain: curtain}
+
+        assert_raise ArgumentError, message, fn ->
+          rendered_to_string(~H"<.map id='m' curtain={@curtain} />")
         end
       end
     end

@@ -91,6 +91,34 @@ describe('components nested in the <.map> slot (#15)', () => {
     expect(layerPushes(lv.pushes)).toEqual([['layer:added', POINTS], ['layer:removed', POINTS]]);
   });
 
+  it('a loading curtain inside the map element stays MapHook’s: once lifted, no re-render brings it back (#57)', () => {
+    const curtain =
+      '<div class="maplibrex-curtain" role="status"><span class="maplibrex-loader" aria-hidden="true"></span>' +
+      '<span class="maplibrex-curtain-label">Loading map</span></div>';
+    /** What `<.map id="m" curtain>slot</.map>` renders. */
+    const curtained = (slot: string, config: Record<string, unknown> = {}) =>
+      map(slot, { curtain: { timeout: 8000 }, ...config })
+        .replace('class="maplibrex-map">', 'class="maplibrex-map" aria-busy="true">' + curtain);
+    const lv = renderLiveView(curtained(marker([-3.7, 40.4])), { realMapHook: true });
+    const el = document.getElementById('m')!;
+    const shown = el.querySelector<HTMLElement>('.maplibrex-curtain')!;
+    expect(el.getAttribute('aria-busy')).toBe('true');
+    expect(el.firstElementChild).toBe(shown);
+
+    fakeMap().emit('idle');
+    expect(shown.hidden).toBe(true);
+    expect(el.hasAttribute('aria-busy')).toBe(false);
+
+    lv.render(curtained(marker([2.35, 48.86]), { zoom: 7 }));
+
+    expect(el.querySelectorAll('.maplibrex-curtain')).toHaveLength(1);
+    expect(el.querySelector('.maplibrex-curtain')).toBe(shown);
+    expect(shown.hidden).toBe(true);
+    expect(shown.hasAttribute('inert')).toBe(true);
+    expect(el.hasAttribute('aria-busy')).toBe(false);
+    expect(Marker.instances[0].lngLat).toEqual([2.35, 48.86]);
+  });
+
   it('the map element itself is still not patched, and still gets its new data-config', () => {
     const lv = renderLiveView(map(marker([-3.7, 40.4])));
     const el = document.getElementById('m')!;

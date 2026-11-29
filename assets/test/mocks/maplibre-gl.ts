@@ -436,6 +436,19 @@ export class FakeMap extends Emitter {
     this.fireError(message);
   }
 
+  /**
+   * The style document being loaded cannot be fetched, as in MapLibre's
+   * `Style.loadURL` when its request fails: an `error` event fires, with no
+   * `sourceId` or `tile`, and the style stays not loaded, so `load` and
+   * `idle` never come.
+   */
+  failStyleLoad(message = 'Failed to fetch'): void {
+    if (this.styleDocumentLoaded) {
+      throw new Error('FakeMap: no style is loading; create the map with { loaded: false } or call setStyle(style, { diff: false })');
+    }
+    this.fireError(message);
+  }
+
   private takeStyleRequest(): void {
     if (this.styleRequest === undefined) {
       throw new Error('FakeMap: no style URL is being fetched; call setStyle(url) on a loaded style first');
@@ -1384,8 +1397,17 @@ class MapLibreMap extends FakeMap {
    */
   static deferStyleLoad = false;
 
+  /**
+   * Test-only: an error the constructor of every map created from now on
+   * throws once it has built its DOM in the container, as maplibre-gl 5
+   * throws "Failed to initialize WebGL" when the browser gives it no WebGL
+   * context (`Map._setupPainter`, 5.24.0). `resetMocks()` clears it.
+   */
+  static failToCreate?: Error;
+
   constructor(public options: Record<string, any> = {}) {
     super(options.container, { loaded: false });
+    if (MapLibreMap.failToCreate) throw MapLibreMap.failToCreate;
     const { center, zoom, bearing, pitch, bounds, maxBounds, attributionControl } = options;
 
     const given = { ...DEFAULT_LIMITS, ...options };
@@ -1763,4 +1785,5 @@ export function resetMocks(): void {
   GeolocateControl.instances = [];
   FullscreenControl.instances = [];
   MapLibreMap.deferStyleLoad = false;
+  MapLibreMap.failToCreate = undefined;
 }

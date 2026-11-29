@@ -34,6 +34,11 @@
  *   one reported, say (#67).
  * - A map removed before or during the flight drops its listeners (MapHook
  *   calls `end()`).
+ * - Over a map with a loading curtain (#57), the flight waits for the
+ *   curtain to be gone (`hold()`), so that the visitor sees it from its
+ *   start: it then starts on the first idle, or at once when that has
+ *   passed. Without a curtain nothing holds it, and it starts on the first
+ *   idle.
  *
  * A map that has no camera to fly to (no centre, zoom or bounds, given or
  * configured) opens at the camera of its style; MapLibre only applies that
@@ -63,8 +68,16 @@ function hasDestination(config: MapConfig): boolean {
 
 export class InitialFlight {
   private stage: 'waiting' | 'flying' | 'over' = 'waiting';
+  /** The map has had its first idle. */
+  private idled = false;
+  /** Something the visitor must see go first holds the flight back; see `hold()`. */
+  private held = false;
 
-  private readonly onIdle = () => this.fly();
+  private readonly onIdle = () => {
+    this.map.off('idle', this.onIdle);
+    this.idled = true;
+    this.fly();
+  };
   private readonly onMoveStart = (event?: { originalEvent?: unknown }) => {
     if (event?.originalEvent) this.end();
   };
@@ -112,6 +125,21 @@ export class InitialFlight {
   }
 
   /**
+   * Hold the flight back until the returned function is called: the loading
+   * curtain (#57) holds it until it is gone, so that the visitor sees the
+   * flight from its start. The flight then starts on the first idle, or at
+   * once when that has passed. A gesture or command before it starts still
+   * keeps it from starting.
+   */
+  hold(): () => void {
+    this.held = true;
+    return () => {
+      this.held = false;
+      this.fly();
+    };
+  }
+
+  /**
    * No flight from now on. A flight under way is not stopped here: the
    * gesture or command that ends it stops it, as MapLibre stops any animation.
    */
@@ -135,8 +163,7 @@ export class InitialFlight {
   }
 
   private fly(): void {
-    if (this.stage !== 'waiting') return;
-    this.map.off('idle', this.onIdle);
+    if (this.stage !== 'waiting' || !this.idled || this.held) return;
     this.map.off('movestart', this.onMoveStart);
     this.stage = 'flying';
     // Attached first: a flight MapLibre turns into a jump ends at once.
