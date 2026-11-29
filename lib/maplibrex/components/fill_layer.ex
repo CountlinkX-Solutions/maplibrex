@@ -105,7 +105,8 @@ defmodule MaplibreX.Components.FillLayer do
   * `layer:feature_mouseenter` - Fired when mouse enters a feature
   * `layer:feature_mouseleave` - Fired when mouse leaves a feature
   * `layer:added` - Fired once, the first time the layer is on the map (not
-    again when a style change puts it back)
+    again when a style change, or a map rendered again with the same id,
+    puts it back)
   * `layer:removed` - Fired when the component is removed, if `layer:added`
     was fired
   """

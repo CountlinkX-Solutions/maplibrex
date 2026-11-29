@@ -8,8 +8,9 @@ defmodule MaplibreX.Components.Terrain do
   and the DEM source is on the map, whatever the order of the components in
   the template: a terrain rendered before its map or its source waits for
   them, however late the source comes. It follows changes to `source_id` and
-  `exaggeration`, is turned back on after the map style changes, and is turned
-  off when the component is removed.
+  `exaggeration`, is turned back on after the map style changes and on a map
+  rendered again with the same id (its events are not pushed again for
+  either), and is turned off when the component is removed.
 
   When the map's style changes (a new `style`, `set_style/2` or
   `map:set_style`), the terrain goes off just before the change and comes

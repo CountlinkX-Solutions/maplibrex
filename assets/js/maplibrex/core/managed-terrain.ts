@@ -15,6 +15,9 @@
  *   a source a source component is about to add);
  * - `update()` applies a new source or exaggeration whenever it comes; while a
  *   new source is not there yet, the terrain set before stays;
+ * - it sets the terrain on the map rendered again under its map id after its
+ *   map is removed (#82; see ManagedItem), as currently desired, without a
+ *   second `onFirstEnable`;
  * - it turns the terrain back on, as currently desired, after a style change
  *   turns it off (#4). MapLibre turns terrain off on every style change: a
  *   full rebuild loads the new style's terrain (usually none), and a diffing
@@ -213,6 +216,16 @@ export class ManagedTerrain extends ManagedItem {
     }
     this.stopPreparing = beforeStyleChanges(map, () => this.takeOffForStyleChange(map));
     super.attach(map);
+  }
+
+  /** The map was removed (#82): the terrain set on it went with it; set it again on the next map. */
+  protected mapRemoved(map: Map): void {
+    standingBy.get(map)?.delete(this);
+    this.stopPreparing?.();
+    this.stopPreparing = undefined;
+    this.applied = undefined;
+    this.takenOff = false;
+    this.refused = false;
   }
 
   /**

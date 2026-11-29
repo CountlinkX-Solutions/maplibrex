@@ -99,7 +99,8 @@ defmodule MaplibreX.Components.ImageSource do
   ## Events
 
   * `source:added` - Fired once, with `source_id`, the first time the source
-    is on the map (not again when a style change puts it back)
+    is on the map (not again when a style change, or a map rendered again
+    with the same id, puts it back)
   * `source:removed` - Fired, with `source_id`, once the source is gone after
     the component is removed, if `source:added` was fired
   * `source:error` - Fired when MapLibre fails to add or replace the source

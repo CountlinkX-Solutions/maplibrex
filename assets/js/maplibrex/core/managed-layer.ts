@@ -11,7 +11,8 @@
  * - `update()` applies a new desired state in place where MapLibre can, and
  *   removes and re-adds the layer where it cannot (#3);
  * - it puts the layer back, as currently desired, after a style change drops
- *   it (#4);
+ *   it (#4), and on the map rendered again under its map id after its map
+ *   is removed (#82; see ManagedItem), with its layer listeners;
  * - `destroy()` removes the layer, if it added it, every listener and every
  *   pending wait;
  * - while the map hook changes the style (#51), it leaves the map alone: an
@@ -113,12 +114,12 @@ export type LayerListener = (event: any, map: Map) => void;
 export interface ManagedLayerOptions {
   /** Names the layer in console messages, e.g. `circle layer "points"`. */
   label?: string;
-  /** Called once, the first time the layer is actually on the map. */
+  /** Called once, the first time the layer is actually on a map; not again on a map rendered again (#82). */
   onFirstAdd?: () => void;
   /**
-   * Layer-scoped listeners by event type. They are attached once, at the
-   * first add, and kept across re-adds: MapLibre keeps a layer listener when
-   * its layer is removed.
+   * Layer-scoped listeners by event type. They are attached once per map, at
+   * the first add, and kept across re-adds: MapLibre keeps a layer listener
+   * when its layer is removed.
    */
   listeners?: Record<string, LayerListener>;
 }
@@ -214,7 +215,7 @@ export class ManagedLayer extends ManagedItem {
   /** The missing source and `beforeId` already warned about, so each is reported once. */
   private warnedSource?: string;
   private warnedBeforeId?: string;
-  /** The layer listeners as attached at the first add, kept for `destroy()` to detach. */
+  /** The layer listeners as attached at the first add to the map, kept for `destroy()` to detach. */
   private attachedListeners: [string, (event: any) => void][] = [];
   private listenersAttached = false;
 
@@ -327,6 +328,20 @@ export class ManagedLayer extends ManagedItem {
     super.attach(map);
   }
 
+  /** The map was removed (#82): the layer listeners and the layer's state there go with it. */
+  protected mapRemoved(map: Map): void {
+    for (const [type, listener] of this.attachedListeners) map.off(type as never, this.id, listener);
+    this.attachedListeners = [];
+    this.listenersAttached = false;
+    this.unfollow?.();
+    this.unfollow = undefined;
+    // A layer with this id on the next map is taken to have the desired state, as at mount.
+    this.applied = this.desired;
+    this.refused = false;
+    this.awaitingBeforeId = false;
+    this.displaced = false;
+  }
+
   /**
    * The map hook has begun a style change: a custom layer goes back to its
    * place once the change has settled, from wherever the new style leaves
@@ -398,17 +413,18 @@ export class ManagedLayer extends ManagedItem {
     }
     logger.debug(`[MaplibreX] ${this.label} added to map "${this.mapId}"`);
 
+    // First added to this map: a map rendered again under the same id is a new one (#82).
+    const stack = stacks.get(map) ?? [];
+    stacks.set(map, stack);
+    if (!stack.includes(this)) stack.push(this);
+    this.attachListeners(map);
     if (!this.wasAdded) {
       this.wasAdded = true;
-      const stack = stacks.get(map) ?? [];
-      stacks.set(map, stack);
-      stack.push(this);
-      this.attachListeners(map);
       this.options.onFirstAdd?.();
     }
   }
 
-  /** Attach the click and hover listeners once; MapLibre keeps them by layer id across re-adds. */
+  /** Attach the click and hover listeners once per map; MapLibre keeps them by layer id across re-adds. */
   private attachListeners(map: Map): void {
     if (this.listenersAttached) return;
     this.listenersAttached = true;
