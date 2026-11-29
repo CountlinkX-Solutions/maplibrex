@@ -383,8 +383,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `maplibregl-ctrl-active`, and no stylesheet had a rule for either.
   `maplibrex.css` now lays a horizontal group's buttons out in a row,
   separated on the left, and gives an active button (any button in a map
-  control with `maplibregl-ctrl-active`) a tinted background, which
-  `--maplibrex-control-active-background` restyles. The group's content
+  control with `maplibregl-ctrl-active`) a tinted background, kept while
+  it is hovered or pressed (MapLibre's own hover and press rules are more
+  specific than a plain active rule), which
+  `--maplibrex-control-active-background` restyles, and
+  `--maplibrex-control-active-hover-background` its hover shade (by
+  default the active background when that is set, else a shade darker
+  than the default tint). The group's content
   element has the classes `maplibrex-control-group` and
   `maplibrex-control-group-horizontal` (or `-vertical`) for this, next to
   `control-group-horizontal`, which stays. Visible changes: horizontal

@@ -8,20 +8,33 @@
  *   (`button + button`) does not reach them; the stylesheet draws it (#38);
  * - a horizontal `control_group` lays its buttons out in a row, with the
  *   separator on the left, and an active `control_button` looks active
- *   (#39).
+ *   (#39), also hovered or pressed, where MapLibre's own hover and press
+ *   rules are more specific than the active one.
+ *
+ * jsdom's `getComputedStyle` ignores specificity and cannot hover, so what
+ * depends on either is checked with `cascaded()` (css-cascade.ts).
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cascaded, selectorsOf, specificity } from './css-cascade';
 
 const CSS = readFileSync(join(__dirname, '../css/maplibrex.css'), 'utf8');
 
-/** MapLibre's own rules for buttons in a control group (maplibre-gl 5 and 6, `maplibre-gl.css`). */
+/**
+ * MapLibre's own rules for buttons in a control group, as maplibre-gl 5.24
+ * and 6.5 write them in `maplibre-gl.css`.
+ */
 const MAPLIBRE = `
 .maplibregl-ctrl-group { border-radius: 4px; background: #fff; }
 .maplibregl-ctrl-group button { width: 29px; height: 29px; display: block; padding: 0; outline: none; border: 0; box-sizing: border-box; background-color: transparent; cursor: pointer; }
 .maplibregl-ctrl-group button + button { border-top: 1px solid #ddd; }
+@media (hover:hover){.maplibregl-ctrl button:not(:disabled):hover{background-color:rgba(0,0,0,.05)}}
+.maplibregl-ctrl button:not(:disabled):active{background-color:rgba(0,0,0,.05)}
 `;
+
+/** The stylesheets of a page that imports both, in the documented order. */
+const SHEETS = [MAPLIBRE, CSS];
 
 /** A control_button as the component renders it, shown in place in a group. */
 function nested(id: string, active = false): string {
@@ -83,5 +96,92 @@ describe('maplibrex.css: controls', () => {
     group('vertical', nested('a') + nested('b', true));
 
     expect(style('b-button').backgroundColor).not.toBe(style('a-button').backgroundColor);
+  });
+});
+
+describe('the cascade of css-cascade.ts', () => {
+  it('counts specificity as Selectors Level 4 does', () => {
+    expect(specificity('.maplibregl-ctrl button:not(:disabled):hover')).toEqual([0, 3, 1]);
+    expect(specificity('.maplibregl-ctrl-group button.maplibregl-ctrl-active')).toEqual([0, 2, 1]);
+    expect(specificity('.a > b:first-child:not(:only-child)')).toEqual([0, 3, 1]);
+    expect(specificity('#a > b::before')).toEqual([1, 0, 2]);
+    expect(specificity('a:after')).toEqual([0, 0, 2]);
+    expect(specificity(':where(.a, #b) .c')).toEqual([0, 1, 0]);
+    expect(specificity(':is(.a, #b) c')).toEqual([1, 0, 1]);
+    expect(specificity('[data-x="1"] *')).toEqual([0, 1, 0]);
+    expect(selectorsOf('.a, :is(.b, .c) d,e')).toEqual(['.a', ':is(.b, .c) d', 'e']);
+  });
+
+  it('lets the more specific rule win over a later one, and !important over both', () => {
+    document.body.innerHTML = '<div class="x"><button id="b"></button></div>';
+    const button = document.getElementById('b')!;
+
+    expect(cascaded(button, 'color', { sheets: ['.x button { color: red }', 'button { color: blue }'] })).toBe('red');
+    expect(cascaded(button, 'color', { sheets: ['.x button { color: red }', 'button { color: blue !important }'] })).toBe('blue');
+    expect(cascaded(button, 'color', { sheets: ['button { color: red }', 'button { color: blue }'] })).toBe('blue');
+    document.body.innerHTML = '';
+  });
+
+  it('matches :hover and :active on the elements given and their ancestors, and @media only when it holds', () => {
+    document.body.innerHTML = '<div id="d"><button id="b"></button></div>';
+    const button = document.getElementById('b')!;
+    const sheets = ['@media (hover: hover) { div:hover button { color: red } }', 'button:active { color: blue }'];
+
+    expect(cascaded(button, 'color', { sheets })).toBeUndefined();
+    expect(cascaded(button, 'color', { sheets, hovered: button })).toBeUndefined();
+    expect(cascaded(button, 'color', { sheets, hovered: button, media: ['(hover:hover)'] })).toBe('red');
+    expect(cascaded(button, 'color', { sheets, pressed: button })).toBe('blue');
+    expect(button.hasAttribute('data-cascade-hover')).toBe(false);
+    document.body.innerHTML = '';
+  });
+});
+
+describe('maplibrex.css: an active control button, hovered or pressed (#39)', () => {
+  const HOVER = ['(hover:hover)'];
+  const background = (id: string, options: { hovered?: boolean; pressed?: boolean; media?: string[] }) => {
+    const element = document.getElementById(id)!;
+    return cascaded(element, 'background-color', {
+      sheets: SHEETS,
+      media: options.media ?? HOVER,
+      hovered: options.hovered ? element : undefined,
+      pressed: options.pressed ? element : undefined
+    });
+  };
+
+  beforeEach(() => {
+    group('vertical', nested('a') + nested('b', true));
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('keeps its tint under the pointer, where MapLibre\'s hover rule is more specific than the active one', () => {
+    const hovered = background('b-button', { hovered: true });
+
+    expect(hovered).not.toBe(background('a-button', { hovered: true }));
+    expect(hovered).toContain('var(--maplibrex-control-active-background');
+  });
+
+  it('takes its hover shade from --maplibrex-control-active-hover-background', () => {
+    expect(background('b-button', { hovered: true })).toContain('var(--maplibrex-control-active-hover-background');
+    expect(background('b-button', {})).not.toContain('--maplibrex-control-active-hover-background');
+  });
+
+  it('keeps its tint while pressed, with a mouse or on a touch screen', () => {
+    expect(background('b-button', { hovered: true, pressed: true })).toContain('var(--maplibrex-control-active-background');
+    expect(background('b-button', { pressed: true, media: [] })).toContain('var(--maplibrex-control-active-background');
+  });
+
+  it('leaves the hover and press of an inactive button to MapLibre', () => {
+    expect(background('a-button', { hovered: true })).toBe(background('a-button', { pressed: true, media: [] }));
+    expect(background('a-button', { hovered: true })).not.toContain('var(');
+  });
+
+  it('is Highlight with forced colors, hovered or pressed too', () => {
+    const forced = [...HOVER, '(forced-colors:active)'];
+
+    expect(background('b-button', { media: forced })?.toLowerCase()).toBe('highlight');
+    expect(background('b-button', { hovered: true, media: forced })?.toLowerCase()).toBe('highlight');
+    expect(background('b-button', { pressed: true, media: forced })?.toLowerCase()).toBe('highlight');
   });
 });

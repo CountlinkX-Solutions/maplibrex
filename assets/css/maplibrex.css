@@ -119,16 +119,39 @@
 
 /*
  * An `active` `<.control_button>`, or any button in a control with the
- * `maplibregl-ctrl-active` class (#39). Restyle it with
- * `--maplibrex-control-active-background`, set on `:root`, a wrapper or the
- * map element.
+ * `maplibregl-ctrl-active` class (#39). Restyle it with these custom
+ * properties, set on `:root`, a wrapper or the map element:
+ *
+ *   --maplibrex-control-active-background        default: rgb(51 181 229 / 0.25)
+ *   --maplibrex-control-active-hover-background  hovered or pressed; default:
+ *                                                the active background when
+ *                                                it is set, else
+ *                                                rgb(51 181 229 / 0.35)
+ *
+ * Hovered or pressed, it keeps its tint: MapLibre's own hover and press
+ * rules (`.maplibregl-ctrl button:not(:disabled):hover`, `:active`) are
+ * more specific than the first rule here, so the two after it are more
+ * specific still. Like MapLibre's, the hover rule holds only where the
+ * pointer can hover.
  */
 .maplibregl-ctrl-group button.maplibregl-ctrl-active {
   background-color: var(--maplibrex-control-active-background, rgb(51 181 229 / 0.25));
 }
 
+@media (hover: hover) {
+  .maplibregl-ctrl-group button.maplibregl-ctrl-active:not(:disabled):hover {
+    background-color: var(--maplibrex-control-active-hover-background, var(--maplibrex-control-active-background, rgb(51 181 229 / 0.35)));
+  }
+}
+
+.maplibregl-ctrl-group button.maplibregl-ctrl-active:not(:disabled):active {
+  background-color: var(--maplibrex-control-active-hover-background, var(--maplibrex-control-active-background, rgb(51 181 229 / 0.35)));
+}
+
 @media (forced-colors: active) {
-  .maplibregl-ctrl-group button.maplibregl-ctrl-active {
+  .maplibregl-ctrl-group button.maplibregl-ctrl-active,
+  .maplibregl-ctrl-group button.maplibregl-ctrl-active:not(:disabled):hover,
+  .maplibregl-ctrl-group button.maplibregl-ctrl-active:not(:disabled):active {
     background-color: Highlight;
     color: HighlightText;
   }

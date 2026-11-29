@@ -112,8 +112,10 @@ defmodule MaplibreX.Components.ControlButton do
     name. A new value applies at once
   * `active` - Whether the button is in active state (for styling). Defaults to `false`.
     The button gets the `maplibregl-ctrl-active` class, which `maplibrex.css`
-    gives a tinted background (`--maplibrex-control-active-background` sets
-    it). A new value applies at once
+    gives a tinted background, kept while the button is hovered or pressed
+    (`--maplibrex-control-active-background` sets it, and
+    `--maplibrex-control-active-hover-background` its hover shade). A new
+    value applies at once
   * `class` - Additional CSS classes to apply to the button. A new value
     applies at once
 
