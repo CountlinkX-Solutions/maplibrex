@@ -279,15 +279,16 @@ defmodule MaplibreX.Components.MarkerTest do
     end
 
     test "an empty popup_text or popup_html gives no popup (#36)" do
-      for {text, html} <- [{"", nil}, {nil, ""}, {"", ""}] do
-        assigns = %{text: text, html: html}
+      for {text, popup_html} <- [{"", nil}, {nil, ""}, {"", ""}] do
+        assigns = %{text: text, popup_html: popup_html}
 
         html =
           rendered_to_string(~H"""
-          <.marker id="m" map_id="map" lng_lat={[1, 2]} popup_text={@text} popup_html={@html} />
+          <.marker id="m" map_id="map" lng_lat={[1, 2]} popup_text={@text} popup_html={@popup_html} />
           """)
 
-        refute html =~ "&quot;popup&quot;", "popup_text=#{inspect(text)} popup_html=#{inspect(html)}"
+        refute html =~ "&quot;popup&quot;",
+               "popup_text=#{inspect(text)} popup_html=#{inspect(popup_html)}"
       end
     end
 
