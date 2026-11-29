@@ -22,6 +22,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was given no style before. With `default_center: nil` and
   `default_zoom: nil` in the configuration, such a map opens at the camera
   of its style instead.
+- A mounted `<.map>` ignored changes to `bounds`, `max_bounds`, `min_zoom`,
+  `max_zoom`, `min_pitch`, `max_pitch`, `interactive` and
+  `attribution_control`: it kept the values it was created with ([#26]).
+  Each one now applies when it changes, so a LiveView that changes one of
+  these assigns sees the map follow it. New zoom and pitch limits and max
+  bounds apply at once, and a map outside a new zoom or pitch range moves
+  into it (and pushes `map:moved`). A limit no longer given goes back to
+  MapLibre's default (zoom -2 to 22, pitch 0 to 60), and max bounds no
+  longer given are lifted. New `bounds` fit the map to them at once, with
+  no animation and no padding, as when the map opens; bounds no longer
+  given leave the map where it is. `interactive` turns all of MapLibre's
+  interaction handlers off and on, also on a map created with
+  `interactive={false}`, and `attribution_control` removes and adds the
+  attribution control. The `<.map>` docs now say what a change to each
+  attribute does after mount; `class` is still read only when the map
+  mounts.
 
 ## [0.2.1] - 2026-11-26
 
