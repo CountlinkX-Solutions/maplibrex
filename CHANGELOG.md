@@ -453,6 +453,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the WebGL program and buffer of its earlier add. Only the style changes
   MaplibreX makes are followed: after a `map.setStyle` called by
   application code, the layer stays where MapLibre leaves it.
+- `<.deckgl_layer>` accepted `before_id` and drew the layer on top of the
+  map all the same ([#10]): the value reached the hook's config but not the
+  deck.gl layer. Now the layer gets it as its `beforeId`, and deck.gl draws
+  it under that MapLibre layer (the overlay is interleaved, the mode that
+  honours it); a `beforeId` given in `props` still works, and `before_id`
+  wins over it. A deck.gl layer without `before_id` is drawn on top, as
+  before. An app that gave `before_id` now sees its layer under that one.
 
 ## [0.2.1] - 2026-11-26
 
@@ -867,6 +874,7 @@ First public release.
 [#7]: https://github.com/CountlinkX-Solutions/maplibrex/issues/7
 [#8]: https://github.com/CountlinkX-Solutions/maplibrex/issues/8
 [#9]: https://github.com/CountlinkX-Solutions/maplibrex/issues/9
+[#10]: https://github.com/CountlinkX-Solutions/maplibrex/issues/10
 [#12]: https://github.com/CountlinkX-Solutions/maplibrex/issues/12
 [#15]: https://github.com/CountlinkX-Solutions/maplibrex/issues/15
 [#16]: https://github.com/CountlinkX-Solutions/maplibrex/issues/16

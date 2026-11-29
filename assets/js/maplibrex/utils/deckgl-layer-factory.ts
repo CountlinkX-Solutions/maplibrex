@@ -68,9 +68,12 @@ export function createDeckLayer(config: DeckGLLayerConfig): Layer {
 
   // Turn Elixir atoms/strings into JS accessor functions
   const processedProps = processAccessors(config.props);
-  
+
   return new LayerConstructor({
     ...processedProps,
+    // The overlay is interleaved: deck.gl draws a layer under the MapLibre
+    // layer its `beforeId` prop names, and on top without one (#10).
+    ...(config.beforeId ? { beforeId: config.beforeId } : {}),
     id: config.id,
     data: config.data,
     updateTriggers: config.updateTriggers || {}
