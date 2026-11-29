@@ -89,9 +89,10 @@ defmodule MaplibreX.Components.Sky do
 
   ## Events
 
-  * `sky:added` - Fired when the component adds its sky layer
+  * `sky:added` - Fired when the component adds its sky layer, with no
+    payload keys (`%{}`)
   * `sky:removed` - Fired when the component is removed and removes its sky
-    layer
+    layer, with no payload keys (`%{}`)
 
   ## Sky Types
 

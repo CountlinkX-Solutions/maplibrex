@@ -68,7 +68,8 @@ defmodule MaplibreX.Components.Marker do
 
   ## Events
 
-  The marker emits the following events:
+  The marker emits the following events, each with the marker's id as
+  `markerId` and its position as `lngLat` (`[longitude, latitude]`):
 
   * `marker:clicked` - Fired when the marker is clicked
   * `marker:drag_start` - Fired when drag starts (if draggable)

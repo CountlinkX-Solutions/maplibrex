@@ -531,6 +531,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that markers and popups have to come after their map; since this
   release they wait for it, and the README says so.
 
+### Documentation
+
+- The event docs of the source components, `sky` and `marker` now give
+  each event with its payload keys ([#28]). `vector_tile_source`,
+  `raster_tile_source` and `raster_dem_source` list `source_data_type`
+  (MapLibre's `sourceDataType`, absent while data is loading), which was
+  missing, say that `data_type` is always `"source"`, which they gave as
+  `"source"` or `"metadata"`, and give the `tile` of `source:data` and
+  `source:error`; `raster_dem_source` listed `source:data` and
+  `source:error` without their keys. Their `source:data` examples read
+  `source_data_type`. `sky` says its two events carry no keys, and
+  `marker` that its four carry `markerId` and `lngLat`. (`image_source`
+  and `video_source` list the events their hooks push since 0.2.1, and
+  `marker` documents `popup_text` and `popup_html` since this release.)
+
 ## [0.2.1] - 2026-11-26
 
 Component attributes, hook names, event names and payload keys are
