@@ -414,9 +414,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A mounted `<.custom_layer>` ignored every change to its attributes
   ([#34]): the component stored its `data-config` with `Map.put/3`, which
   LiveView's change tracking does not see, so the attribute was rendered
-  once and never sent again, and a new `uniforms` never reached the layer.
-  The component now uses `assign/3`, and the layer draws with re-rendered
-  `uniforms` from its next frame.
+  once and never sent again; and the hook, given a new config, only read
+  its uniforms. The component now uses `assign/3`, and the layer follows
+  its attributes: a new `uniforms` is drawn from the next frame (adding or
+  removing `u_time` starts or stops the animation), a new `before_id`
+  moves the layer, a new `min_zoom` or `max_zoom` sets its zoom range in
+  place (a bound no longer given adds the layer again), and a new
+  `preset`, `vertex_shader` or `fragment_shader` replaces the layer in its
+  place with one drawn with the new shaders. Shaders that cannot be used
+  are logged and leave the layer as it is. The layer is now kept with the
+  machinery of the layer components, which changes what an application can
+  see: `min_zoom` and `max_zoom` were ignored, also at mount, and now hide
+  the layer outside its zoom range; a `<.custom_layer>` rendered before its
+  `<.map>`, or mounted while the map loaded tiles, was never added, and now
+  is as soon as the map can take it; a `before_id` that is not on the map
+  made MapLibre refuse the layer, and now puts it on top, with a warning,
+  until that layer appears; removed during a style change, the layer goes
+  once the new style is in place; and removed after its map (a live
+  navigation), it leaves the map alone, where maplibre-gl 5 logged an
+  error. A layer removed, replaced or added again deletes its WebGL program
+  and buffer, and no map listener is left behind. The
+  `update_uniforms_<id>` event, which the hook has always handled, is now
+  documented: the uniforms it carries are merged over the current ones,
+  where they replaced them, and kept until the `uniforms` attribute
+  changes.
 
 ## [0.2.1] - 2026-11-26
 

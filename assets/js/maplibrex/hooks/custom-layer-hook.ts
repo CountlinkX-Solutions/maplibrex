@@ -1,267 +1,395 @@
 /**
- * Custom WebGL Layer Hook
- * 
- * Phoenix LiveView hook for custom WebGL rendering layers.
+ * CustomLayerHook - the LiveView hook of `<.custom_layer>`, a WebGL layer
+ * that draws particles with the component's shaders, its own or a preset's
+ *
+ * The layer is a MapLibre custom layer (`ParticleLayer`, below) that a
+ * ManagedLayer (core/managed-layer.ts) keeps on the map, as it keeps the
+ * layers of the style layer components: it is added once the map is
+ * registered and its style accepts layers, in any template order (#17,
+ * #12); it goes under its `beforeId` layer, or on top, and on top until a
+ * missing `beforeId` layer appears; `destroyed()` removes it, once a style
+ * change in progress has settled (#51), and leaves a map removed before it
+ * as it is.
+ *
+ * It follows its `data-config` after mount (#34):
+ * - new `uniforms` are drawn from the next frame; the layer stays as it is;
+ * - a new `beforeId` moves the layer, and a new `minZoom` or `maxZoom` sets
+ *   its zoom range in place (a bound no longer given adds the layer again:
+ *   MapLibre cannot clear one);
+ * - new shaders (`vertexShader`, `fragmentShader`) or a new `preset` make a
+ *   new layer, which replaces the old one in its place. Shaders it cannot
+ *   use are logged, and the layer stays as it is;
+ * - a config that changes nothing changes nothing.
+ * `id` and `mapId` are read at mount.
+ *
+ * `update_uniforms_<id>`, an event the server pushes, sets uniforms without
+ * a re-render: they are merged over the current ones and kept until the
+ * `uniforms` attribute changes.
+ *
+ * With `u_time` in its uniforms the layer animates: the map renders every
+ * frame (`map.repaint`), and `u_time` is the time since mount, in seconds,
+ * whatever value it is given.
+ *
+ * WebGL resources. A ParticleLayer compiles its program and fills its buffer
+ * in `onAdd`, and deletes them in `onRemove`. MapLibre calls neither when it
+ * rebuilds the style from scratch or removes the map (`Style._remove` calls
+ * no `onRemove`, maplibre-gl 5.24.0 and 6.5.0), so a ParticleLayer added
+ * again first deletes those of its earlier add, a replaced one deletes its
+ * own, and `destroyed()` deletes them, unless the map was removed: its
+ * WebGL context is lost with it.
  */
 
-import { customWebGLManager } from '../utils/custom-webgl-manager';
-import { PARTICLE_SYSTEM_PRESETS } from '../shaders/particle-system';
-import { MapManager } from '../core/map-manager';
-import type { CustomLayerConfig, WebGLLayerImplementation } from '../types/custom-webgl';
+import type { CustomLayerInterface, Map } from 'maplibre-gl';
+import type { HookContext, LiveViewHook } from '../types';
+import type { CustomLayerConfig, ShaderProgram } from '../types/custom-webgl';
 
 import { logger } from '../core/logger';
+import { type DesiredLayer, ManagedLayer, isEqual } from '../core/managed-layer';
+import { MapManager } from '../core/map-manager';
+import { PARTICLE_SYSTEM_PRESETS } from '../shaders/particle-system';
+import { customWebGLManager } from '../utils/custom-webgl-manager';
 
-export const CustomLayerHook = {
-  mounted(this: any) {
-    const config: CustomLayerConfig = JSON.parse(this.el.dataset.config || '{}');
-    logger.debug('[CustomLayer] Mounted:', config.id, 'with uniforms:', config.uniforms);
-    
-    // Listen for uniform updates via Phoenix events
-    this.handleEvent(`update_uniforms_${config.id}`, (payload: any) => {
-      logger.debug('[CustomLayer] Received uniform update:', payload);
-      if (payload.uniforms) {
-        this.currentConfig = {
-          ...this.currentConfig,
-          uniforms: payload.uniforms
-        };
-        // Trigger repaint to apply changes
-        if (this.map) {
-          this.map.triggerRepaint();
-        }
-      }
-    });
+type Uniforms = Record<string, unknown>;
+type GL = WebGLRenderingContext | WebGL2RenderingContext;
 
-    // Use MapManager instead of DOM to get map instance
-    const map = MapManager.get(config.mapId);
-    if (!map) {
-      console.error('[CustomLayer] Map not found in MapManager:', config.mapId);
+/** How many particles a layer draws. */
+const PARTICLE_COUNT = 1000;
+
+interface Shaders {
+  vertex: string;
+  fragment: string;
+}
+
+/** The config keys a layer's shaders come from: a change to one makes a new layer. */
+function shaderKeys(config: CustomLayerConfig): unknown[] {
+  return [config.preset, config.vertexShader, config.fragmentShader];
+}
+
+/** The shaders `config` asks for: its own, and its preset's for those it does not give. */
+function shadersOf(config: CustomLayerConfig): Shaders {
+  const presets: Record<string, { vertexShader: string; fragmentShader: string }> = PARTICLE_SYSTEM_PRESETS;
+  const preset = config.preset && Object.hasOwn(presets, config.preset) ? presets[config.preset] : undefined;
+  const vertex = config.vertexShader || preset?.vertexShader;
+  const fragment = config.fragmentShader || preset?.fragmentShader;
+  if (!vertex || !fragment) throw new Error('Vertex and fragment shaders are required');
+  return { vertex, fragment };
+}
+
+/** Whether `uniforms` animate the layer. */
+function animated(uniforms: Uniforms): boolean {
+  return Object.hasOwn(uniforms, 'u_time');
+}
+
+/**
+ * Random particle positions in MapLibre's mercator coordinates, [0, 1] on
+ * both axes, which custom layers draw in: x = (lng + 180) / 360 and
+ * y = (180 - 180 / π · ln(tan(π/4 + lat · π/360))) / 360, for latitudes
+ * between -85 and 85.
+ */
+function particlePositions(): Float32Array {
+  const positions = new Float32Array(PARTICLE_COUNT * 2);
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const lng = Math.random() * 360 - 180;
+    const lat = Math.random() * 170 - 85;
+    const mercatorY = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+    positions[i * 2] = (lng + 180) / 360;
+    positions[i * 2 + 1] = (180 - (mercatorY * 180) / Math.PI) / 360;
+  }
+  return positions;
+}
+
+/** What a ParticleLayer draws with, in the WebGL context it was added with. */
+interface Resources {
+  gl: GL;
+  program: ShaderProgram;
+  buffer: WebGLBuffer;
+}
+
+/** The custom layer MapLibre draws: particles at random positions, with `shaders`. */
+class ParticleLayer implements CustomLayerInterface {
+  readonly type = 'custom' as const;
+  readonly renderingMode = '3d' as const;
+  private resources?: Resources;
+
+  /**
+   * @param frame the uniforms to draw the next frame with
+   * @param onAdded called with the map each time the layer is added to it
+   */
+  constructor(
+    readonly id: string,
+    private readonly shaders: Shaders,
+    private readonly frame: () => Uniforms,
+    private readonly onAdded: (map: Map) => void
+  ) {}
+
+  onAdd(map: Map, gl: GL): void {
+    // Those of an earlier add, when MapLibre dropped the layer without onRemove.
+    this.release();
+    let program: ShaderProgram | undefined;
+    try {
+      program = customWebGLManager.getLocations(
+        gl,
+        customWebGLManager.createProgram(gl, this.shaders.vertex, this.shaders.fragment, this.id)
+      );
+      this.resources = { gl, program, buffer: customWebGLManager.createBuffer(gl, particlePositions()) };
+      logger.debug(`[MaplibreX] Custom layer "${this.id}" initialised its WebGL resources`);
+    } catch (error) {
+      if (program) gl.deleteProgram(program.program);
+      console.error(`[MaplibreX] Custom layer "${this.id}" cannot set up its WebGL program:`, error);
+    }
+    this.onAdded(map);
+  }
+
+  render(gl: GL, matrixOrArgs: any): void {
+    const resources = this.resources;
+    if (!resources) return;
+    const { program, buffer } = resources;
+
+    // Support both MapLibre APIs:
+    // - Old (< 3.x): render(gl, matrix) where matrix is Float32Array directly
+    // - New (>= 3.x): render(gl, args) where args.defaultProjectionData.mainMatrix holds it
+    let matrix: Float32Array | number[] | null = null;
+    if (matrixOrArgs instanceof Float32Array || Array.isArray(matrixOrArgs)) {
+      matrix = matrixOrArgs;
+    } else {
+      matrix = matrixOrArgs?.defaultProjectionData?.mainMatrix ?? null;
+    }
+
+    if (!matrix || matrix.length !== 16) {
       return;
     }
-    
-    // Create the custom layer implementation
-    const customLayer = this.createCustomLayer(config);
-    
-    // Store reference
-    this.layerId = config.id;
-    this.map = map;
-    this.customLayer = customLayer;
-    this.currentConfig = config;
-    
-    // Store start time for u_time calculation (if needed for animation)
-    if (config.uniforms && 'u_time' in config.uniforms) {
-      this.startTime = performance.now() / 1000;
-      logger.debug('[CustomLayer] Animation enabled for', config.id);
-      // map.repaint = true tells MapLibre to continuously re-render every frame.
-      // At the end of each _render() cycle MapLibre checks this flag and calls
-      // triggerRepaint() automatically — no external rAF loop needed.
-      map.repaint = true;
+
+    // ── Save GL state (MapLibre v5 uses WebGL2 + VAOs — must save/restore VAO binding) ──
+    const gl2 = gl as WebGL2RenderingContext;
+    const prevVAO = gl2.getParameter(gl2.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null;
+    const prevProgram = gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null;
+    const prevBlend = gl.isEnabled(gl.BLEND);
+
+    // Unbind VAO so our vertex attribute calls don't corrupt MapLibre's VAO state
+    gl2.bindVertexArray(null);
+
+    // ── Render ──
+    gl.useProgram(program.program);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    if (program.uniforms.u_matrix) {
+      gl.uniformMatrix4fv(program.uniforms.u_matrix, false, matrix);
     }
 
-    // Add layer to map
-    map.on('load', () => {
-      try {
-        map.addLayer(customLayer, config.beforeId);
-        logger.debug('[CustomLayer] Added to map:', config.id);
-      } catch (error) {
-        console.error('[CustomLayer] Error adding layer:', error);
+    customWebGLManager.setUniforms(gl, program, this.frame());
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    if (program.attributes.a_position !== undefined) {
+      gl.enableVertexAttribArray(program.attributes.a_position);
+      gl.vertexAttribPointer(program.attributes.a_position, 2, gl.FLOAT, false, 0, 0);
+    }
+
+    gl.drawArrays(gl.POINTS, 0, PARTICLE_COUNT);
+
+    // ── Restore GL state ──
+    gl.useProgram(prevProgram);
+    if (!prevBlend) gl.disable(gl.BLEND);
+    if (program.attributes.a_position !== undefined) {
+      gl.disableVertexAttribArray(program.attributes.a_position);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    // Restore MapLibre's VAO
+    gl2.bindVertexArray(prevVAO);
+  }
+
+  onRemove(): void {
+    this.release();
+  }
+
+  /**
+   * Delete the program and buffer, if the layer has them; it draws nothing
+   * from then on, until it is added again. Not in a lost context: they went
+   * with it.
+   */
+  release(): void {
+    const resources = this.resources;
+    this.resources = undefined;
+    if (!resources || resources.gl.isContextLost()) return;
+    resources.gl.deleteProgram(resources.program.program);
+    resources.gl.deleteBuffer(resources.buffer);
+  }
+
+  /** Drop the program and buffer without a call to the context: the map they were on is gone. */
+  forget(): void {
+    this.resources = undefined;
+  }
+}
+
+/** One `<.custom_layer>`: its config, its uniforms and the ParticleLayer kept on the map. */
+class CustomLayer {
+  private config: CustomLayerConfig;
+  /** The uniforms drawn: the `uniforms` attribute, with those pushed since it last changed merged over it. */
+  private uniforms: Uniforms;
+  /** When the layer mounted, in seconds: `u_time` counts from then. */
+  private readonly startTime = performance.now() / 1000;
+  /** The layer drawn with the config's shaders; undefined while they cannot be used. */
+  private layer?: ParticleLayer;
+  /** Keeps `layer` on the map, from the first layer that can be drawn. */
+  private managed?: ManagedLayer;
+  /** The map the layer was last added to. */
+  private map?: Map;
+
+  constructor(config: CustomLayerConfig) {
+    this.config = config;
+    this.uniforms = { ...(config.uniforms ?? {}) };
+    this.layer = this.newLayer(config);
+    this.place();
+  }
+
+  update(next: CustomLayerConfig): void {
+    const previous = this.config;
+    this.config = next;
+    if (!isEqual(next.uniforms, previous.uniforms)) this.setUniforms({ ...(next.uniforms ?? {}) });
+
+    if (!isEqual(shaderKeys(next), shaderKeys(previous))) {
+      const layer = this.newLayer(next);
+      if (layer) {
+        const replaced = this.layer;
+        this.layer = layer;
+        this.place();
+        // Once the ManagedLayer has taken it off the map, or right away if
+        // it waits for a style change to settle, or the map dropped it.
+        replaced?.release();
+        return;
       }
-    });
-
-    // If map is already loaded, add immediately
-    if (map.loaded()) {
-      try {
-        map.addLayer(customLayer, config.beforeId);
-        logger.debug('[CustomLayer] Added to map (already loaded):', config.id);
-      } catch (error) {
-        console.error('[CustomLayer] Error adding layer:', error);
-      }
     }
-  },
+    this.place();
+  }
 
-  updated(this: any) {
-    const config: CustomLayerConfig = JSON.parse(this.el.dataset.config || '{}');
-    logger.debug('[CustomLayer] Updated with uniforms:', config.uniforms);
-    
-    // Store updated config so render() can access it
-    this.currentConfig = config;
-    
-    // Trigger map repaint to apply uniform updates and continue animation
-    if (this.map) {
-      this.map.triggerRepaint();
+  /** Merge `uniforms`, pushed by the server, over the current ones. */
+  push(uniforms: unknown): void {
+    if (typeof uniforms !== 'object' || uniforms === null || Array.isArray(uniforms)) {
+      console.warn(`[MaplibreX] update_uniforms_${this.config.id} needs a map of uniforms, got:`, uniforms);
+      return;
     }
-  },
+    this.setUniforms({ ...this.uniforms, ...(uniforms as Uniforms) });
+  }
 
-  destroyed(this: any) {
-    logger.debug('[CustomLayer] Destroyed:', this.layerId);
-
-    this.destroyed = true;
-    // Turn off continuous repaint when the animated layer is removed
-    if (this.map && this.startTime !== undefined) {
-      this.map.repaint = false;
+  destroy(): void {
+    this.managed?.destroy();
+    const map = this.map;
+    if (map && this.isRegistered(map)) {
+      if (animated(this.uniforms)) map.repaint = false;
+      this.layer?.release();
+    } else {
+      this.layer?.forget();
     }
-    
-    if (this.map && this.layerId) {
-      try {
-        if (this.map.getLayer(this.layerId)) {
-          this.map.removeLayer(this.layerId);
-        }
-      } catch (error) {
-        console.error('[CustomLayer] Error removing layer:', error);
-      }
+  }
+
+  /** A layer with the shaders of `config`, or undefined, logged, when they cannot be used. */
+  private newLayer(config: CustomLayerConfig): ParticleLayer | undefined {
+    try {
+      return new ParticleLayer(
+        config.id,
+        shadersOf(config),
+        () => this.frameUniforms(),
+        (map) => this.added(map)
+      );
+    } catch (error) {
+      console.error(`[MaplibreX] Cannot use the shaders of custom layer "${config.id}":`, error);
+      return undefined;
     }
+  }
 
-    if (this.gl) {
-      customWebGLManager.dispose(this.gl, this.layerId);
-    }
-  },
-
-  createCustomLayer(this: any, config: CustomLayerConfig): WebGLLayerImplementation {
-    const self = this;
-    let gl: WebGLRenderingContext;
-    let shaderProgram: any;
-    let buffer: WebGLBuffer;
-    let initialized = false;
-
-    // Get shaders (from preset or custom)
-    let vertexShader = config.vertexShader;
-    let fragmentShader = config.fragmentShader;
-
-    if (config.preset && PARTICLE_SYSTEM_PRESETS[config.preset as keyof typeof PARTICLE_SYSTEM_PRESETS]) {
-      const preset = PARTICLE_SYSTEM_PRESETS[config.preset as keyof typeof PARTICLE_SYSTEM_PRESETS];
-      vertexShader = vertexShader || preset.vertexShader;
-      fragmentShader = fragmentShader || preset.fragmentShader;
-    }
-
-    if (!vertexShader || !fragmentShader) {
-      throw new Error('Vertex and fragment shaders are required');
-    }
-
-    return {
-      id: config.id,
-      type: 'custom',
-      renderingMode: '3d',
-
-      onAdd(_map: any, glContext: WebGLRenderingContext) {
-        gl = glContext;
-        self.gl = gl;
-
-        try {
-          // Create shader program
-          const program = customWebGLManager.createProgram(
-            gl,
-            vertexShader!,
-            fragmentShader!,
-            config.id
-          );
-
-          shaderProgram = customWebGLManager.getLocations(gl, program);
-          customWebGLManager.storeProgram(config.id, shaderProgram);
-          self.shaderProgram = shaderProgram;
-
-          // Create particle data in MERCATOR COORDINATES [0, 1]
-          // According to MapLibre GL docs, custom layers work with MercatorCoordinate
-          // which converts lng/lat to normalized [0, 1] range
-          const particleCount = 1000;
-          const positions = new Float32Array(particleCount * 2);
-          for (let i = 0; i < particleCount; i++) {
-            // Generate random lng/lat
-            const lng = Math.random() * 360 - 180;
-            const lat = Math.random() * 170 - 85;
-            
-            // Convert to Mercator coordinates [0, 1]
-            // Formula from MapLibre: x = (lng + 180) / 360
-            // y = (180 - (180 / π * ln(tan(π/4 + lat * π / 360)))) / 360
-            const x = (lng + 180) / 360;
-            const latRad = lat * Math.PI / 180;
-            const mercatorY = Math.log(Math.tan(Math.PI / 4 + latRad / 2));
-            const y = (180 - mercatorY * 180 / Math.PI) / 360;
-            
-            positions[i * 2] = x;
-            positions[i * 2 + 1] = y;
-          }
-
-          buffer = customWebGLManager.createBuffer(gl, positions);
-          customWebGLManager.storeBuffer(config.id, buffer);
-
-          initialized = true;
-          logger.debug('[CustomLayer] WebGL initialized:', config.id);
-        } catch (error) {
-          console.error('[CustomLayer] Initialization error:', error);
-        }
+  /** Keep the current layer on the map, where the config puts it. */
+  private place(): void {
+    if (!this.layer) return;
+    const config = this.config;
+    const desired: DesiredLayer = {
+      spec: {
+        type: 'custom',
+        ...(config.minZoom != null ? { minzoom: config.minZoom } : {}),
+        ...(config.maxZoom != null ? { maxzoom: config.maxZoom } : {})
       },
-
-      render(_glContext: WebGLRenderingContext, matrixOrArgs: any) {
-        if (!initialized || !shaderProgram) {
-          return;
-        }
-
-        // Support both MapLibre APIs:
-        // - Old (< 3.x): render(gl, matrix) where matrix is Float32Array directly
-        // - New (>= 3.x): render(gl, args) where args.defaultProjectionData.mainMatrix holds it
-        let matrix: Float32Array | number[] | null = null;
-        if (matrixOrArgs instanceof Float32Array || Array.isArray(matrixOrArgs)) {
-          matrix = matrixOrArgs;
-        } else {
-          matrix = matrixOrArgs?.defaultProjectionData?.mainMatrix ?? null;
-        }
-
-        if (!matrix || matrix.length !== 16) {
-          return;
-        }
-
-        // ── Save GL state (MapLibre v5 uses WebGL2 + VAOs — must save/restore VAO binding) ──
-        const gl2 = gl as WebGL2RenderingContext;
-        const prevVAO = gl2.getParameter(gl2.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null;
-        const prevProgram = gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null;
-        const prevBlend = gl.isEnabled(gl.BLEND);
-
-        // Unbind VAO so our vertex attribute calls don't corrupt MapLibre's VAO state
-        gl2.bindVertexArray(null);
-
-        // ── Render ──
-        gl.useProgram(shaderProgram.program);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-
-        if (shaderProgram.uniforms.u_matrix) {
-          gl.uniformMatrix4fv(shaderProgram.uniforms.u_matrix, false, matrix);
-        }
-
-        // u_time is driven client-side from performance.now() for smooth, jitter-free animation
-        let uniforms = self.currentConfig?.uniforms || config.uniforms || {};
-        if (self.startTime !== undefined && uniforms.u_time !== undefined) {
-          const currentTime = performance.now() / 1000 - self.startTime;
-          uniforms = { ...uniforms, u_time: currentTime };
-        }
-
-        customWebGLManager.setUniforms(gl, shaderProgram, uniforms);
-
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        if (shaderProgram.attributes.a_position !== undefined) {
-          gl.enableVertexAttribArray(shaderProgram.attributes.a_position);
-          gl.vertexAttribPointer(shaderProgram.attributes.a_position, 2, gl.FLOAT, false, 0, 0);
-        }
-
-        gl.drawArrays(gl.POINTS, 0, 1000);
-
-        // ── Restore GL state ──
-        gl.useProgram(prevProgram);
-        if (!prevBlend) gl.disable(gl.BLEND);
-        if (shaderProgram.attributes.a_position !== undefined) {
-          gl.disableVertexAttribArray(shaderProgram.attributes.a_position);
-        }
-        gl.bindBuffer(gl.ARRAY_BUFFER, null);
-        // Restore MapLibre's VAO
-        gl2.bindVertexArray(prevVAO);
-
-        // Animation loop is driven by the independent rAF in mounted(), not here.
-      },
-
-      onRemove() {
-        if (gl) {
-          customWebGLManager.dispose(gl, config.id);
-        }
-      }
+      beforeId: config.beforeId ?? undefined,
+      custom: this.layer
     };
+    if (this.managed) {
+      this.managed.update(desired);
+    } else {
+      this.managed = new ManagedLayer(config.mapId, config.id, desired, { label: `custom layer "${config.id}"` });
+    }
+  }
+
+  private setUniforms(uniforms: Uniforms): void {
+    const wasAnimated = animated(this.uniforms);
+    this.uniforms = uniforms;
+    const map = this.map;
+    if (!map || !this.isRegistered(map)) return;
+    if (animated(uniforms) !== wasAnimated) map.repaint = animated(uniforms);
+    map.triggerRepaint();
+  }
+
+  /** The current layer is on `map` (again). */
+  private added(map: Map): void {
+    this.map = map;
+    if (animated(this.uniforms)) map.repaint = true;
+  }
+
+  /** The uniforms for the next frame: `u_time`, when given, is the time since mount. */
+  private frameUniforms(): Uniforms {
+    if (!animated(this.uniforms)) return this.uniforms;
+    return { ...this.uniforms, u_time: performance.now() / 1000 - this.startTime };
+  }
+
+  /** Whether `map` is still the map registered under the layer's `mapId`: its hook unregisters it once removed. */
+  private isRegistered(map: Map): boolean {
+    return MapManager.has(this.config.mapId) && MapManager.get(this.config.mapId) === map;
+  }
+}
+
+interface CustomLayerHookContext extends HookContext {
+  _maplibrex_custom_layer?: CustomLayer;
+}
+
+function readConfig(el: HTMLElement): CustomLayerConfig | undefined {
+  const config = el.dataset.config;
+  return config ? JSON.parse(config) : undefined;
+}
+
+export const CustomLayerHook: LiveViewHook = {
+  mounted(this: CustomLayerHookContext) {
+    try {
+      const config = readConfig(this.el);
+      if (!config) {
+        console.error('[MaplibreX] No config found on custom layer element');
+        return;
+      }
+      const layer = new CustomLayer(config);
+      this._maplibrex_custom_layer = layer;
+      this.handleEvent(`update_uniforms_${config.id}`, (payload: any) => layer.push(payload?.uniforms));
+    } catch (error) {
+      console.error('[MaplibreX] Error mounting custom layer:', error);
+    }
+  },
+
+  updated(this: CustomLayerHookContext) {
+    const layer = this._maplibrex_custom_layer;
+    if (!layer) return;
+
+    try {
+      const config = readConfig(this.el);
+      if (config) layer.update(config);
+    } catch (error) {
+      console.error('[MaplibreX] Error updating custom layer:', error);
+    }
+  },
+
+  destroyed(this: CustomLayerHookContext) {
+    const layer = this._maplibrex_custom_layer;
+    if (!layer) return;
+    this._maplibrex_custom_layer = undefined;
+
+    try {
+      layer.destroy();
+    } catch (error) {
+      console.error('[MaplibreX] Error destroying custom layer:', error);
+    }
   }
 };
