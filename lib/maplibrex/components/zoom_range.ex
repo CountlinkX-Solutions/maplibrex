@@ -98,9 +98,11 @@ defmodule MaplibreX.Components.ZoomRange do
   * `map_id` (required) - ID of the map to monitor for zoom changes. The
     content is shown as rendered until that map is on the page, whether the
     map is rendered before or after the component
-  * `min` - Minimum zoom level (inclusive). If not provided, no minimum constraint.
+  * `min` - Minimum zoom level (inclusive), fractional values allowed, such
+    as `10.5`. If not provided, no minimum constraint.
     A new value applies at once and to every zoom after it
-  * `max` - Maximum zoom level (inclusive). If not provided, no maximum constraint.
+  * `max` - Maximum zoom level (inclusive), fractional values allowed. If
+    not provided, no maximum constraint.
     A new value applies as `min` does
 
   ## Slots
@@ -121,8 +123,9 @@ defmodule MaplibreX.Components.ZoomRange do
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
-  attr :min, :integer, default: nil
-  attr :max, :integer, default: nil
+  # Zoom levels are fractional (#77); attr has no number type.
+  attr :min, :any, default: nil, doc: "number"
+  attr :max, :any, default: nil, doc: "number"
   attr :rest, :global
 
   slot :inner_block, required: true

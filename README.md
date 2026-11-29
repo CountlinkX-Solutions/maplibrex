@@ -319,7 +319,8 @@ whose id is already on the map, from the map style or your own code, takes
 that layer or source over for its updates and leaves it on the map when it is
 removed. The control components and `zoom_range` can also come before or
 after their map, follow their assigns and, several in one corner, keep the
-order of the template. Markers, popups,
+order of the template. Markers and popups too can come before or after
+their map and follow their assigns; a map style change leaves them alone.
 `sky` and `deckgl_layer` still have to come after their map.
 
 Content nested in `<.map>` is rendered right after the map element, not
