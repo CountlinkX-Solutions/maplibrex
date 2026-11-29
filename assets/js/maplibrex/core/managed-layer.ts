@@ -22,6 +22,11 @@
  * code, is taken over (#46; see ManagedItem): `update()` changes it in place
  * but does not re-add it, and `destroy()` leaves it on the map.
  *
+ * A custom layer (`DesiredLayer.custom`, a MapLibre `CustomLayerInterface`,
+ * which `<.custom_layer>` draws with) is kept the same way: it is added as
+ * its own object, its zoom range is set once it is on the map, and a new
+ * object replaces it in its place.
+ *
  * The waiting and the map listeners come from ManagedItem
  * (core/managed-item.ts), shared with ManagedSource. A layer tells
  * ManagedSource when it leaves the map, so a source removal waiting for it
@@ -53,7 +58,7 @@
  * it that is in place, whatever order they come back in.
  */
 
-import type { AddLayerObject, FilterSpecification, Map } from 'maplibre-gl';
+import type { AddLayerObject, CustomLayerInterface, FilterSpecification, Map } from 'maplibre-gl';
 import type { LayoutPropertyName, PaintPropertyName } from '../types';
 
 import { logger } from './logger';
@@ -81,6 +86,14 @@ export interface DesiredLayer {
   spec: LayerSpec;
   /** The layer to insert it under; on top when undefined. */
   beforeId?: string;
+  /**
+   * For a custom layer: the object `addLayer` takes, instead of `spec`,
+   * whose `type` is then `custom` and whose only other keys are `minzoom`
+   * and `maxzoom` (MapLibre takes no zoom range from a custom layer object;
+   * it is set once the layer is added). Another object means another layer:
+   * it replaces the one on the map.
+   */
+  custom?: CustomLayerInterface;
 }
 
 /** A layer-scoped map listener (`map.on(type, layerId, ...)`), also given the map. */
@@ -114,7 +127,7 @@ const IN_PLACE_KEYS = new Set(['paint', 'layout', 'filter', 'minzoom', 'maxzoom'
  * or `null` when it has to be removed and added again: another type, source or
  * source layer (MapLibre cannot change those on a layer), a zoom bound that is
  * no longer set (`setLayerZoomRange` ignores null, so a bound cannot be
- * cleared), or any other changed spec key.
+ * cleared), another custom layer object, or any other changed spec key.
  *
  * A paint or layout property, or the filter, missing from `next` comes back
  * with an `undefined` value, which resets it to its default.
@@ -123,6 +136,7 @@ export function diffLayer(previous: DesiredLayer, next: DesiredLayer): LayerChan
   const from = previous.spec;
   const to = next.spec;
 
+  if (previous.custom !== next.custom) return null;
   for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) {
     if (!IN_PLACE_KEYS.has(key) && !isEqual(from[key], to[key])) return null;
   }
@@ -148,6 +162,15 @@ export function diffLayer(previous: DesiredLayer, next: DesiredLayer): LayerChan
     changes.push({ kind: 'move', beforeId: next.beforeId });
   }
   return changes;
+}
+
+/**
+ * Whether `a` and `b` are the same desired layer: equal specs and `beforeId`,
+ * and the same custom layer object, if any (compared by identity: it holds
+ * the layer's own state, not JSON).
+ */
+function sameLayer(a: DesiredLayer, b: DesiredLayer): boolean {
+  return a.custom === b.custom && a.beforeId === b.beforeId && isEqual(a.spec, b.spec);
 }
 
 /** The ManagedLayers that have added their layer to each map, in the order they first did. */
@@ -207,7 +230,7 @@ export class ManagedLayer extends ManagedItem {
    * waits until the new style is in place (#51).
    */
   update(desired: DesiredLayer): void {
-    if (this.destroyed || isEqual(this.desired, desired)) return;
+    if (this.destroyed || sameLayer(this.desired, desired)) return;
     this.desired = desired;
     this.refused = false;
     this.whenStyleSettles(() => this.sync());
@@ -222,7 +245,7 @@ export class ManagedLayer extends ManagedItem {
       return;
     }
     const previous = this.applied;
-    if (isEqual(previous, this.desired)) return;
+    if (sameLayer(previous, this.desired)) return;
     this.applied = this.desired;
 
     try {
@@ -316,7 +339,8 @@ export class ManagedLayer extends ManagedItem {
   }
 
   private add(map: Map): void {
-    map.addLayer({ id: this.id, ...this.desired.spec } as AddLayerObject, this.placeBefore(map));
+    const { spec, custom } = this.desired;
+    map.addLayer(custom ?? ({ id: this.id, ...spec } as AddLayerObject), this.placeBefore(map));
     const layer = map.getLayer(this.id);
     if (!layer) {
       this.refused = true;
@@ -324,6 +348,10 @@ export class ManagedLayer extends ManagedItem {
     }
     this.claim(layer);
     this.applied = this.desired;
+    // A custom layer object has no zoom range MapLibre reads (see DesiredLayer).
+    if (custom && (spec.minzoom !== undefined || spec.maxzoom !== undefined)) {
+      map.setLayerZoomRange(this.id, spec.minzoom as number, spec.maxzoom as number);
+    }
     logger.debug(`[MaplibreX] ${this.label} added to map "${this.mapId}"`);
 
     if (!this.wasAdded) {
