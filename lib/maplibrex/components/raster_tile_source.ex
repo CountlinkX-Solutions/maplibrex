@@ -83,7 +83,8 @@ defmodule MaplibreX.Components.RasterTileSource do
   * `attribution` - Attribution text
   * `bounds` - Geographic bounds [west, south, east, north]
   * `scheme` - Tile scheme: "xyz" (default) or "tms"
-  * `tms` - Whether the tiles use TMS coordinate scheme (default: false)
+  * `tms` - `true` for tiles in the TMS scheme, the same as `scheme="tms"`
+    (default: `false`). A `scheme` given too wins over it
   * `volatile` - Whether data should be cached (default: false)
   * `events` - List of the events to push to the LiveView, e.g.
     `["source:error"]`. Optional: without it, every event listed under Events
@@ -157,8 +158,7 @@ defmodule MaplibreX.Components.RasterTileSource do
         maxzoom: assigns.max_zoom,
         attribution: assigns.attribution,
         bounds: assigns.bounds,
-        scheme: assigns.scheme,
-        tms: assigns.tms,
+        scheme: scheme(assigns),
         volatile: assigns.volatile
       }
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
@@ -180,4 +180,9 @@ defmodule MaplibreX.Components.RasterTileSource do
     />
     """
   end
+
+  # MapLibre has no `tms` source property: it reads the TMS row order from
+  # `scheme: "tms"` (#24). A scheme given explicitly wins.
+  defp scheme(%{scheme: nil, tms: true}), do: "tms"
+  defp scheme(%{scheme: scheme}), do: scheme
 end

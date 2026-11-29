@@ -67,7 +67,7 @@ const SOURCES: [string, SourceCase][] = [
   }],
   ['RasterTileSourceHook', {
     hook: RasterTileSourceHook, type: 'raster',
-    config: { tiles: ['https://a.example.com/{z}/{x}/{y}.png'], tileSize: 256, tms: false, volatile: false },
+    config: { tiles: ['https://a.example.com/{z}/{x}/{y}.png'], tileSize: 256, volatile: false },
     inPlace: [
       {
         change: { tiles: ['https://b.example.com/{z}/{x}/{y}.png'] },

@@ -470,6 +470,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page has it, or while the window flag is set, and a map without it
   leaves them alone. It follows the attribute after mount. A map without
   `debug` renders the same `data-config` as before.
+- `<.raster_tile_source tms={true}>` requested its tiles in XYZ order all
+  the same ([#24]): MapLibre has no `tms` source property, it reads the
+  TMS row order from `scheme: "tms"`, and the component passed `tms`
+  through. Now `tms={true}` sends `scheme: "tms"`, so the tiles of a TMS
+  server are no longer drawn upside down; a `scheme` given too wins over
+  it. The component no longer sends a `tms` key. An app that gave
+  `tms={true}` to a server that is in fact XYZ now sees its tiles flipped:
+  drop `tms` there.
 
 ## [0.2.1] - 2026-11-26
 
@@ -895,6 +903,7 @@ First public release.
 [#21]: https://github.com/CountlinkX-Solutions/maplibrex/issues/21
 [#22]: https://github.com/CountlinkX-Solutions/maplibrex/issues/22
 [#23]: https://github.com/CountlinkX-Solutions/maplibrex/issues/23
+[#24]: https://github.com/CountlinkX-Solutions/maplibrex/issues/24
 [#25]: https://github.com/CountlinkX-Solutions/maplibrex/issues/25
 [#26]: https://github.com/CountlinkX-Solutions/maplibrex/issues/26
 [#27]: https://github.com/CountlinkX-Solutions/maplibrex/issues/27
