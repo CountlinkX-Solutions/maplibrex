@@ -420,6 +420,128 @@ describe('FakeMap terrain', () => {
   });
 });
 
+// maplibre-gl 6.5.0 and 5.24.0 alike: `Map.setProjection` and
+// `Map.getProjection` go to `Style.setProjection` and `Style.getProjection`,
+// which keep the projection in the style's stylesheet; `Style._load` and the
+// diff of `Style.setState` replace it with the next style's.
+describe('FakeMap projection', () => {
+  afterEach(resetEnvironment);
+
+  const GLOBE = { type: 'globe' };
+  const plain = { version: 8, sources: {}, layers: [] };
+  const globeStyle = { ...plain, projection: { type: 'globe' } };
+
+  /** The `newProjection` of every `projectiontransition` the map fires. */
+  function transitions(map: FakeMap): unknown[] {
+    const fired: unknown[] = [];
+    map.on('projectiontransition', (e: { newProjection: unknown }) => fired.push(e.newProjection));
+    return fired;
+  }
+
+  it('draws the projection a style declares, mercator when it declares none, and reports the declaration', () => {
+    const declared = new MapLibreMap({ container: document.createElement('div'), style: globeStyle });
+    const undeclared = new MapLibreMap({ container: document.createElement('div'), style: plain });
+
+    expect(declared.getProjection()).toEqual({ type: 'globe' });
+    expect(declared.drawnProjection).toBe('globe');
+    expect(undeclared.getProjection()).toBeUndefined();
+    expect(undeclared.drawnProjection).toBe('mercator');
+  });
+
+  it('setProjection keeps the very object it is given, and fires projectiontransition when the drawn projection changes', () => {
+    const map = new FakeMap();
+    const fired = transitions(map);
+
+    map.setProjection(GLOBE);
+    map.setProjection({ type: 'globe' });
+    expect(map.getProjection()).not.toBe(GLOBE);
+    map.setProjection(GLOBE);
+
+    expect(map.getProjection()).toBe(GLOBE);
+    expect(map.drawnProjection).toBe('globe');
+    // MapLibre's Style.setProjection returns early for the projection it draws.
+    expect(fired).toEqual(['globe']);
+
+    map.setProjection(undefined);
+    expect(map.getProjection()).toBeUndefined();
+    expect(map.drawnProjection).toBe('mercator');
+    expect(fired).toEqual(['globe', 'mercator']);
+  });
+
+  it('refuses setProjection, and reports no projection, while the style document loads', () => {
+    const map = new FakeMap(undefined, { loaded: false });
+
+    expect(() => map.setProjection(GLOBE)).toThrow(NOT_LOADED);
+    expect(map.getProjection()).toBeUndefined();
+  });
+
+  it('a style load puts the style’s own projection in place, firing projectiontransition before the style events', () => {
+    const map = new FakeMap();
+    map.setProjection(GLOBE);
+    const fired = recordEvents(map, ['projectiontransition', 'terrain', 'styledata', 'style.load']);
+
+    map.setStyle(plain, { diff: false });
+    expect(map.getProjection()).toBeUndefined();
+    map.finishStyleLoad();
+
+    expect(map.getProjection()).toBeUndefined();
+    expect(map.drawnProjection).toBe('mercator');
+    expect(fired).toEqual(['projectiontransition', 'terrain', 'styledata', 'style.load']);
+  });
+
+  it('a diff puts the next style’s projection in place, as a copy of it, and drops one set before', () => {
+    const map = new FakeMap();
+    map.setProjection(GLOBE);
+    const next = { ...globeStyle, layers: [{ id: 'bg', type: 'background' }] };
+
+    map.setStyle(next);
+    expect(map.drawnProjection).toBe('globe');
+    expect(map.getProjection()).toEqual({ type: 'globe' });
+    expect(map.getProjection()).not.toBe(GLOBE);
+    expect(map.getProjection()).not.toBe(next.projection);
+
+    map.setStyle({ ...plain, layers: next.layers });
+    expect(map.getProjection()).toBeUndefined();
+    expect(map.drawnProjection).toBe('mercator');
+  });
+
+  it('a diff that changes the projection only applies it and fires nothing, as Style.setState then returns false', () => {
+    const map = new FakeMap();
+    map.setProjection(GLOBE);
+    const fired = recordEvents(map, ['projectiontransition', 'styledata', 'style.load']);
+
+    map.setStyle(plain);
+
+    expect(map.getProjection()).toBeUndefined();
+    expect(map.drawnProjection).toBe('mercator');
+    expect(fired).toEqual(['projectiontransition']);
+  });
+
+  it('lists setProjection in styleLog, refused or not', () => {
+    const map = new FakeMap();
+
+    map.setProjection(GLOBE);
+    map.setProjection(undefined);
+    map.setStyle(plain, { diff: false });
+    expect(() => map.setProjection({ type: 'vertical-perspective' })).toThrow(NOT_LOADED);
+
+    expect(map.styleLog).toEqual(['setProjection globe', 'setProjection null', 'setStyle', 'setProjection vertical-perspective']);
+  });
+
+  it('with Map.deferStyleLoad, a new Map’s style stays loading until finishStyleLoad()', () => {
+    MapLibreMap.deferStyleLoad = true;
+    const map = new MapLibreMap({ container: document.createElement('div'), style: globeStyle });
+
+    expect(map.getStyle()).toBeUndefined();
+    expect(() => map.setProjection(GLOBE)).toThrow(NOT_LOADED);
+    map.finishStyleLoad();
+    expect(map.getProjection()).toEqual({ type: 'globe' });
+
+    resetEnvironment();
+    expect(MapLibreMap.deferStyleLoad).toBe(false);
+  });
+});
+
 describe('FakeMap setStyle', () => {
   afterEach(resetEnvironment);
 

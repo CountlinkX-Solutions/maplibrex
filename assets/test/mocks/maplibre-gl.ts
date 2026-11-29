@@ -162,6 +162,25 @@ export interface StyleSpec {
 
 const EMPTY_STYLE: StyleSpec = { version: 8, sources: {}, layers: [] };
 
+/** MapLibre's `ProjectionSpecification`: a projection name, or an expression, as `type`. */
+export interface ProjectionSpec {
+  type?: unknown;
+}
+
+/** The projections maplibre-gl 5.24.0 and 6.5.0 know by name (`createProjectionFromName`). */
+const PROJECTION_NAMES = ['mercator', 'globe', 'vertical-perspective'];
+
+/**
+ * The name of the projection MapLibre draws for `type`: an expression is a
+ * globe, and an unknown name falls back to mercator, with a warning.
+ */
+function projectionName(type: unknown): string {
+  if (Array.isArray(type)) return 'globe';
+  if (typeof type === 'string' && PROJECTION_NAMES.includes(type)) return type;
+  console.warn(`Unknown projection name: ${type}. Falling back to mercator projection.`);
+  return 'mercator';
+}
+
 /** A deep copy of a JSON value, as MapLibre keeps and serializes style objects. */
 function clone<T>(value: T): T {
   return value === undefined ? value : JSON.parse(JSON.stringify(value));
@@ -306,7 +325,7 @@ export class FakeMap extends Emitter {
   private loadFired: boolean;
   private tilesLoading = false;
   /** The style a full rebuild (`setStyle(style, { diff: false })`) is loading. */
-  private pendingStyle?: StyleSpec;
+  protected pendingStyle?: StyleSpec;
   /** The style URL a diffing `setStyle` is fetching, until `respondToStyleRequest()`. */
   private styleRequest?: string;
   /** A `setStyle` is waiting for its style to be in place; see `styleLog`. */
@@ -324,10 +343,12 @@ export class FakeMap extends Emitter {
    * (`setTiles`, `setData`, ...), which are spies of their own.
    */
   styleLog: string[] = [];
-  /** Top-level style fields other than sources, layers and terrain. */
+  /** Top-level style fields other than sources, layers and terrain, the projection among them. */
   private stylesheet: Record<string, unknown> = { version: 8 };
   private layerOrder: string[] = [];
   private terrain: any = null;
+  /** The name of the projection MapLibre draws (`Style.projection.name`). */
+  private drawn = 'mercator';
 
   constructor(
     public container: HTMLElement = document.createElement('div'),
@@ -384,7 +405,9 @@ export class FakeMap extends Emitter {
     this.styleDocumentLoaded = true;
     const added = this.replaceStyleContent(next);
     this.markStyleReady();
-    // `Style._load` applies the style's terrain, or none, through `setTerrain`.
+    // `Style._load` draws the style's projection, or mercator, whatever was
+    // drawn before, then applies the style's terrain, or none, through `setTerrain`.
+    this.drawProjection((this.stylesheet.projection as ProjectionSpec | undefined)?.type, true);
     this.emit('terrain', { type: 'terrain', terrain: this.terrain });
     this.emit('styledata', { type: 'styledata', dataType: 'style' });
     this.emit('style.load', { type: 'style.load' });
@@ -606,6 +629,13 @@ export class FakeMap extends Emitter {
    * which fails on `this.style._checkLoaded()` (seen in a browser), so any
    * style change while terrain is on rebuilds the style from scratch.
    *
+   * A projection that differs from the current one, a projection the map
+   * set included, is put in place at once, before the rest: `Style.setState`
+   * runs the diff's `setProjection` while it collects the operations (5.24.0
+   * and 6.5.0), not as one of them. So a diff whose only change is the
+   * projection applies it and fires nothing: `setState` finds no operations
+   * and returns false.
+   *
    * Simplification: removing a sprite fires no `styledata` (MapLibre's
    * `_unloadSprite` does).
    */
@@ -617,14 +647,18 @@ export class FakeMap extends Emitter {
     const operations: (() => void)[] = [];
     const added: string[] = [];
 
+    if (!deepEqual(beforeRest.projection, rest.projection)) {
+      this.applyProjection(rest.projection as ProjectionSpec | undefined);
+    }
+
     if (!deepEqual(beforeTerrain, terrain)) {
       this.abandonDiff(next, new TypeError("Cannot read properties of undefined (reading '_checkLoaded')"));
       return;
     }
 
-    // 1. Top-level fields.
+    // 1. Top-level fields, the projection aside.
     for (const key of new Set([...Object.keys(beforeRest), ...Object.keys(rest)])) {
-      if (!CAMERA_FIELDS.has(key) && !deepEqual(beforeRest[key], rest[key])) {
+      if (!CAMERA_FIELDS.has(key) && key !== 'projection' && !deepEqual(beforeRest[key], rest[key])) {
         operations.push(() => {});
       }
     }
@@ -893,6 +927,55 @@ export class FakeMap extends Emitter {
     return this;
   });
   getTerrain = () => this.terrain;
+
+  /**
+   * MapLibre's `Style.setProjection`: the projection goes into the style's
+   * stylesheet, the very object given (`undefined` takes it out), and is
+   * drawn; `projectiontransition` fires when the name drawn changes, as
+   * `Style.setProjection` returns early for the one it draws. Refused while
+   * the style document loads. The next style load or diff replaces it with
+   * the next style's projection (see `finishStyleLoad` and `diffStyle`).
+   */
+  setProjection = vi.fn((projection?: ProjectionSpec) => {
+    const type = projection?.type;
+    this.logStyleCall(`setProjection ${type === undefined ? null : typeof type === 'string' ? type : JSON.stringify(type)}`);
+    this.checkLoaded();
+    this.applyProjection(projection);
+    return this;
+  });
+
+  /** The projection of the style's stylesheet; `undefined` while a style document loads, as MapLibre's new Style has none yet. */
+  getProjection = vi.fn((): ProjectionSpec | undefined =>
+    this.styleDocumentLoaded ? (this.stylesheet.projection as ProjectionSpec | undefined) : undefined
+  );
+
+  /** Test-only: the name of the projection MapLibre draws, `mercator` for a style that declares none. */
+  get drawnProjection(): string {
+    return this.drawn;
+  }
+
+  /** `Style.setProjection` without the load check. */
+  private applyProjection(projection: ProjectionSpec | undefined): void {
+    if (projection == null) {
+      delete this.stylesheet.projection;
+    } else {
+      this.stylesheet.projection = projection;
+    }
+    this.drawProjection(projection?.type);
+  }
+
+  /**
+   * Draw the projection of `type`, mercator when undefined, firing
+   * `projectiontransition` as `Map.migrateProjection` does: only when the
+   * name drawn is not `type`, unless `always` (`Style._load` migrates on
+   * every load).
+   */
+  private drawProjection(type: unknown, always = false): void {
+    const resolved = type ?? 'mercator';
+    if (!always && this.drawn === resolved) return;
+    this.drawn = projectionName(resolved);
+    this.emit('projectiontransition', { type: 'projectiontransition', newProjection: this.drawn });
+  }
 
   /**
    * By default MapLibre diffs the new style against the current one, and the
@@ -1290,8 +1373,17 @@ function centreOf(bounds: [LngLatLike, LngLatLike]): [number, number] {
  *   only centres the bounds;
  * - adds an `AttributionControl` unless `attributionControl` is `false`.
  * None of this goes through the spies (`fitBounds`, `addControl`, `enable`, ...).
+ *
+ * The style has loaded when the constructor returns, unless `deferStyleLoad`.
  */
 class MapLibreMap extends FakeMap {
+  /**
+   * Test-only: `true` leaves the style of every map created from now on
+   * loading, as in MapLibre, which loads even a style object on a later
+   * frame; `finishStyleLoad()` loads it. `resetMocks()` sets it back to false.
+   */
+  static deferStyleLoad = false;
+
   constructor(public options: Record<string, any> = {}) {
     super(options.container, { loaded: false });
     const { center, zoom, bearing, pitch, bounds, maxBounds, attributionControl } = options;
@@ -1322,7 +1414,12 @@ class MapLibreMap extends FakeMap {
     if (attributionControl !== false) {
       this.placeControl(new AttributionControl(typeof attributionControl === 'object' ? attributionControl : undefined));
     }
-    this.finishStyleLoad(options.style && typeof options.style === 'object' ? options.style : undefined);
+    const style = options.style && typeof options.style === 'object' ? options.style : undefined;
+    if (MapLibreMap.deferStyleLoad) {
+      this.pendingStyle = style;
+    } else {
+      this.finishStyleLoad(style);
+    }
   }
 }
 
@@ -1665,4 +1762,5 @@ export function resetMocks(): void {
   AttributionControl.instances = [];
   GeolocateControl.instances = [];
   FullscreenControl.instances = [];
+  MapLibreMap.deferStyleLoad = false;
 }
