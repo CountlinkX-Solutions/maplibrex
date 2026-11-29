@@ -62,6 +62,11 @@ export interface MapConfig extends MaplibreXConfig {
   attributionControl?: boolean;
   /** The opening camera flight (#56), when the component has `fly`. Read when the map mounts only. */
   fly?: FlightConfig;
+  /**
+   * The map's projection (#68): a projection name (`"globe"`), or MapLibre's
+   * projection specification. Left out, the style decides.
+   */
+  projection?: string | object;
 }
 
 /**

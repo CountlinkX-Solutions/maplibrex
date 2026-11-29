@@ -43,6 +43,10 @@
  * carries the new style. Items wait for an announced change as for one in
  * progress; if the map hook does not make it in that patch, they go ahead at
  * the end of the task.
+ *
+ * The map hook also follows every change it makes (`followStyleChanges`),
+ * whichever of its paths makes it: the map's projection goes back on each
+ * new style (#68).
  */
 
 import type { Map, StyleSpecification } from 'maplibre-gl';
@@ -71,9 +75,13 @@ const changes = new WeakMap<Map, StyleChange>();
 /** Whether the map hook is about to change each map's style; see `announceStyleChanges`. */
 const announcers = new WeakMap<Map, () => boolean>();
 
+/** What follows each style change on each map; see `followStyleChanges`. */
+const followers = new WeakMap<Map, () => void>();
+
 /**
  * Change the style of `map` to `style` with `map.setStyle(style)`, and hold
- * managed items back until the change has settled.
+ * managed items back until the change has settled. The map's follower, if
+ * any, is told once the change has begun.
  */
 export function changeStyle(map: Map, style: StyleSpecification | string): void {
   const change = changes.get(map) ?? { waiters: new Set<Waiter>(), begun: false };
@@ -96,6 +104,20 @@ export function changeStyle(map: Map, style: StyleSpecification | string): void 
   } else {
     watch(map, change);
   }
+  followers.get(map)?.();
+}
+
+/**
+ * Call `follower` after each `changeStyle()` on `map`, once the change has
+ * begun: settled already, or in progress, so that `afterStyleChange` can
+ * wait for it. One follower per map, the last one given; the returned
+ * function removes it.
+ */
+export function followStyleChanges(map: Map, follower: () => void): () => void {
+  followers.set(map, follower);
+  return () => {
+    if (followers.get(map) === follower) followers.delete(map);
+  };
 }
 
 /**

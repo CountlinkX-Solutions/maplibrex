@@ -214,6 +214,79 @@ defmodule MaplibreX.Components.MapTest do
     end
   end
 
+  describe "map/1 projection (#68)" do
+    @interpolated %{
+      "type" => ["interpolate", ["linear"], ["zoom"], 10, "vertical-perspective", 12, "mercator"]
+    }
+
+    test "a map without projection, or with nil or false, renders exactly as before: the style decides" do
+      assigns = %{}
+
+      plain = rendered_to_string(~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} />")
+
+      refute Map.has_key?(config_of(plain), "projection")
+
+      for projection <- [nil, false] do
+        assigns = %{projection: projection}
+
+        assert rendered_to_string(
+                 ~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} projection={@projection} />"
+               ) == plain
+      end
+    end
+
+    test "a name is sent as given, a string or an atom" do
+      assigns = %{}
+
+      assert config_of(rendered_to_string(~H"<.map id='m' projection='globe' />"))["projection"] ==
+               "globe"
+
+      assert config_of(rendered_to_string(~H"<.map id='m' projection={:globe} />"))["projection"] ==
+               "globe"
+
+      assert config_of(rendered_to_string(~H"<.map id='m' projection={:mercator} />"))[
+               "projection"
+             ] ==
+               "mercator"
+    end
+
+    test "names are not checked: MapLibre decides, and may know more than these" do
+      for name <- ["vertical-perspective", "a-projection-of-a-later-maplibre"] do
+        assigns = %{projection: name}
+
+        assert config_of(rendered_to_string(~H"<.map id='m' projection={@projection} />"))[
+                 "projection"
+               ] == name
+      end
+    end
+
+    test "a map is sent as MapLibre's projection specification, with atom or string keys" do
+      atom_keys = %{type: @interpolated["type"]}
+
+      for projection <- [@interpolated, atom_keys] do
+        assigns = %{projection: projection}
+
+        assert config_of(rendered_to_string(~H"<.map id='m' projection={@projection} />"))[
+                 "projection"
+               ] == @interpolated
+      end
+    end
+
+    test "other values raise, naming the map" do
+      for projection <- [true, 3, ["globe"], ~D[2026-11-28]] do
+        assigns = %{projection: projection}
+
+        message =
+          ~s|<.map id="m">: projection must be a name, as a string or an atom, | <>
+            ~s|or a map (MapLibre's projection specification), got: #{inspect(projection)}|
+
+        assert_raise ArgumentError, message, fn ->
+          rendered_to_string(~H"<.map id='m' projection={@projection} />")
+        end
+      end
+    end
+  end
+
   describe "map/1 component" do
     test "renders map with required attributes" do
       assigns = %{

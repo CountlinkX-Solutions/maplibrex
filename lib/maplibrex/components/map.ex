@@ -163,11 +163,45 @@ defmodule MaplibreX.Components.Map do
     * `fly` is read when the map mounts only: changing it, adding it or
       removing it later does nothing.
 
-  The flight leaves the projection to the style. It looks best on a globe:
-  give the map a style that declares one (MapLibre GL JS 5 and later), such
-  as a style object with `"projection" => %{"type" => "globe"}` in it:
+  The flight looks best on a globe. Give the map `projection="globe"` (see
+  "Projection"): the globe is in place before the flight starts, with any
+  style:
 
-      <.map id="map" style={@globe_style} center={[-9.14, 38.72]} zoom={11} fly />
+      <.map id="map" center={[-9.14, 38.72]} zoom={11} projection="globe" fly />
+
+  ## Projection
+
+  Without `projection`, the style decides the projection: the one it
+  declares in its own `projection`, or mercator, the flat map. With it, the
+  map is drawn in that projection, whatever its style declares (MapLibre GL
+  JS 5 and later):
+
+      <.map id="map" center={[-9.14, 38.72]} zoom={2} projection="globe" />
+
+  `projection` is the name of one of MapLibre's projections, as a string or
+  an atom: `"mercator"`; `"globe"`, which draws the Earth as a sphere when
+  zoomed out and turns into mercator as the map zooms in, between zoom 11
+  and 12; `"vertical-perspective"`, the sphere at every zoom. Names are not
+  checked here, so that a projection a later MapLibre adds works as well:
+  MapLibre logs a warning for a name it does not know and draws mercator.
+  For anything beyond a name, `projection` is a map, passed to MapLibre as
+  its projection specification, such as a globe that turns flat at other
+  zoom levels:
+
+      projection={%{type: ["interpolate", ["linear"], ["zoom"], 4, "vertical-perspective", 6, "mercator"]}}
+
+  The map sets its projection once its style has loaded, and again on every
+  new style, whether it comes from a new `style`, `set_style/2` or a pushed
+  `map:set_style`: each style brings its own projection, or none. A new
+  `projection` after mount applies at once, or once the style that is
+  loading has loaded. Without `projection` again, the map goes back to the
+  projection its current style declares, or mercator.
+
+  3D terrain is drawn on a globe too, with one limit of MapLibre 5 and 6:
+  while the globe is drawn as a sphere, MapLibre logs once "terrain is not
+  fully supported on vertical perspective projection" and, when the map has
+  moved, does not bring the centre of the map onto the terrain's surface,
+  as it does on a flat map.
   """
 
   use Phoenix.Component
@@ -239,6 +273,14 @@ defmodule MaplibreX.Components.Map do
     of `from` (the starting camera), `duration` or `speed`, and `curve`; see
     "Opening flight" in the module documentation. Off by default. Read when
     the map mounts only: a change after mount does nothing
+  * `projection` - The map's projection: a name, `"globe"`, `"mercator"`,
+    `"vertical-perspective"` or any other MapLibre knows, as a string or an
+    atom, or a map, MapLibre's projection specification. Without it, or with
+    `nil` or `false`, the style decides. Any other value raises an
+    `ArgumentError`. The map keeps it through style changes. A new value
+    after mount applies at once; no longer giving it goes back to the
+    projection the style declares, or mercator. See "Projection" in the
+    module documentation
   * `class` - CSS classes for the map container. Read when the map mounts
     only: LiveView does not patch the attributes of the map element, which is
     `phx-update="ignore"`, except its `data-*` ones. Put classes that change
@@ -285,6 +327,11 @@ defmodule MaplibreX.Components.Map do
     default: nil,
     doc: "`true`, or a map of `:from`, `:duration` or `:speed`, and `:curve`; read at mount only"
 
+  attr :projection, :any,
+    default: nil,
+    doc:
+      "a projection name, such as `\"globe\"` or `:globe`, or MapLibre's projection specification as a map"
+
   attr :class, :string, default: "maplibrex-map"
   attr :testid, :string, default: nil
   attr :rest, :global
@@ -318,6 +365,7 @@ defmodule MaplibreX.Components.Map do
       |> maybe_put(:bounds, assigns.bounds)
       |> maybe_put(:maxBounds, assigns.max_bounds)
       |> maybe_put(:fly, fly_config(assigns.fly, assigns.id))
+      |> maybe_put(:projection, projection_config(assigns.projection, assigns.id))
 
     assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
 
@@ -469,6 +517,27 @@ defmodule MaplibreX.Components.Map do
   # The configured default under `key`, only when the attribute is not given.
   defp put_default(config, key, nil, default), do: maybe_put(config, key, default.())
   defp put_default(config, _key, _given, _default), do: config
+
+  # `projection` as MapHook takes it (#68): nil for none, which leaves the
+  # projection to the style; a name as a string; a map as given, MapLibre's
+  # projection specification. Names are not checked: MapLibre decides, warns
+  # about one it does not know and draws mercator, and a later MapLibre may
+  # know more than this version does.
+  defp projection_config(projection, _id) when projection in [nil, false], do: nil
+  defp projection_config(name, _id) when is_binary(name), do: name
+
+  defp projection_config(name, _id) when is_atom(name) and not is_boolean(name),
+    do: Atom.to_string(name)
+
+  defp projection_config(specification, _id)
+       when is_map(specification) and not is_struct(specification),
+       do: specification
+
+  defp projection_config(other, id) do
+    raise ArgumentError,
+          "#{tag(id)}: projection must be a name, as a string or an atom, " <>
+            "or a map (MapLibre's projection specification), got: #{inspect(other)}"
+  end
 
   # The opening flight (#56): the camera it starts from, a point over the
   # Indian Ocean from which Africa and South Asia are in view (the values of
