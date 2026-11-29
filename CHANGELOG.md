@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Markers, popups, the control components, `custom_layer` and the map's own
+attributes now follow their assigns after mount, as layers, sources and
+terrain have since 0.2.0. The map can open with a camera flight (`fly`),
+stay behind a loading curtain (`curtain`) until its first render is
+complete, and be drawn as a globe (`projection`). No component attribute,
+hook name, event name or payload key was removed or renamed, and the new
+attributes are optional. Several fixes change behaviour an application can
+notice: see **Changed**. `sky` does not work, and components still push
+every event they emit: see **Known issues**.
+
 ### Added
 
 - An opening camera flight for `<.map>`, `fly` ([#56]), proposed by @tmbb
@@ -77,8 +87,112 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   creates a popup, so a change after mount rebuilds the popup, open if it
   was, as the other such options do. Both default to `true`: popups take
   the focus exactly as before.
+- New attributes and JavaScript functions that came with fixes, described
+  under **Fixed**: `debug` on `<.map>` ([#21]); `show_user_location` and
+  `position_options` on `<.geolocate_control>` ([#40], [#76]); the
+  `--maplibrex-control-active-background`,
+  `--maplibrex-control-active-hover-background` and
+  `--maplibrex-control-radius` custom properties of `maplibrex.css`
+  ([#39]); and `MapManager.isRegistered(mapId, map)` and the optional `map`
+  argument of `MapManager.unregister(mapId, map)` ([#82]).
+
+### Changed
+
+Behaviour that an application written for 0.2.1 can notice. Most of it
+comes with a fix: each item names its issue, and that issue's entry under
+**Fixed** has the details.
+
+- A `<.map>` without `zoom` opens at zoom 10 (`default_zoom`), where it
+  opened at 0, and one without `style` gets the configured `default_style`,
+  where it had no style; a `style` that becomes `nil` after mount switches
+  to the default style ([#25]).
+- A mounted `<.map>` follows changes to `bounds`, `max_bounds`, `min_zoom`,
+  `max_zoom`, `min_pitch`, `max_pitch`, `interactive` and
+  `attribution_control`, which it ignored; a map outside a new zoom or
+  pitch range moves into it and pushes `map:moved` ([#26]).
+- On a globe, a new `center` given alone keeps the map's zoom, where
+  MapLibre changed it with the latitude ([#74]).
+- `fly_to/4`, `fit_bounds/3` and the pushed `map:fly_to` no longer animate
+  for a visitor who asks for reduced motion, unless given `essential: true`
+  ([#61]).
+- A map without `debug` no longer turns off the logging that
+  `window.__MAPLIBREX_DEBUG__` turned on ([#21]).
+- For a layer, source or terrain component mounted during a map style
+  change, `layer:added`, `source:added` and `terrain:enabled` come once the
+  new style is in place, and so does `source:removed` for a source
+  component removed during one ([#51]).
+- With 3D terrain on, a style change diffs the new style in instead of
+  rebuilding it: the map is flat while a style URL is fetched, and what a
+  diff keeps (images added with `map.addImage`, a custom layer) is kept
+  ([#78]).
+- An open `<.popup>` whose map is removed no longer pushes `popup:closed`,
+  and opens again on the next map rendered under that id ([#82]).
+- A `<.marker>` whose `popup_text` and `popup_html` are empty at mount has
+  no popup, where it had one that opened empty ([#36]).
+- A `<.popup>` the user closed no longer opens again on an unrelated
+  re-render, and a popup removed from the page no longer pushes
+  `popup:closed` ([#37]).
+- A `<.popup>` without a position stays closed when asked to open and
+  pushes no `popup:opened`; the browser console warns instead ([#65]).
+- In the MapLibre popup, the children of a `<.popup>`'s slot are inside a
+  `<maplibrex-popup-body>` element, so a child selector such as
+  `.maplibregl-popup-content > p` no longer matches them; while the popup
+  is open its slot is not in the component's element; the library defines
+  the custom elements `maplibrex-popup-body` and
+  `maplibrex-popup-placeholder`; and in browsers without `Node.moveBefore`
+  an `<iframe>` or a playing video in a popup restarts when the popup
+  re-renders ([#66]).
+- The JS commands of `geojson_layer` and `popup` (`GeoJSONLayer.set_data/2`,
+  `Popup.open/2` and the others) act in the browser and no longer push an
+  event to the LiveView ([#22]).
+- Several controls in one map corner are stacked in the order of the
+  template, the first nearest the corner, where they were stacked in the
+  order they were added; while a `control`, `control_group` or
+  `control_button` is not on a map, its content stays hidden in the
+  component's element ([#3]).
+- An `<.attribution_control>` takes the place of the map's own attribution
+  control instead of adding a second one ([#58]).
+- `show_user_heading={false}` on `<.geolocate_control>` no longer hides the
+  location dot (`show_user_location={false}` does), and
+  `geolocate:user_location_updated` carries the user's position, for every
+  position while the control tracks the user, instead of the map's centre
+  on every move ([#40]).
+- A `<.geolocate_control>` without `fit_bounds_options` stops at zoom 15
+  when it fits the map to the user's position, and a position request that
+  gets no answer within 6 seconds ends with `geolocate:location_error`
+  (code 3), where it waited with no limit ([#76]).
+- With a `<.terrain>` and a `<.terrain_control>` on one map, the terrain
+  control decides while it is there; `terrain_control:toggled` for a click
+  comes once the terrain is really on or off ([#19]).
+- `maplibrex.css` lays the buttons of a horizontal `<.control_group>` out in
+  a row and gives active buttons (any with `maplibregl-ctrl-active`) a
+  tinted background; the buttons at the ends of every map control on the
+  page, MapLibre's own included, get the control's rounded corners, and
+  their focus ring follows the control's 8px radius ([#39]).
+- A `<.control_button>` given `active` has `aria-pressed`; the attribute's
+  default is now `nil` instead of `false`, which configures the button as
+  `false` did.
+- `<.raster_tile_source tms={true}>` requests its tiles in TMS order
+  (`scheme: "tms"`); with a server that is in fact XYZ the tiles are now
+  drawn flipped, so drop `tms` there ([#24]).
+- `<.deckgl_layer before_id=...>` draws its layer under that MapLibre
+  layer, where it drew it on top ([#10]).
+- `min_zoom` and `max_zoom` on `<.custom_layer>` now hide the layer outside
+  its zoom range, a `before_id` that is not on the map puts the layer on
+  top with a warning, and the uniforms of `update_uniforms_<id>` are merged
+  over the current ones instead of replacing them ([#34]).
+- After a style change a `<.custom_layer>` goes back to its place in the
+  layer order, above the new basemap, and a layer component added before it
+  goes back under it ([#27]).
+- A `<.custom_layer>` drawn with a preset draws the uniforms it is not
+  given with the preset's defaults instead of 0 ([#80]).
+- `maplibrex.css` no longer defines keyframes named `spin` (they are now
+  `maplibrex-loading-spin`): an application that animated something with
+  `spin` and relied on `maplibrex.css` for it has to define it ([#72]).
 
 ### Fixed
+
+#### Map
 
 - A `<.map>` without `center`, `zoom` or `style` ignored the configured
   defaults, `default_center`, `default_zoom` and `default_style` ([#25]).
@@ -100,15 +214,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   these assigns sees the map follow it. New zoom and pitch limits and max
   bounds apply at once, and a map outside a new zoom or pitch range moves
   into it (and pushes `map:moved`). A limit no longer given goes back to
-  what a map created without it has (zoom 0 to 22, pitch 0 to 60; see
-  [#59] below), and max bounds no longer given are lifted. New `bounds` fit the map to them at once, with
-  no animation and no padding, as when the map opens; bounds no longer
-  given leave the map where it is. `interactive` turns all of MapLibre's
+  what a map created without it has, zoom 0 to 22 and pitch 0 to 60
+  ([#59]): the minimum zoom is 0, as at mount, not the -2 that MapLibre's
+  `setMinZoom(null)` sets, at which a globe shrinks to about 30 px and a
+  mercator map stops zooming out at about -0.5 while its zoom-out button
+  does nothing (`min_zoom={-2}` gives -2). Max bounds no longer given are
+  lifted. New `bounds` fit the map to them at once, with no animation and
+  no padding, as when the map opens; bounds no longer given leave the map
+  where it is. `interactive` turns all of MapLibre's
   interaction handlers off and on, also on a map created with
   `interactive={false}`, and `attribution_control` removes and adds the
   attribution control. The `<.map>` docs now say what a change to each
   attribute does after mount; `class` is still read only when the map
   mounts.
+- On a globe (`projection="globe"`, or a style that declares one), a new
+  `center` changed the zoom ([#74]): MapLibre's globe changes the zoom with
+  the latitude of a centre given alone, to keep the planet's apparent size,
+  so a map moved from Madrid to Nairobi at zoom 11 landed at 11.393 and
+  reported that in `map:moved`. This comes from MapLibre GL JS 5 and 6, and
+  the same call made directly shows it. Now a new `center` keeps the zoom
+  the map has, as on a flat map (a new `zoom` in the same update still
+  applies). On a mercator map nothing changes. Visible change: an app with
+  a globe that changes only the `center` now keeps the zoom instead of
+  seeing it drift with the latitude. The pushed `map:fly_to` and
+  `map:jump_to` events still reach MapLibre as they are: one without a
+  `zoom` gets the globe's zoom. A new zoom limit ([#26] above) also moves a
+  globe into its range at once, with one `map:moved`, although MapLibre's
+  globe constrains its zoom with transforms that get the new limit only
+  afterwards; during a flight or a gesture MapLibre keeps the move to the
+  new range.
+- The camera commands animated for every visitor, also for one whose
+  system asks for reduced motion ([#61]): `fly_to/4`, `fit_bounds/3` and
+  the server-pushed `map:fly_to` passed `essential: true` to MapLibre,
+  which then plays the animation whatever `prefers-reduced-motion` says.
+  Now they leave the choice to MapLibre, as the opening flight (`fly`)
+  does: for a visitor who asks for reduced motion the map goes to its new
+  camera at once, with no animation, and for everyone else it flies as
+  before. An application marks a command essential with
+  `fly_to(map_id, center, zoom, essential: true)`,
+  `fit_bounds(map_id, bounds, essential: true)`, or `essential: true` in
+  the payload of `map:fly_to` and `map:fit_bounds`. Visible change: visitors
+  with reduced motion on no longer see these animations unless the command
+  is marked essential. The events are the same: the jump still ends with
+  one `map:moved`.
+- `debug={true}` on a `<.map>`, documented in the README, did nothing
+  ([#21]): the component had no `debug` attribute, so the value was
+  rendered as a plain HTML attribute and never reached the hook. And every
+  map that mounted turned debug output off, also when
+  `window.__MAPLIBREX_DEBUG__` had turned it on, so that flag only worked
+  until the first map appeared. Now `debug` is an attribute (default
+  `false`): the library logs its lifecycle messages while any map on the
+  page has it, or while the window flag is set, and a map without it
+  leaves them alone. It follows the attribute after mount. A map without
+  `debug` renders the same `data-config` as before.
+- A `<.map>` removed less than 150 ms after it last moved still pushed that
+  move's `map:moved` once it was gone ([#67]): the event waits 150 ms for
+  the map to settle, and removing the map did not cancel it. The server got
+  an event for a map that no longer existed, and a LiveView that keeps the
+  position in its assigns and had just replaced the map (same `id`)
+  rendered the old map's position to the new one. Now a removed map pushes
+  nothing more. The other map events are pushed as they happen and were
+  not affected.
+- A camera value the LiveView rendered back with float noise, such as the
+  centre `-3.703800000000001` MapLibre reports for a flight to `-3.7038`,
+  counted as a new value from the server unless the map itself had just
+  reported it ([#67]). A map with `fly` that replaced one with the same `id`
+  right after it landed, in a LiveView that keeps the position in its
+  assigns, got the old map's centre rendered to it, abandoned its flight and
+  jumped. Now a `center`, `zoom`, `bearing` or `pitch` that differs from the
+  one before only by float noise, or by the rounding of `map:moved`, is the
+  same value, and the flight goes on. Longitudes are compared around the
+  world, so a centre the map reported past 180 degrees and the server wraps
+  back is still the map's own. The centre's tolerance is now half a
+  millionth of a degree (about 5.5 cm) instead of a millionth: a centre the
+  server rounds to 6 decimals is still the map's own, and one the LiveView
+  moves by a millionth of a degree (about 11 cm) is applied, where it could
+  be taken for the map's own before.
+- A `<.map>` element that LiveView replaced with a new one under the same
+  id in one patch left no map registered under that id ([#82]). LiveView
+  mounts the new element before it destroys the old one, and the old map's
+  hook then unregistered the id, taking the new map with it: every
+  component mounted afterwards waited for its map forever, and the controls
+  of the components that outlived the old map never came onto the new one.
+  Now the map hook unregisters its map only while it is still the one
+  registered under its id, and before it removes the map, and the controls
+  move to the map registered in its place. In JavaScript,
+  `MapManager.unregister(mapId, map)` takes the map as an optional second
+  argument, for that check, and `MapManager.isRegistered(mapId, map)` is
+  new.
+- Layers, sources and terrain were not added to a `<.map>` rendered again
+  under the same id while their components stayed on the page ([#82]): a
+  map behind `:if` turned off and on, or an element LiveView replaced,
+  came back with its style only. They waited for their map once, at mount,
+  and stayed with the map that was removed. Now every layer and source
+  component (`geojson_layer` and `custom_layer` included), `terrain` and
+  the terrain of a `terrain_control` follow the map registered under their
+  `map_id`: they are put on the new map as they are rendered then, with
+  their click and hover events and the source events, which no longer
+  come from the removed map. `layer:added`, `source:added`,
+  `layer:source_loaded` and `terrain:enabled` are not pushed again for the
+  new map, as for a style change that puts them back, and the removed map
+  pushes no `layer:removed`, `source:removed` or `terrain:disabled`.
+- Markers and popups did not come back on a `<.map>` rendered again under
+  the same id either ([#82]): like layers, they waited for their map once.
+  Now a `<.marker>` is added to the new map where it was (where the user
+  dropped it, unless `lng_lat` has changed since), with its popup open if
+  it was, and a `<.popup>` that was open when its map went opens on the new
+  map, with its slot content. Behaviour change: an open `<.popup>` whose
+  map is removed no longer pushes `popup:closed` (MapLibre closed it with
+  the map, and a LiveView that kept `open` in its assigns then kept it
+  closed on the new map): it keeps its open state, and opens again on the
+  next map under its id.
+
+#### Style changes and terrain
+
 - One update that changed the map's `style` and a layer, source or terrain
   component too (a theme switch that also restyles a hillshade layer, say)
   made MapLibre throw `TypeError: Cannot read properties of undefined
@@ -133,29 +352,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `push_event("map:set_style", ...)` still reach the map before the style
   change, as LiveView patches the page before it dispatches events: change
   the `style` assign instead to have them wait.
-- A `<.map>` removed less than 150 ms after it last moved still pushed that
-  move's `map:moved` once it was gone ([#67]): the event waits 150 ms for
-  the map to settle, and removing the map did not cancel it. The server got
-  an event for a map that no longer existed, and a LiveView that keeps the
-  position in its assigns and had just replaced the map (same `id`)
-  rendered the old map's position to the new one. Now a removed map pushes
-  nothing more. The other map events are pushed as they happen and were
-  not affected.
-- A camera value the LiveView rendered back with float noise, such as the
-  centre `-3.703800000000001` MapLibre reports for a flight to `-3.7038`,
-  counted as a new value from the server unless the map itself had just
-  reported it ([#67]). A map with `fly` that replaced one with the same `id`
-  right after it landed, in a LiveView that keeps the position in its
-  assigns, got the old map's centre rendered to it, abandoned its flight and
-  jumped. Now a `center`, `zoom`, `bearing` or `pitch` that differs from the
-  one before only by float noise, or by the rounding of `map:moved`, is the
-  same value, and the flight goes on. Longitudes are compared around the
-  world, so a centre the map reported past 180 degrees and the server wraps
-  back is still the map's own. The centre's tolerance is now half a
-  millionth of a degree (about 5.5 cm) instead of a millionth: a centre the
-  server rounds to 6 decimals is still the map's own, and one the LiveView
-  moves by a millionth of a degree (about 11 cm) is applied, where it could
-  be taken for the map's own before.
+- A `<.terrain>` removed while the map was loading a style it rebuilds
+  from scratch (right after any basemap switch with terrain on, before the
+  fix of [#78] below; now after a style change made by application code,
+  say) logged
+  `[MaplibreX] Could not disable terrain: Error: Style is not done
+  loading.` and never pushed `terrain:disabled` ([#60]): it turned the
+  terrain off with `map.setTerrain(null)`, which MapLibre refuses until the
+  new style has loaded. The map ended up right, as the new style's load
+  takes the terrain off itself. Now the removal leaves the terrain to that
+  load, without a warning, and pushes `terrain:disabled` once, as any
+  other removal does. A `<.terrain_control>` removed or switched off at
+  that moment is quiet too.
+- With 3D terrain on (a `<.terrain>`, or a `<.terrain_control>` switched
+  on), every style change (a new `style`, `set_style/2` or `map:set_style`)
+  logged MapLibre's warning `Unable to perform style diff: TypeError: Cannot
+  read properties of undefined (reading '_checkLoaded'). Rebuilding the
+  style from scratch.` and rebuilt the whole style instead of diffing it
+  ([#78]). With continuous repaint on (an animated `<.custom_layer>`, or
+  `map.repaint` set by the application), or with changes in quick
+  succession, MapLibre also threw `TypeError: Cannot read properties of
+  undefined (reading 'shaderPreludeCode')` from its render loop, as it drew
+  frames while the rebuilt style loaded. The cause is in MapLibre GL JS 5
+  and 6: its style diff runs the terrain operation as
+  `map.setTerrain.apply(style, ...)`, which always throws, so any diff that
+  sees a terrain fails. Now the terrain component takes its terrain off
+  right before the change, MapLibre diffs the new style in as it does
+  without terrain, and the terrain is set again once the new style and its
+  DEM source are in place (`terrain:enabled` is not pushed again).
+  Continuous repaint is paused while a change is in progress and given
+  back once it is done, failed or timed out. Changes in quick succession
+  end on the style last asked for, and the terrain (set once), continuous
+  repaint and the components wait for that style, also when MapLibre
+  applies the response to an earlier style URL after it: once it has
+  aborted one style request, MapLibre GL JS 5 and 6 lose track of the next
+  one, which a later `setStyle` then no longer aborts, so its style arrived
+  whenever it came and could replace the last one, with or without
+  terrain. Such a late style is no longer taken in. A `styledata` the
+  outgoing style fires while a style URL is fetched no longer ends the
+  change early either. A terrain removed during the change stays off and
+  pushes `terrain:disabled` once. Visible changes:
+  with terrain on, the map is flat while a style URL is fetched, and its
+  terrain comes back once the new style is in, where the map used to stay
+  in 3D during the fetch and then go blank while MapLibre rebuilt the
+  style; and since the style is now diffed, what a diff keeps is kept with
+  terrain on too (images added with `map.addImage`; a custom layer, which
+  goes back to its place without being added again). A terrain set by
+  application code (`map.setTerrain`) or declared by the style itself is
+  left to MapLibre, which still warns and rebuilds the style for it.
+
+#### Markers and popups
+
 - A `<.marker>` popup (`popup_text` or `popup_html`) opened on top of its
   own marker, hiding it, so a second click landed on the popup and could
   not close it ([#35]). The hook created the popup with an `offset` key
@@ -196,22 +443,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the page no longer pushes `popup:closed`. The docs no longer show
   `Popup.set_content/2`, which does not exist: the content follows the
   slot.
-- The JS commands of `geojson_layer` and `popup` did nothing in the
-  browser ([#22]): `GeoJSONLayer.set_paint_property/3`,
-  `set_layout_property/3`, `set_filter/2`, `set_data/2`, `show/1` and
-  `hide/1`, and `Popup.open/2`, `close/1`, `toggle/1` and `set_location/2`
-  returned `JS.push`, which sends the event to the LiveView, where no
-  handler is defined (an unhandled event crashes the LiveView). They now
-  act in the browser, like the map's `fly_to/4`: each one dispatches a DOM
-  event to the component's element (`maplibrex:layer_set_paint_property`,
-  `maplibrex:popup_open` and so on), with the payload of the server
-  command of the same name as its `detail`, and the component's hook
-  applies it, with the same effect as that server command. No event
-  reaches the LiveView. The server commands (`layer:set_paint_property`,
-  `popup:open`, ... sent with `push_event/3`) work as before. Names and
-  arities are unchanged. A LiveView that wrote a `handle_event/3` clause to
-  echo these events back with `push_event/3` no longer receives them; the
-  clause can go.
 - A `<.popup>` without a position could be opened without showing anything
   ([#65]): `Popup.toggle/1`, `popup:open` without `lng_lat`, or
   `open={true}` with no `lng_lat` made MapLibre mark it open with nothing on
@@ -254,22 +485,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same component, since the popup shows its content inside the map's
   element. `Phoenix.LiveViewTest` still finds the content where the
   component renders it.
-- `maplibrex.css` defined global keyframes named `spin` ([#72]), the name
-  Tailwind's `animate-spin` uses. Keyframes are global, so the stylesheet
-  loaded last won: either every `animate-spin` element of the application
-  turned about a point shifted by half its size (the library's keyframes
-  include `translate(-50%, -50%)`), or the `.maplibrex-map.loading` spinner
-  turned off its centre. The library's keyframes are now
-  `maplibrex-loading-spin`: the `.loading` spinner still turns about its
-  centre, and the application's `animate-spin` is its own again. An
-  application that animated something with `spin` and relied on
-  `maplibrex.css` to define it now has to define it. The stylesheet also
-  drops `.maplibrex-map > .maplibregl-map { width: 100%; height: 100% }`,
-  which matched nothing: MapLibre adds `maplibregl-map` to the map element
-  itself, which `.maplibrex-map` already sizes, and a rule on that element
-  with both classes would have beaten an application's own size class next
-  to `maplibrex-map`. No page looks different for it. The stylesheet's
-  comments are now all in English.
+- The JS commands of `geojson_layer` and `popup` did nothing in the
+  browser ([#22]): `GeoJSONLayer.set_paint_property/3`,
+  `set_layout_property/3`, `set_filter/2`, `set_data/2`, `show/1` and
+  `hide/1`, and `Popup.open/2`, `close/1`, `toggle/1` and `set_location/2`
+  returned `JS.push`, which sends the event to the LiveView, where no
+  handler is defined (an unhandled event crashes the LiveView). They now
+  act in the browser, like the map's `fly_to/4`: each one dispatches a DOM
+  event to the component's element (`maplibrex:layer_set_paint_property`,
+  `maplibrex:popup_open` and so on), with the payload of the server
+  command of the same name as its `detail`, and the component's hook
+  applies it, with the same effect as that server command. No event
+  reaches the LiveView. The server commands (`layer:set_paint_property`,
+  `popup:open`, ... sent with `push_event/3`) work as before. Names and
+  arities are unchanged. A LiveView that wrote a `handle_event/3` clause to
+  echo these events back with `push_event/3` no longer receives them; the
+  clause can go.
+
+#### Controls
+
 - The control components kept the options they were mounted with ([#3]):
   `navigation_control`, `scale_control`, `fullscreen_control`,
   `geolocate_control`, `attribution_control`, `terrain_control`, `control`,
@@ -343,6 +577,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer pushed when the map moves, and it is now pushed for the positions
   that come while the camera does not follow. The `coords` fields are now
   documented.
+- `<.geolocate_control>` replaced two of MapLibre's defaults with its own
+  ([#76]). Without `fit_bounds_options` it sent `%{}`, which MapLibre takes
+  as given: the map could zoom in past MapLibre's `maxZoom: 15` when it
+  went to the user's position. And it created every control with
+  `positionOptions: {enableHighAccuracy: true}` and nothing else, which
+  replaces MapLibre's position options as a whole: no `timeout`, so a
+  position request could wait for ever, and `maximumAge` 0, the browser's
+  default. Now an option the template does not give, or gives as `%{}`, is
+  not sent, and MapLibre's own apply: `maxZoom: 15` for the fit, and
+  `timeout: 6000` and `maximumAge: 0` for the position, which is still
+  asked for with `enableHighAccuracy: true`, as before. A new
+  `position_options` attribute sets the position options; each key given
+  replaces its default and the others keep theirs, so
+  `position_options={%{enableHighAccuracy: false}}` asks for a position of
+  normal accuracy and keeps the timeout. `fit_bounds_options` given still
+  replace MapLibre's, as before. Both follow the attribute after mount, on
+  the same control; one no longer given goes back to its default. Visible
+  changes: a control without `fit_bounds_options` stops at zoom 15 when it
+  fits the map to the user's position; and a position request that gets
+  no answer within 6 seconds, where it used to wait with no limit, now
+  ends with `geolocate:location_error` (code 3, timeout). Give
+  `position_options={%{timeout: ...}}` for a longer wait.
 - A `<.geolocate_control show_accuracy_circle={false}>` that had located
   the user left an element on the map each time it was removed or
   replaced. MapLibre GL JS 5 and 6 create the accuracy circle with the
@@ -422,6 +678,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `active` is not a toggle and has no `aria-pressed`; for this the
   attribute's default is now `nil` instead of `false`, which looks and
   configures the hook as `false` did.
+- `<.zoom_range>` declared `min` and `max` as integers ([#77]), so a
+  fractional zoom level such as `min={10.5}`, which the hook has always
+  handled, raised a compile-time warning in a template that imports the
+  component's module. Both now take any number. The README still said
+  that markers and popups have to come after their map; since this
+  release they wait for it, and the README says so.
+
+#### Layers and sources
+
+- `<.raster_tile_source tms={true}>` requested its tiles in XYZ order all
+  the same ([#24]): MapLibre has no `tms` source property, it reads the
+  TMS row order from `scheme: "tms"`, and the component passed `tms`
+  through. Now `tms={true}` sends `scheme: "tms"`, so the tiles of a TMS
+  server are no longer drawn upside down; a `scheme` given too wins over
+  it. The component no longer sends a `tms` key. An app that gave
+  `tms={true}` to a server that is in fact XYZ now sees its tiles flipped:
+  drop `tms` there.
+- `<.deckgl_layer>` accepted `before_id` and drew the layer on top of the
+  map all the same ([#10]): the value reached the hook's config but not the
+  deck.gl layer. Now the layer gets it as its `beforeId`, and deck.gl draws
+  it under that MapLibre layer (the overlay is interleaved, the mode that
+  honours it); a `beforeId` given in `props` still works, and `before_id`
+  wins over it. A deck.gl layer without `before_id` is drawn on top, as
+  before. An app that gave `before_id` now sees its layer under that one.
 - A mounted `<.custom_layer>` ignored every change to its attributes
   ([#34]): the component stored its `data-config` with `Map.put/3`, which
   LiveView's change tracking does not see, so the attribute was rendered
@@ -465,86 +745,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   terrain on, the style is diffed too since [#78]. Only the style changes
   MaplibreX makes are followed: after a `map.setStyle` called by
   application code, the layer stays where MapLibre leaves it.
-- `<.deckgl_layer>` accepted `before_id` and drew the layer on top of the
-  map all the same ([#10]): the value reached the hook's config but not the
-  deck.gl layer. Now the layer gets it as its `beforeId`, and deck.gl draws
-  it under that MapLibre layer (the overlay is interleaved, the mode that
-  honours it); a `beforeId` given in `props` still works, and `before_id`
-  wins over it. A deck.gl layer without `before_id` is drawn on top, as
-  before. An app that gave `before_id` now sees its layer under that one.
-- `debug={true}` on a `<.map>`, documented in the README, did nothing
-  ([#21]): the component had no `debug` attribute, so the value was
-  rendered as a plain HTML attribute and never reached the hook. And every
-  map that mounted turned debug output off, also when
-  `window.__MAPLIBREX_DEBUG__` had turned it on, so that flag only worked
-  until the first map appeared. Now `debug` is an attribute (default
-  `false`): the library logs its lifecycle messages while any map on the
-  page has it, or while the window flag is set, and a map without it
-  leaves them alone. It follows the attribute after mount. A map without
-  `debug` renders the same `data-config` as before.
-- `<.raster_tile_source tms={true}>` requested its tiles in XYZ order all
-  the same ([#24]): MapLibre has no `tms` source property, it reads the
-  TMS row order from `scheme: "tms"`, and the component passed `tms`
-  through. Now `tms={true}` sends `scheme: "tms"`, so the tiles of a TMS
-  server are no longer drawn upside down; a `scheme` given too wins over
-  it. The component no longer sends a `tms` key. An app that gave
-  `tms={true}` to a server that is in fact XYZ now sees its tiles flipped:
-  drop `tms` there.
-- A `<.map>` without `min_zoom` has a minimum zoom of 0, but a `min_zoom`
-  removed after mount took the map down to MapLibre's default minimum, -2
-  ([#59]): MapLibre's `setMinZoom(null)` restores -2, while the hook
-  created maps with an undefined `minZoom`, which MapLibre's transform
-  turns into 0. Now a map without `min_zoom` has a minimum of 0 both when
-  it is created, as before, and once `min_zoom` goes after mount: removing
-  `min_zoom` after mount goes back to 0 instead of -2. At -2 a globe
-  shrinks to about 30 px, and a mercator map stops zooming out at about
-  -0.5 while its zoom-out button does nothing. `min_zoom={-2}` still gives
-  -2. The other limits did not differ: without them a map has MapLibre's
-  maximum zoom 22 and pitch 0 to 60, at mount as after they go. The
-  `max_pitch` docs gave its range as 0-85; MapLibre GL JS 5 and 6 accept up
-  to 180.
-- The camera commands animated for every visitor, also for one whose
-  system asks for reduced motion ([#61]): `fly_to/4`, `fit_bounds/3` and
-  the server-pushed `map:fly_to` passed `essential: true` to MapLibre,
-  which then plays the animation whatever `prefers-reduced-motion` says.
-  Now they leave the choice to MapLibre, as the opening flight (`fly`)
-  does: for a visitor who asks for reduced motion the map goes to its new
-  camera at once, with no animation, and for everyone else it flies as
-  before. An application marks a command essential with
-  `fly_to(map_id, center, zoom, essential: true)`,
-  `fit_bounds(map_id, bounds, essential: true)`, or `essential: true` in
-  the payload of `map:fly_to` and `map:fit_bounds`. Visible change: visitors
-  with reduced motion on no longer see these animations unless the command
-  is marked essential. The events are the same: the jump still ends with
-  one `map:moved`.
-- `<.geolocate_control>` replaced two of MapLibre's defaults with its own
-  ([#76]). Without `fit_bounds_options` it sent `%{}`, which MapLibre takes
-  as given: the map could zoom in past MapLibre's `maxZoom: 15` when it
-  went to the user's position. And it created every control with
-  `positionOptions: {enableHighAccuracy: true}` and nothing else, which
-  replaces MapLibre's position options as a whole: no `timeout`, so a
-  position request could wait for ever, and `maximumAge` 0, the browser's
-  default. Now an option the template does not give, or gives as `%{}`, is
-  not sent, and MapLibre's own apply: `maxZoom: 15` for the fit, and
-  `timeout: 6000` and `maximumAge: 0` for the position, which is still
-  asked for with `enableHighAccuracy: true`, as before. A new
-  `position_options` attribute sets the position options; each key given
-  replaces its default and the others keep theirs, so
-  `position_options={%{enableHighAccuracy: false}}` asks for a position of
-  normal accuracy and keeps the timeout. `fit_bounds_options` given still
-  replace MapLibre's, as before. Both follow the attribute after mount, on
-  the same control; one no longer given goes back to its default. Visible
-  changes: a control without `fit_bounds_options` stops at zoom 15 when it
-  fits the map to the user's position; and a position request that gets
-  no answer within 6 seconds, where it used to wait with no limit, now
-  ends with `geolocate:location_error` (code 3, timeout). Give
-  `position_options={%{timeout: ...}}` for a longer wait.
-- `<.zoom_range>` declared `min` and `max` as integers ([#77]), so a
-  fractional zoom level such as `min={10.5}`, which the hook has always
-  handled, raised a compile-time warning in a template that imports the
-  component's module. Both now take any number. The README still said
-  that markers and popups have to come after their map; since this
-  release they wait for it, and the README says so.
 - Removing one animated `<.custom_layer>` (one with `u_time`) froze every
   other animated custom layer on the same map until the map moved
   ([#81]): each layer set MapLibre's `map.repaint`, one flag for the whole
@@ -565,107 +765,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   some of the three uniforms (an opacity, say) now draws the others with
   the preset's values instead of 0, so it shows where it used to be
   invisible.
-- A `<.terrain>` removed while the map was loading a style it rebuilds
-  from scratch (right after any basemap switch with terrain on, before the
-  fix of [#78] below; now after a style change made by application code,
-  say) logged
-  `[MaplibreX] Could not disable terrain: Error: Style is not done
-  loading.` and never pushed `terrain:disabled` ([#60]): it turned the
-  terrain off with `map.setTerrain(null)`, which MapLibre refuses until the
-  new style has loaded. The map ended up right, as the new style's load
-  takes the terrain off itself. Now the removal leaves the terrain to that
-  load, without a warning, and pushes `terrain:disabled` once, as any
-  other removal does. A `<.terrain_control>` removed or switched off at
-  that moment is quiet too.
-- With 3D terrain on (a `<.terrain>`, or a `<.terrain_control>` switched
-  on), every style change (a new `style`, `set_style/2` or `map:set_style`)
-  logged MapLibre's warning `Unable to perform style diff: TypeError: Cannot
-  read properties of undefined (reading '_checkLoaded'). Rebuilding the
-  style from scratch.` and rebuilt the whole style instead of diffing it
-  ([#78]). With continuous repaint on (an animated `<.custom_layer>`, or
-  `map.repaint` set by the application), or with changes in quick
-  succession, MapLibre also threw `TypeError: Cannot read properties of
-  undefined (reading 'shaderPreludeCode')` from its render loop, as it drew
-  frames while the rebuilt style loaded. The cause is in MapLibre GL JS 5
-  and 6: its style diff runs the terrain operation as
-  `map.setTerrain.apply(style, ...)`, which always throws, so any diff that
-  sees a terrain fails. Now the terrain component takes its terrain off
-  right before the change, MapLibre diffs the new style in as it does
-  without terrain, and the terrain is set again once the new style and its
-  DEM source are in place (`terrain:enabled` is not pushed again).
-  Continuous repaint is paused while a change is in progress and given
-  back once it is done, failed or timed out. Changes in quick succession
-  end on the style last asked for, and the terrain (set once), continuous
-  repaint and the components wait for that style, also when MapLibre
-  applies the response to an earlier style URL after it: once it has
-  aborted one style request, MapLibre GL JS 5 and 6 lose track of the next
-  one, which a later `setStyle` then no longer aborts, so its style arrived
-  whenever it came and could replace the last one, with or without
-  terrain. Such a late style is no longer taken in. A `styledata` the
-  outgoing style fires while a style URL is fetched no longer ends the
-  change early either. A terrain removed during the change stays off and
-  pushes `terrain:disabled` once. Visible changes:
-  with terrain on, the map is flat while a style URL is fetched, and its
-  terrain comes back once the new style is in, where the map used to stay
-  in 3D during the fetch and then go blank while MapLibre rebuilt the
-  style; and since the style is now diffed, what a diff keeps is kept with
-  terrain on too (images added with `map.addImage`; a custom layer, which
-  goes back to its place without being added again). A terrain set by
-  application code (`map.setTerrain`) or declared by the style itself is
-  left to MapLibre, which still warns and rebuilds the style for it.
-- On a globe (`projection="globe"`, or a style that declares one), two
-  map assigns did not end where the template says ([#74]). A new `center`
-  changed the zoom: MapLibre's globe changes the zoom with the latitude of
-  a centre given alone, to keep the planet's apparent size, so a map moved
-  from Madrid to Nairobi at zoom 11 landed at 11.393 and reported that in
-  `map:moved`. And a lowered `max_zoom` (or a raised `min_zoom`) did not
-  move the map into the new range: MapLibre's globe constrains its zoom
-  with transforms that get the new limit only afterwards, so the zoom
-  stayed past it until the map next moved. Both come from MapLibre GL JS 5
-  and 6, and the same calls made directly show them. Now a new `center`
-  keeps the zoom the map has, as on a flat map (a new `zoom` in the same
-  update still applies), and a map outside a new zoom range zooms into it
-  at once, with one `map:moved`, as on a flat map; during a flight or a
-  gesture MapLibre keeps the move to the new range. On a mercator map
-  nothing changes. Visible change: an app with a globe that changes only
-  the `center` now keeps the zoom instead of seeing it drift with the
-  latitude. The pushed `map:fly_to` and `map:jump_to` events still reach
-  MapLibre as they are: one without a `zoom` gets the globe's zoom.
-- A `<.map>` element that LiveView replaced with a new one under the same
-  id in one patch left no map registered under that id ([#82]). LiveView
-  mounts the new element before it destroys the old one, and the old map's
-  hook then unregistered the id, taking the new map with it: every
-  component mounted afterwards waited for its map forever, and the controls
-  of the components that outlived the old map never came onto the new one.
-  Now the map hook unregisters its map only while it is still the one
-  registered under its id, and before it removes the map, and the controls
-  move to the map registered in its place. In JavaScript,
-  `MapManager.unregister(mapId, map)` takes the map as an optional second
-  argument, for that check, and `MapManager.isRegistered(mapId, map)` is
-  new.
-- Layers, sources and terrain were not added to a `<.map>` rendered again
-  under the same id while their components stayed on the page ([#82]): a
-  map behind `:if` turned off and on, or an element LiveView replaced,
-  came back with its style only. They waited for their map once, at mount,
-  and stayed with the map that was removed. Now every layer and source
-  component (`geojson_layer` and `custom_layer` included), `terrain` and
-  the terrain of a `terrain_control` follow the map registered under their
-  `map_id`: they are put on the new map as they are rendered then, with
-  their click and hover events and the source events, which no longer
-  come from the removed map. `layer:added`, `source:added`,
-  `layer:source_loaded` and `terrain:enabled` are not pushed again for the
-  new map, as for a style change that puts them back, and the removed map
-  pushes no `layer:removed`, `source:removed` or `terrain:disabled`.
-- Markers and popups did not come back on a `<.map>` rendered again under
-  the same id either ([#82]): like layers, they waited for their map once.
-  Now a `<.marker>` is added to the new map where it was (where the user
-  dropped it, unless `lng_lat` has changed since), with its popup open if
-  it was, and a `<.popup>` that was open when its map went opens on the new
-  map, with its slot content. Behaviour change: an open `<.popup>` whose
-  map is removed no longer pushes `popup:closed` (MapLibre closed it with
-  the map, and a LiveView that kept `open` in its assigns then kept it
-  closed on the new map): it keeps its open state, and opens again on the
-  next map under its id.
+
+#### Stylesheet
+
+- `maplibrex.css` defined global keyframes named `spin` ([#72]), the name
+  Tailwind's `animate-spin` uses. Keyframes are global, so the stylesheet
+  loaded last won: either every `animate-spin` element of the application
+  turned about a point shifted by half its size (the library's keyframes
+  include `translate(-50%, -50%)`), or the `.maplibrex-map.loading` spinner
+  turned off its centre. The library's keyframes are now
+  `maplibrex-loading-spin`: the `.loading` spinner still turns about its
+  centre, and the application's `animate-spin` is its own again. An
+  application that animated something with `spin` and relied on
+  `maplibrex.css` to define it now has to define it. The stylesheet also
+  drops `.maplibrex-map > .maplibregl-map { width: 100%; height: 100% }`,
+  which matched nothing: MapLibre adds `maplibregl-map` to the map element
+  itself, which `.maplibrex-map` already sizes, and a rule on that element
+  with both classes would have beaten an application's own size class next
+  to `maplibrex-map`. No page looks different for it. The stylesheet's
+  comments are now all in English.
 
 ### Documentation
 
@@ -690,6 +808,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   module, compiles each one, and fails on a syntax error or a compiler
   warning, an undeclared attribute or a value of the wrong type among
   them.
+- The `<.map>` docs gave the range of `max_pitch` as 0-85; MapLibre GL JS
+  5 and 6 accept up to 180 ([#59]).
+
+### Known issues
+
+- `<.sky>` draws no sky, on any supported maplibre-gl version ([#14]). Its
+  hook adds a layer of type `"sky"` with Mapbox GL sky paint properties,
+  and MapLibre has no such layer type: its sky is a style property, set
+  with `map.setSky()`, with other keys. MapLibre refuses the layer with a
+  style validation error, which the map logs and pushes as `map:error`; the
+  hook pushes `sky:added` all the same, and changes to the attributes and
+  the removal of the component do nothing. The component's docs say so at
+  the top. Its attributes follow Mapbox's sky, so the fix is expected to
+  change them.
+- A component given no `events` list pushes every event it emits to the
+  LiveView it is rendered in, and a LiveView with no `handle_event/3`
+  clause that matches one of them crashes on the first such event ([#45]):
+  Phoenix raises `FunctionClauseError` (or `UndefinedFunctionError` without
+  any `handle_event/3`), the LiveView process exits, and the browser
+  reconnects to a newly mounted LiveView, without the old assigns. A plain
+  `<.map>` does this with `map:loaded` once it has loaded. Give each
+  component the `events` it should push, or keep a catch-all clause,
+  `def handle_event(_event, _params, socket), do: {:noreply, socket}`,
+  after the other `handle_event/3` clauses. The README's installation step
+  6 and the `MaplibreX` docs now say this.
 
 ## [0.2.1] - 2026-11-26
 
@@ -1106,6 +1249,7 @@ First public release.
 [#9]: https://github.com/CountlinkX-Solutions/maplibrex/issues/9
 [#10]: https://github.com/CountlinkX-Solutions/maplibrex/issues/10
 [#12]: https://github.com/CountlinkX-Solutions/maplibrex/issues/12
+[#14]: https://github.com/CountlinkX-Solutions/maplibrex/issues/14
 [#15]: https://github.com/CountlinkX-Solutions/maplibrex/issues/15
 [#16]: https://github.com/CountlinkX-Solutions/maplibrex/issues/16
 [#17]: https://github.com/CountlinkX-Solutions/maplibrex/issues/17
