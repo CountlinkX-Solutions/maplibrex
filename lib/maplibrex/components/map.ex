@@ -202,6 +202,15 @@ defmodule MaplibreX.Components.Map do
   loading has loaded. Without `projection` again, the map goes back to the
   projection its current style declares, or mercator.
 
+  On a globe the camera follows the assigns as on a flat map: a new
+  `center` keeps the map's zoom, and a new `min_zoom` or `max_zoom` zooms a
+  map outside the new range into it at once. MapLibre's globe alone changes
+  the zoom with the latitude of a new centre, to keep the planet's apparent
+  size (a centre moved from Madrid to Nairobi at zoom 11 would land at
+  11.39), and keeps a zoom past a new limit until the map next moves. The
+  pushed `map:fly_to` and `map:jump_to` events reach MapLibre as they are:
+  one without a `zoom` gets the zoom MapLibre's globe works out.
+
   3D terrain is drawn on a globe too, with one limit of MapLibre 5 and 6:
   while the globe is drawn as a sphere, MapLibre logs once "terrain is not
   fully supported on vertical perspective projection" and, when the map has
@@ -341,7 +350,8 @@ defmodule MaplibreX.Components.Map do
   * `center` - Map center coordinates as `[longitude, latitude]`. Without it,
     or with `nil`, the map opens at the configured `default_center`, `[0, 0]`
     unless configured (see `MaplibreX`). A new value after mount moves the
-    map there at once; `nil` after mount leaves the map where it is. A
+    map there at once, at the zoom it has, also on a globe (see
+    "Projection"); `nil` after mount leaves the map where it is. A
     centre the map itself has just reported in `map:moved`, rendered back by
     the LiveView, is not applied to it again
   * `zoom` - Zoom level, fractional values allowed. Without it, or with `nil`,

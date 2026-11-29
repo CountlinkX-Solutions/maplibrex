@@ -594,6 +594,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   goes back to its place without being added again). A terrain set by
   application code (`map.setTerrain`) or declared by the style itself is
   left to MapLibre, which still warns and rebuilds the style for it.
+- On a globe (`projection="globe"`, or a style that declares one), two
+  map assigns did not end where the template says ([#74]). A new `center`
+  changed the zoom: MapLibre's globe changes the zoom with the latitude of
+  a centre given alone, to keep the planet's apparent size, so a map moved
+  from Madrid to Nairobi at zoom 11 landed at 11.393 and reported that in
+  `map:moved`. And a lowered `max_zoom` (or a raised `min_zoom`) did not
+  move the map into the new range: MapLibre's globe constrains its zoom
+  with transforms that get the new limit only afterwards, so the zoom
+  stayed past it until the map next moved. Both come from MapLibre GL JS 5
+  and 6, and the same calls made directly show them. Now a new `center`
+  keeps the zoom the map has, as on a flat map (a new `zoom` in the same
+  update still applies), and a map outside a new zoom range zooms into it
+  at once, with one `map:moved`, as on a flat map; during a flight or a
+  gesture MapLibre keeps the move to the new range. On a mercator map
+  nothing changes. Visible change: an app with a globe that changes only
+  the `center` now keeps the zoom instead of seeing it drift with the
+  latitude. The pushed `map:fly_to` and `map:jump_to` events still reach
+  MapLibre as they are: one without a `zoom` gets the globe's zoom.
 
 ### Documentation
 
@@ -1075,6 +1093,7 @@ First public release.
 [#67]: https://github.com/CountlinkX-Solutions/maplibrex/issues/67
 [#68]: https://github.com/CountlinkX-Solutions/maplibrex/issues/68
 [#72]: https://github.com/CountlinkX-Solutions/maplibrex/issues/72
+[#74]: https://github.com/CountlinkX-Solutions/maplibrex/issues/74
 [#76]: https://github.com/CountlinkX-Solutions/maplibrex/issues/76
 [#77]: https://github.com/CountlinkX-Solutions/maplibrex/issues/77
 [#78]: https://github.com/CountlinkX-Solutions/maplibrex/issues/78

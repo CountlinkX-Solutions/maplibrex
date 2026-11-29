@@ -989,3 +989,105 @@ describe('Animated camera commands respect reduced motion unless essential (#61)
     expect(options(map)).not.toHaveProperty('essential');
   });
 });
+
+// MapLibre's globe (maplibre-gl 5.24.0 and 6.5.0; see the mock's
+// `zoomForCentre` and `setLimit`): a centre given alone changes the zoom by
+// the latitude, and a new zoom limit leaves the zoom past it until the next
+// camera change. The map still ends where the assigns say (#74).
+describe('MapHook on a globe ends at the camera and limits the LiveView sets (#74)', () => {
+  const NAIROBI: [number, number] = [36.8219, -1.2921];
+  const globe = (extra: Record<string, unknown> = {}) => configFor({ center: MADRID, zoom: 11, projection: 'globe', ...extra });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a new center keeps the zoom: Madrid to Nairobi at zoom 11 stays at 11, and map:moved says so', () => {
+    const { m, map } = mountMap(globe());
+
+    m.update(globe({ center: NAIROBI }));
+    vi.advanceTimersByTime(150);
+
+    expect(map.getZoom()).toBe(11);
+    expect(map.getCenter()).toEqual({ lng: NAIROBI[0], lat: NAIROBI[1] });
+    expect(pushed(m)).toEqual([expect.objectContaining({ center: NAIROBI, zoom: 11 })]);
+    expect(pushed(m, 'map:zoom_changed')).toEqual([]);
+  });
+
+  it('the LiveView’s echo of that map:moved does not move it again', () => {
+    const { m, map } = mountMap(globe());
+    m.update(globe({ center: NAIROBI }));
+    vi.advanceTimersByTime(150);
+    const [moved] = pushed(m);
+    for (const spy of [...CAMERA_SETTERS, 'jumpTo'] as const) map[spy].mockClear();
+
+    m.update(readmeAnswer(moved, { projection: 'globe' }));
+    vi.advanceTimersByTime(1000);
+
+    for (const setter of CAMERA_SETTERS) expect(map[setter], setter).not.toHaveBeenCalled();
+    expect(map.jumpTo).not.toHaveBeenCalled();
+    expect(pushed(m)).toHaveLength(1);
+  });
+
+  it('a new center and a new zoom in one update end at both', () => {
+    const { m, map } = mountMap(globe());
+
+    m.update(globe({ center: NAIROBI, zoom: 9 }));
+
+    expect(map.getZoom()).toBe(9);
+    expect(map.getCenter()).toEqual({ lng: NAIROBI[0], lat: NAIROBI[1] });
+  });
+
+  it('a new center keeps a zoom the user chose and the LiveView did not store', () => {
+    const { m, map } = mountMap(globe());
+    map.userMove({ zoom: 10.5 });
+
+    m.update(globe({ center: NAIROBI }));
+
+    expect(map.getZoom()).toBe(10.5);
+  });
+
+  it('a lowered max_zoom zooms the map out at once, with one map:moved', () => {
+    const { m, map } = mountMap(globe());
+
+    m.update(globe({ maxZoom: 6 }));
+    vi.advanceTimersByTime(150);
+
+    expect(map.getZoom()).toBe(6);
+    expect(pushed(m)).toEqual([expect.objectContaining({ zoom: 6 })]);
+  });
+
+  it('a raised min_zoom zooms the map in at once', () => {
+    const { m, map } = mountMap(globe({ zoom: 4 }));
+
+    m.update(globe({ zoom: 4, minZoom: 6 }));
+
+    expect(map.getZoom()).toBe(6);
+  });
+
+  it('a limit changed while the user moves the map leaves the move to MapLibre, which keeps it to the limit', () => {
+    const { m, map } = mountMap(globe());
+    map.userMove({ center: MADRID }, { ended: false });
+
+    m.update(globe({ maxZoom: 6 }));
+    expect(map.setZoom).not.toHaveBeenCalled();
+    map.userMove({ zoom: 10 });
+
+    expect(map.getZoom()).toBe(6);
+  });
+
+  it('on mercator nothing changes: the centre is set alone and MapLibre keeps the zoom to a new limit itself', () => {
+    const { m, map } = mountMap({ center: MADRID, zoom: 11 });
+
+    m.update(configFor({ center: NAIROBI, zoom: 11 }));
+    m.update(configFor({ center: NAIROBI, zoom: 11, maxZoom: 6 }));
+
+    expect(map.setCenter).toHaveBeenCalledWith(NAIROBI);
+    expect(map.jumpTo).not.toHaveBeenCalled();
+    expect(map.setZoom).not.toHaveBeenCalled();
+    expect(map.getZoom()).toBe(6);
+  });
+});
