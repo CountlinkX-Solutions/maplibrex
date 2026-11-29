@@ -69,6 +69,22 @@
 }
 
 /*
+ * `<.control_button>` components in a `<.control_group>` or `<.control>`
+ * (#38): each button sits in its component's element, shown with
+ * `display: contents`, so MapLibre's separator between two buttons
+ * (`.maplibregl-ctrl-group button + button`) does not reach it.
+ */
+.maplibregl-ctrl-group .maplibrex-control-button + .maplibrex-control-button > button {
+  border-top: 1px solid #ddd;
+}
+
+@media (forced-colors: active) {
+  .maplibregl-ctrl-group .maplibrex-control-button + .maplibrex-control-button > button {
+    border-top: 1px solid ButtonText;
+  }
+}
+
+/*
  * Loading
  *
  * The loading curtain of `<.map curtain>` (#57): an opaque cover with a

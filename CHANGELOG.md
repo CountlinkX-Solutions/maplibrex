@@ -357,6 +357,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   click whose change failed is gone; a page with both components now shows
   the terrain the control asks for (no terrain while it is off), where the
   two used to overwrite each other.
+- `<.control_button>` components placed in a `<.control_group>`, as its
+  docs show, became controls of their own, in their own corner, and the
+  group stayed empty ([#38]). A button in a `<.control_group>` or a
+  `<.control>` is now shown inside it, in the order of the template, and
+  moves with it; it follows its label, icon, `tooltip`, `active` and `class`
+  and its `phx-click` (and the other forwarded bindings) through
+  re-renders, as a button on its own does; a click pushes its event once.
+  Its `position` does not count there. Markup changes: the content element
+  of `<.control>` and `<.control_group>` has a
+  `data-maplibrex-control-content` attribute, and the element of
+  `<.control_button>` has the class `maplibrex-control-button`, which
+  `maplibrex.css` uses to draw MapLibre's separator between two nested
+  buttons; a nested button's element is shown with `display: contents`.
 
 ## [0.2.1] - 2026-11-26
 

@@ -42,6 +42,17 @@ defmodule MaplibreX.Components.ControlButtonTest do
       assert html =~ ~s(<circle)
     end
 
+    test "gives its element the class the stylesheet lays nested buttons out by (#38)" do
+      assigns = %{id: "btn", map_id: "test-map", icon: "X"}
+
+      html =
+        rendered_to_string(~H"""
+        <.control_button id={@id} map_id={@map_id} icon={@icon} />
+        """)
+
+      assert html =~ ~r/<div id="btn" [^>]*class="maplibrex-control-button"/
+    end
+
     test "renders with default position" do
       assigns = %{
         id: "btn",

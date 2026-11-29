@@ -5,6 +5,19 @@ defmodule MaplibreX.Components.ControlTest do
   import MaplibreX.Components.Control
 
   describe "control/1" do
+    test "marks its content element, where nested control_button components show in place (#38)" do
+      assigns = %{id: "ctl", map_id: "test-map"}
+
+      html =
+        rendered_to_string(~H"""
+        <.control id={@id} map_id={@map_id}>
+          <div>Content</div>
+        </.control>
+        """)
+
+      assert html =~ ~r/<div id="ctl-content"[^>]* data-maplibrex-control-content/
+    end
+
     test "renders basic control with required attributes and slot content" do
       assigns = %{
         id: "my-control",
