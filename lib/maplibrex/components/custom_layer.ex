@@ -20,11 +20,15 @@ defmodule MaplibreX.Components.CustomLayer do
 
   ## Presets
 
-  - `ocean_currents` - Ocean current visualization
-  - `wind_flow` - Wind flow visualization
+  - `ocean_currents` - Ocean current visualization: ocean blue points,
+    `u_color: [0.2, 0.6, 0.9]`, `u_opacity: 0.8`, `u_point_size: 3.0`
+  - `wind_flow` - Wind flow visualization: light grey points,
+    `u_color: [0.9, 0.9, 0.9]`, `u_opacity: 0.6`, `u_point_size: 2.0`
 
   Both draw with the uniforms `u_color` (three numbers), `u_opacity` and
-  `u_point_size`; give them in `uniforms`.
+  `u_point_size`, with the defaults above. A preset needs no `uniforms`;
+  each uniform given in `uniforms`, or pushed (see Uniforms below),
+  replaces its default, and the others keep theirs.
 
   ## Custom Shaders
 

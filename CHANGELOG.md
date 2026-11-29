@@ -542,6 +542,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while at least one animated layer is on it, and when the last one goes,
   or stops animating, `repaint` is what the application had set (its
   value before the first animated layer came, or one it set since).
+- A `<.custom_layer preset="ocean_currents">` (or `"wind_flow"`) without
+  `uniforms` drew nothing ([#80]): the presets declare default uniforms,
+  but nothing read them, so the layer was drawn with an opacity and a
+  point size of 0. Now a layer drawn with a preset's shaders draws with
+  the preset's defaults (`u_color`, `u_opacity` and `u_point_size`; the
+  values are in the `custom_layer` docs), and each uniform given in
+  `uniforms` or pushed with `update_uniforms_<id>` replaces its default,
+  the others keeping theirs. Visible change: a preset layer that set only
+  some of the three uniforms (an opacity, say) now draws the others with
+  the preset's values instead of 0, so it shows where it used to be
+  invisible.
 
 ### Documentation
 
@@ -1024,6 +1035,7 @@ First public release.
 [#72]: https://github.com/CountlinkX-Solutions/maplibrex/issues/72
 [#76]: https://github.com/CountlinkX-Solutions/maplibrex/issues/76
 [#77]: https://github.com/CountlinkX-Solutions/maplibrex/issues/77
+[#80]: https://github.com/CountlinkX-Solutions/maplibrex/issues/80
 [#81]: https://github.com/CountlinkX-Solutions/maplibrex/issues/81
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1

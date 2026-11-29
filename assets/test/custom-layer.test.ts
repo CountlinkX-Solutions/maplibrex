@@ -333,6 +333,61 @@ describe('destroyed()', () => {
   });
 });
 
+describe('a preset draws with its default uniforms (#80)', () => {
+  const OCEAN_DEFAULTS = { u_color: [0.2, 0.6, 0.9], u_opacity: 0.8, u_point_size: 3 };
+  const WIND_DEFAULTS = { u_color: [0.9, 0.9, 0.9], u_opacity: 0.6, u_point_size: 2 };
+  const preset = (name: string, uniforms?: Record<string, unknown>) => ({
+    id: ID,
+    mapId: 'map',
+    type: 'particle_system',
+    preset: name,
+    ...(uniforms ? { uniforms } : {})
+  });
+
+  it('a preset given no uniforms draws with the preset’s defaults', () => {
+    const map = mapWithBasemap();
+    mountHook(CustomLayerHook, preset('ocean_currents'));
+
+    expect(drawnUniforms(map)).toEqual(expect.objectContaining(OCEAN_DEFAULTS));
+  });
+
+  it('the uniforms attribute overrides the defaults key by key', () => {
+    const map = mapWithBasemap();
+    const m = mountHook(CustomLayerHook, preset('ocean_currents', { u_opacity: 0.4 }));
+    expect(drawnUniforms(map)).toEqual(expect.objectContaining({ ...OCEAN_DEFAULTS, u_opacity: 0.4 }));
+
+    m.update(preset('ocean_currents', { u_point_size: 6 }));
+
+    // The opacity given before is gone: the default is back under it.
+    expect(drawnUniforms(map)).toEqual(expect.objectContaining({ ...OCEAN_DEFAULTS, u_point_size: 6 }));
+  });
+
+  it('a pushed uniform overrides a default too', () => {
+    const map = mapWithBasemap();
+    const m = mountHook(CustomLayerHook, preset('wind_flow', {}));
+
+    m.pushFromServer(`update_uniforms_${ID}`, { uniforms: { u_color: [1, 0, 0] } });
+
+    expect(drawnUniforms(map)).toEqual(expect.objectContaining({ ...WIND_DEFAULTS, u_color: [1, 0, 0] }));
+  });
+
+  it('a new preset draws with its own defaults', () => {
+    const map = mapWithBasemap();
+    const m = mountHook(CustomLayerHook, preset('ocean_currents'));
+
+    m.update(preset('wind_flow'));
+
+    expect(drawnUniforms(map)).toEqual(expect.objectContaining(WIND_DEFAULTS));
+  });
+
+  it('own shaders without a preset get no defaults', () => {
+    const map = mapWithBasemap();
+    mountHook(CustomLayerHook, configFor({ uniforms: { u_speed: 1 } }));
+
+    expect(drawnUniforms(map)).toEqual({ u_matrix: expect.anything(), u_speed: 1 });
+  });
+});
+
 describe('several animated custom layers on one map (#81)', () => {
   /** An animated layer `id`: its uniforms have `u_time`. */
   const animated = (id: string, uniforms: Record<string, unknown> = { u_time: 0, u_point_size: 3 }) => ({
