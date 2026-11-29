@@ -25,8 +25,8 @@ def handle_event("map:moved", %{"center" => center, "zoom" => zoom}, socket) do
   {:noreply, assign(socket, center: center, zoom: zoom)}
 end
 
-# Components given no `events` list push every event they emit; ignore the
-# ones you do not use.
+# Components given no `events` list push every event they emit, and the
+# LiveView crashes on one it has no clause for: keep this catch-all last.
 def handle_event(_event, _params, socket), do: {:noreply, socket}
 ```
 
@@ -244,16 +244,25 @@ defmodule MyAppWeb.MapLive do
 
   # ...
 
+  # Catch-all: components push every event they emit unless given `events`.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 end
 ```
 
 Unless told otherwise, a component that emits events pushes every one of
-them (see [Events](#events)) to your LiveView, whether or not the LiveView
-handles them, and a LiveView without a matching `handle_event/3` clause
-crashes on the first one. Either keep a catch-all clause like the one above as the last
-`handle_event/3`, or give each component that emits events the list of events
-you handle; it then pushes only those:
+them (see [Events](#events)) to the LiveView it is rendered in, also from
+inside a LiveComponent, whether or not the LiveView handles them. A LiveView
+with no `handle_event/3` clause that matches one of them crashes on the first
+one: Phoenix raises `FunctionClauseError` (`UndefinedFunctionError` when the
+LiveView defines no `handle_event/3` at all), the LiveView process exits, and
+the browser reconnects to a new one, mounted from scratch, so the assigns are
+lost. A plain `<.map>` pushes `map:loaded` as soon as it has loaded. This is a
+known issue, tracked in
+[#45](https://github.com/CountlinkX-Solutions/maplibrex/issues/45).
+
+Either keep a catch-all clause like the one above as the last
+`handle_event/3` clause, or give each component that emits events the list of
+events you handle; it then pushes only those:
 
 ```heex
 <.map id="map" center={@center} zoom={@zoom} class="h-96 w-full" events={["map:moved"]} />

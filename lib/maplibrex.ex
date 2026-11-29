@@ -57,8 +57,17 @@ defmodule MaplibreX do
 
   A component given an `events` list, such as `events={["map:moved"]}` above,
   pushes only the events named in it. Without one it pushes every event it
-  emits, and a LiveView needs a `handle_event/3` clause for each, or a
-  catch-all one.
+  emits to the LiveView it is rendered in, and a LiveView with no
+  `handle_event/3` clause that matches one crashes on the first such event
+  (a plain `<.map>` pushes `map:loaded` once it has loaded): the LiveView
+  process exits and the browser reconnects to a newly mounted one, without
+  the old assigns. A LiveView that renders a component without `events` needs
+  a clause for each event it pushes, or this catch-all clause after its other
+  `handle_event/3` clauses
+  ([#45](https://github.com/CountlinkX-Solutions/maplibrex/issues/45)):
+
+      # Catch-all: components push every event they emit unless given `events`.
+      def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   Every `layer:*` event names its layer with `"layer_id"` (the canonical key).
   The same value is also sent as `"layerId"`, kept for compatibility.
