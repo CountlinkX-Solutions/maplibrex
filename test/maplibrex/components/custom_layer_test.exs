@@ -364,4 +364,42 @@ defmodule MaplibreX.Components.CustomLayerTest do
       assert html =~ ~s(&quot;uniforms&quot;:{})
     end
   end
+
+  describe "custom_layer/1 re-rendered after mount (#34)" do
+    # On a re-render LiveView calls the component with `__changed__` naming
+    # the attributes whose value changed, and sends the client only the
+    # parts of the template that depend on a changed assign: the dynamics
+    # that are not nil. `data-config` must be one of them.
+    defp sent_on_rerender(assigns, changed) do
+      rendered = custom_layer(Map.put(assigns, :__changed__, changed))
+
+      rendered.dynamic.(true)
+      |> Enum.reject(&is_nil/1)
+      |> IO.iodata_to_binary()
+    end
+
+    @before %{id: "flow", map_id: "map", preset: "wind_flow", uniforms: %{"u_speed" => 1.0}}
+
+    @changes [
+      {:uniforms, %{"u_speed" => 2.0}, ~s(&quot;u_speed&quot;:2.0)},
+      {:before_id, "labels", ~s(&quot;beforeId&quot;:&quot;labels&quot;)},
+      {:min_zoom, 4, ~s(&quot;minZoom&quot;:4)},
+      {:max_zoom, 12, ~s(&quot;maxZoom&quot;:12)},
+      {:preset, "ocean_currents", ~s(&quot;preset&quot;:&quot;ocean_currents&quot;)},
+      {:vertex_shader, "attribute vec2 a_position;",
+       ~s(&quot;vertexShader&quot;:&quot;attribute vec2 a_position;&quot;)},
+      {:fragment_shader, "precision mediump float;",
+       ~s(&quot;fragmentShader&quot;:&quot;precision mediump float;&quot;)}
+    ]
+
+    for {attr, value, expected} <- @changes do
+      test "sends the new data-config when #{attr} changes" do
+        attr = unquote(attr)
+        assigns = Map.put(@before, attr, unquote(Macro.escape(value)))
+
+        assert sent_on_rerender(assigns, %{attr => true}) =~ ~s(data-config=")
+        assert sent_on_rerender(assigns, %{attr => true}) =~ unquote(expected)
+      end
+    end
+  end
 end

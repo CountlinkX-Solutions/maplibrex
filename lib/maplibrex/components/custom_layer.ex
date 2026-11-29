@@ -64,7 +64,9 @@ defmodule MaplibreX.Components.CustomLayer do
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
       |> Enum.into(%{})
 
-    assigns = Map.put(assigns, :config_json, Jason.encode!(config))
+    # `assign/3`, not `Map.put/3`: LiveView sends a re-rendered `data-config`
+    # only when it knows `config_json` changed (#34).
+    assigns = assign(assigns, :config_json, Jason.encode!(config))
 
     ~H"""
     <div
