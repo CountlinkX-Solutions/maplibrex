@@ -1362,12 +1362,15 @@ export class Popup extends Emitter {
     this.open = false;
     return this;
   });
+  // As in MapLibre, new content replaces the popup's content, whichever kind it was.
   setText = vi.fn((text: string) => {
     this.text = text;
+    this.html = undefined;
     return this;
   });
   setHTML = vi.fn((html: string) => {
     this.html = html;
+    this.text = undefined;
     return this;
   });
 }

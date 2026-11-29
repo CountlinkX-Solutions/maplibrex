@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mountHook, registerMap, resetEnvironment } from './helpers';
+import { MapManager } from '../js/maplibrex/core/map-manager';
+import { mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
 import { FakeMap, MARKER_POPUP_OFFSET, Marker, Popup } from './mocks/maplibre-gl';
 import { MarkerHook } from '../js/maplibrex/hooks';
 
@@ -119,6 +120,152 @@ describe('MarkerHook (#8)', () => {
       mountHook(MarkerHook, { ...base, popup: { ...popup, offset: [0, -30] } });
 
       expect(Marker.instances[0].popup!.options.offset).toEqual([0, -30]);
+    });
+  });
+
+  describe('the popup follows the config after mount (#36)', () => {
+    const textPopup = { id: 'pin-popup', text: 'Madrid', closeButton: true, closeOnClick: true, maxWidth: '240px' };
+    const htmlPopup = { id: 'pin-popup', html: '<b>Madrid</b>', closeButton: true, closeOnClick: true, maxWidth: '240px' };
+    const click = () => Marker.instances[0].getElement().click();
+
+    it('adds a popup to a marker mounted without one, which a click opens', () => {
+      const m = mountHook(MarkerHook, base);
+      m.update({ ...base, popup: textPopup });
+
+      const marker = Marker.instances[0];
+      expect(Marker.instances).toHaveLength(1);
+      expect(marker.popup?.text).toBe('Madrid');
+      expect(marker.popup!.options.offset).toEqual(MARKER_POPUP_OFFSET);
+      click();
+      expect(marker.popup!.isOpen()).toBe(true);
+    });
+
+    it('removes the popup, open or not, when the config no longer has one', () => {
+      const m = mountHook(MarkerHook, { ...base, popup: textPopup });
+      const marker = Marker.instances[0];
+      const popup = marker.popup!;
+      click();
+
+      m.update(base);
+
+      expect(popup.isOpen()).toBe(false);
+      expect(marker.getPopup()).toBeUndefined();
+      click(); // nothing to open, and still pushed
+      expect(pushed(m, 'marker:clicked')).toHaveLength(2);
+    });
+
+    it('changes the text in place, keeping the popup open', () => {
+      const m = mountHook(MarkerHook, { ...base, popup: textPopup });
+      const popup = Marker.instances[0].popup!;
+      click();
+
+      m.update({ ...base, popup: { ...textPopup, text: 'Lisbon' } });
+
+      expect(Marker.instances[0].popup).toBe(popup);
+      expect(popup.setText).toHaveBeenLastCalledWith('Lisbon');
+      expect(popup.isOpen()).toBe(true);
+    });
+
+    it('switches between text and HTML both ways', () => {
+      const m = mountHook(MarkerHook, { ...base, popup: textPopup });
+      const popup = Marker.instances[0].popup!;
+
+      m.update({ ...base, popup: htmlPopup });
+      expect(popup.html).toBe('<b>Madrid</b>');
+      expect(popup.text).toBeUndefined();
+
+      m.update({ ...base, popup: textPopup });
+      expect(popup.text).toBe('Madrid');
+      expect(popup.html).toBeUndefined();
+    });
+
+    it('builds a new popup, open if the old one was, when its options change', () => {
+      const m = mountHook(MarkerHook, { ...base, popup: textPopup });
+      const first = Marker.instances[0].popup!;
+      click();
+
+      m.update({ ...base, popup: { ...textPopup, maxWidth: '400px' } });
+
+      const second = Marker.instances[0].popup!;
+      expect(second).not.toBe(first);
+      expect(second.options.maxWidth).toBe('400px');
+      expect(second.text).toBe('Madrid');
+      expect(first.isOpen()).toBe(false);
+      expect(second.isOpen()).toBe(true);
+    });
+
+    it('keeps a popup added after mount when the marker is rebuilt', () => {
+      const m = mountHook(MarkerHook, base);
+      m.update({ ...base, popup: textPopup });
+      const popup = Marker.instances[0].popup!;
+
+      m.update({ ...base, popup: textPopup, color: '#ff0000' });
+
+      expect(Marker.instances).toHaveLength(2);
+      expect(Marker.instances[1].popup).toBe(popup);
+      Marker.instances[1].getElement().click();
+      expect(popup.isOpen()).toBe(true);
+    });
+  });
+
+  describe('mounting does not depend on the map being there', () => {
+    it('adds the marker, from its latest config, once the map registers', () => {
+      const later = { ...base, mapId: 'later' };
+      const m = mountHook(MarkerHook, later);
+      m.update({ ...later, lngLat: [3, 4], popup: { id: 'pin-popup', text: 'hi' } });
+      expect(Marker.instances).toHaveLength(0);
+
+      const lateMap = registerMap('later');
+
+      expect(Marker.instances).toHaveLength(1);
+      const marker = Marker.instances[0];
+      expect(marker.map).toBe(lateMap);
+      expect(marker.lngLat).toEqual([3, 4]);
+      expect(marker.popup?.text).toBe('hi');
+
+      m.update({ ...later, lngLat: [5, 6] });
+      expect(marker.lngLat).toEqual([5, 6]);
+      expect(marker.getPopup()).toBeUndefined();
+    });
+
+    it('works when rendered before its map in the template', () => {
+      const config = JSON.stringify({ ...base, mapId: 'tpl', popup: { id: 'pin-popup', text: 'hi' } });
+      renderLiveView(
+        `<div id="pin" phx-hook="MarkerHook" data-config='${config}'></div><div id="tpl" phx-hook="MapHook"></div>`
+      );
+
+      expect(Marker.instances).toHaveLength(1);
+      expect(Marker.instances[0].map).toBe(MapManager.get('tpl'));
+      expect(Marker.instances[0].popup?.text).toBe('hi');
+    });
+
+    it('adds nothing when destroyed before the map registers', () => {
+      const m = mountHook(MarkerHook, { ...base, mapId: 'later' });
+      m.destroy();
+
+      registerMap('later');
+
+      expect(Marker.instances).toHaveLength(0);
+    });
+  });
+
+  describe('a basemap switch', () => {
+    it('leaves the marker and its popup alone, and updates during it apply at once', async () => {
+      const { changeStyle } = await import('../js/maplibrex/core/style-change');
+      const popup = { id: 'pin-popup', text: 'hi' };
+      const m = mountHook(MarkerHook, { ...base, popup });
+      const marker = Marker.instances[0];
+      marker.getElement().click();
+
+      changeStyle(map as never, 'https://example.com/style.json');
+      m.update({ ...base, lngLat: [7, 8], popup: { ...popup, text: 'moved' } });
+      expect(marker.lngLat).toEqual([7, 8]);
+      expect(marker.popup?.text).toBe('moved');
+
+      map.respondToStyleRequest();
+      expect(Marker.instances).toHaveLength(1);
+      expect(marker.removed).toBe(false);
+      expect(marker.popup!.isOpen()).toBe(true);
     });
   });
 

@@ -114,6 +114,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose value was `undefined`, which keeps MapLibre from giving a marker's
   popup the offset that puts it above the pin. The popup now opens above
   the marker, as a plain MapLibre marker's does.
+- A `<.marker>` popup was fixed to what the marker had at mount ([#36]):
+  `popup_text` or `popup_html` given after mount gave no popup, and
+  removing them left the old popup and its text. The popup now follows
+  them: one given after mount adds the popup, a new value replaces its
+  content (an open popup stays open, and text and HTML can be swapped),
+  and `nil` or `""` for both removes it, closing it if it is open. An
+  empty `popup_text` gives way to `popup_html`; at mount, an empty value
+  now gives no popup, where it gave one that opened empty. The docs
+  described a `popup` slot that the component does not have; they now
+  describe `popup_text` and `popup_html` instead, and point to `<.popup>`
+  for popup content written in HEEx.
+- A `<.marker>` rendered before its map, or whose map is rendered later,
+  never appeared: the hook logged that the map was not found. It now
+  waits for the map and adds the marker, with its current attributes, as
+  soon as the map is on the page.
 
 ## [0.2.1] - 2026-11-26
 
@@ -539,6 +554,7 @@ First public release.
 [#26]: https://github.com/CountlinkX-Solutions/maplibrex/issues/26
 [#28]: https://github.com/CountlinkX-Solutions/maplibrex/issues/28
 [#35]: https://github.com/CountlinkX-Solutions/maplibrex/issues/35
+[#36]: https://github.com/CountlinkX-Solutions/maplibrex/issues/36
 [#41]: https://github.com/CountlinkX-Solutions/maplibrex/issues/41
 [#42]: https://github.com/CountlinkX-Solutions/maplibrex/issues/42
 [#45]: https://github.com/CountlinkX-Solutions/maplibrex/issues/45
