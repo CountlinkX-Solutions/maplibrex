@@ -12,16 +12,42 @@ import { MapManager } from '../core/map-manager';
 import { createEventDispatcher } from '../core/event-dispatcher';
 import { isEqual } from '../core/managed-item';
 import { CAMERA_FIELDS, type CameraField, cameraOf, sameCameraValue } from '../core/camera-reports';
+import { announceStyleChanges, changeStyle } from '../core/style-change';
 
 import { logger } from '../core/logger';
 
 interface MapHookState {
   map: maplibregl.Map;
   dispatcher: ReturnType<typeof createEventDispatcher>;
+  /** The config the hook last applied, and the `data-config` it came from. */
   config: MapConfig;
+  rawConfig: string;
+  /** Whether the `data-config` last checked by `styleChangeComing` carries a new style. */
+  checked?: { rawConfig: string; newStyle: boolean };
   /** The attribution control the hook added, while `attributionControl` is on. */
   attribution?: maplibregl.AttributionControl;
   cleanup?: () => void;
+}
+
+/**
+ * Whether the map element's `data-config` carries a style the hook has not
+ * applied yet: LiveView has patched it in, and runs the hook's `updated()`
+ * later in the same patch. Components updated or mounted before it hold
+ * their changes meanwhile (#51; see core/style-change.ts).
+ */
+function styleChangeComing(el: HTMLElement, state: MapHookState): boolean {
+  const rawConfig = el.dataset.config;
+  if (!rawConfig || rawConfig === state.rawConfig) return false;
+  if (state.checked?.rawConfig !== rawConfig) {
+    let newStyle = false;
+    try {
+      newStyle = !isEqual((JSON.parse(rawConfig) as MapConfig).style, state.config.style);
+    } catch {
+      // updated() logs a config it cannot read.
+    }
+    state.checked = { rawConfig, newStyle };
+  }
+  return state.checked.newStyle;
 }
 
 /**
@@ -196,8 +222,9 @@ export const MapHook: LiveViewHook = {
       const dispatcher = createEventDispatcher(this, map, mapId, true);
 
       // Stash state on the hook
-      const state: MapHookState = { map, dispatcher, config };
+      const state: MapHookState = { map, dispatcher, config, rawConfig: configStr };
       (this as any)._maplibrex = state;
+      announceStyleChanges(map, () => styleChangeComing(el, state));
       setAttribution(state, config.attributionControl !== false);
 
       // Listen for JS command events
@@ -235,7 +262,7 @@ export const MapHook: LiveViewHook = {
 
       el.addEventListener('maplibrex:set_style', ((e: CustomEvent) => {
         const { style } = e.detail;
-        map.setStyle(style);
+        changeStyle(map, style);
       }) as EventListener);
 
       el.addEventListener('maplibrex:zoom_in', () => {
@@ -278,6 +305,10 @@ export const MapHook: LiveViewHook = {
       const oldConfig: MapConfig = state.config;
       const interactive = newConfig.interactive !== false;
       const attribution = newConfig.attributionControl !== false;
+      // Stored first: components the steps below set going (the style
+      // change's own events) must not see this config as still to come.
+      state.config = newConfig;
+      state.rawConfig = configStr;
 
       // Each step applies only what changed. The limits go first, so that a
       // camera inside a new range is not cut to the old one, and the bounds
@@ -291,8 +322,9 @@ export const MapHook: LiveViewHook = {
         // Both configs come from JSON.parse, so a style object is a new
         // object on every update: compare by value, or every update
         // re-applies it and the style diff drops what components added (#16).
+        // Components hold their changes until the new style is in place (#51).
         () => {
-          if (!isEqual(newConfig.style, oldConfig.style)) state.map.setStyle(newConfig.style as any);
+          if (!isEqual(newConfig.style, oldConfig.style)) changeStyle(state.map, newConfig.style as any);
         },
         () => {
           if (interactive !== (oldConfig.interactive !== false)) setInteractive(state.map, interactive);
@@ -308,10 +340,6 @@ export const MapHook: LiveViewHook = {
           console.error('[MaplibreX] Error updating map:', error);
         }
       }
-
-      // Store the new configuration
-      state.config = newConfig;
-
     } catch (error) {
       console.error('[MaplibreX] Error updating map:', error);
     }

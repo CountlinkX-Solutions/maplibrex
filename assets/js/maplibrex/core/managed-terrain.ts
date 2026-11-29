@@ -22,7 +22,11 @@
  * - `destroy()` turns the terrain off if it is still the one this class set,
  *   and drops every listener and pending wait. A terrain this class did not
  *   set stays on (#46): one that was already on with the desired settings at
- *   mount, or one with the same settings that a style change loaded.
+ *   mount, or one with the same settings that a style change loaded;
+ * - while the map hook changes the style (#51), an update waits until the new
+ *   style is in place, and the terrain is set once, then. `destroy()` does
+ *   not wait: with the terrain off, MapLibre draws a style still loading
+ *   without throwing.
  *
  * Style changes are detected through `styledata` and the arrival of the DEM
  * source through that source's `sourcedata`. Both fire often, so reconciling
@@ -90,12 +94,16 @@ export class ManagedTerrain extends ManagedItem {
     return this.wasEnabled;
   }
 
-  /** Make `desired` the terrain wanted; it is set now if the map, its style and the source allow it. */
+  /**
+   * Make `desired` the terrain wanted; it is set now if the map, its style and
+   * the source allow it, or, while the map hook changes the style, once the
+   * new style is in place (#51).
+   */
   update(desired: DesiredTerrain): void {
     if (this.destroyed || isEqual(this.desired, desired)) return;
     this.desired = desired;
     this.refused = false;
-    this.reconcile();
+    this.whenStyleSettles(() => this.reconcile());
   }
 
   /**

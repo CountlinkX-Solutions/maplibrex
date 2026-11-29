@@ -17,6 +17,7 @@ import type {
 import { debounce } from '../utils/debounce';
 import { type Camera, CameraReports } from './camera-reports';
 import { type PushOutcome, push, settle } from './push';
+import { changeStyle } from './style-change';
 
 /** The map event names MapLibre accepts. */
 type MapEventName = keyof MapEventType;
@@ -156,10 +157,10 @@ export class EventDispatcher {
       });
     });
 
-    // Update the map style
+    // Update the map style; components hold their changes until it is in place (#51)
     this.onMapCommand('map:set_style', (payload: any) => {
       const { style } = payload;
-      this.map.setStyle(style);
+      changeStyle(this.map, style);
     });
 
     // Change the bearing

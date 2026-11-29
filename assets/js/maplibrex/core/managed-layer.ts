@@ -13,7 +13,10 @@
  * - it puts the layer back, as currently desired, after a style change drops
  *   it (#4);
  * - `destroy()` removes the layer, if it added it, every listener and every
- *   pending wait.
+ *   pending wait;
+ * - while the map hook changes the style (#51), it leaves the map alone: an
+ *   update, and the removal by `destroy()`, wait until the new style is in
+ *   place, and an update is then applied to the layer as put back on it.
  *
  * A layer with its id that is already on the map, from the map style or other
  * code, is taken over (#46; see ManagedItem): `update()` changes it in place
@@ -152,6 +155,8 @@ const stacks = new WeakMap<Map, ManagedLayer[]>();
 
 export class ManagedLayer extends ManagedItem {
   private desired: DesiredLayer;
+  /** The desired state the layer on the map was last given, by an add or an update. */
+  private applied: DesiredLayer;
   private readonly label: string;
   /** `onFirstAdd` has run (and the layer listeners are attached). */
   private wasAdded = false;
@@ -184,6 +189,7 @@ export class ManagedLayer extends ManagedItem {
   ) {
     super(mapId, id, ['styledata', 'sourcedata']);
     this.desired = desired;
+    this.applied = desired;
     this.label = options.label ?? `layer "${id}"`;
     this.start();
   }
@@ -197,24 +203,30 @@ export class ManagedLayer extends ManagedItem {
    * Make `desired` the layer's desired state. If the layer is on the map it is
    * changed now, in place where MapLibre allows it, otherwise removed and
    * added again, unless this class did not add it; if it is not on the map,
-   * the next add uses it.
+   * the next add uses it. While the map hook changes the style, the change
+   * waits until the new style is in place (#51).
    */
   update(desired: DesiredLayer): void {
-    if (this.destroyed) return;
-    const previous = this.desired;
-    if (isEqual(previous, desired)) return;
+    if (this.destroyed || isEqual(this.desired, desired)) return;
     this.desired = desired;
     this.refused = false;
+    this.whenStyleSettles(() => this.sync());
+  }
 
+  /** Take the layer on the map from the state it was last given to the desired one, or add it. */
+  private sync(): void {
     const map = this.map;
     const layer = map?.getLayer(this.id);
     if (!map || !layer) {
       this.reconcile();
       return;
     }
+    const previous = this.applied;
+    if (isEqual(previous, this.desired)) return;
+    this.applied = this.desired;
 
     try {
-      const changes = diffLayer(previous, desired);
+      const changes = diffLayer(previous, this.desired);
       if (changes === null) {
         // A re-add would remove a layer the component did not add (#46).
         if (!this.owns(layer)) {
@@ -234,9 +246,10 @@ export class ManagedLayer extends ManagedItem {
   }
 
   /**
-   * Stop keeping the layer: cancel every pending wait, detach every listener
-   * and remove the layer if it is on the map and this class added it.
-   * Idempotent.
+   * Stop keeping the layer: cancel every pending wait (an update waiting for
+   * a style change included), detach every listener and remove the layer if
+   * it is on the map and this class added it, once a style change of the map
+   * hook has settled (#51). Idempotent.
    */
   destroy(): void {
     if (this.destroyed) return;
@@ -250,13 +263,18 @@ export class ManagedLayer extends ManagedItem {
     }
     const stack = stacks.get(map);
     if (stack?.includes(this)) stack.splice(stack.indexOf(this), 1);
+    this.whenStyleSettles(() => this.removeFrom(map));
+    logger.debug(`[MaplibreX] ${this.label} destroyed`);
+  }
+
+  /** Remove the layer from `map` if it is there and this class added it. */
+  private removeFrom(map: Map): void {
     // A map removed by its own hook first has no style left to remove from,
     // and a layer the component did not add stays (#46).
     if (this.isRegistered(map) && this.owns(map.getLayer(this.id))) {
       map.removeLayer(this.id);
       ManagedSource.layerRemoved(this.mapId);
     }
-    logger.debug(`[MaplibreX] ${this.label} destroyed`);
   }
 
   /** Bring the map in line with the desired state: add the layer if it is missing and can be added. */
@@ -305,6 +323,7 @@ export class ManagedLayer extends ManagedItem {
       return;
     }
     this.claim(layer);
+    this.applied = this.desired;
     logger.debug(`[MaplibreX] ${this.label} added to map "${this.mapId}"`);
 
     if (!this.wasAdded) {
