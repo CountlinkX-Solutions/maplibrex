@@ -619,6 +619,103 @@ describe('a style change with terrain on (#78)', () => {
     expect(s.map.getTerrain()).toEqual(TERRAIN);
   });
 
+  /**
+   * Three style changes in separate tasks, as LiveView patches them: the
+   * second aborts the first, and MapLibre then loses track of the second
+   * (see the mock's `abortStyleRequest`), so the third does not abort it and
+   * both are answered. `last` is the third style asked for.
+   */
+  async function overlappingChanges(s: Scene, last: StyleSpec | string): Promise<void> {
+    s.mapHook.update(mapConfig(DARK_URL));
+    s.mapHook.update(mapConfig(OTHER_URL));
+    await Promise.resolve();
+    s.mapHook.update(mapConfig(last));
+  }
+
+  /** The calls that took the terrain off and set it. */
+  const terrainCalls = (map: FakeMap) => map.styleLog.filter((call) => call.startsWith('setTerrain'));
+
+  it('overlapping changes whose earlier response arrives last: the map ends on the last style, the terrain set once after it', async () => {
+    const s = scene(LIGHT);
+
+    await overlappingChanges(s, LIGHT_URL);
+    s.map.respondToStyleRequest(LIGHT, LIGHT_URL);
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+    // The response to the second change, which MapLibre still applies.
+    s.map.respondToStyleRequest(OTHER, OTHER_URL);
+    drawFrame(s.map);
+
+    expect(diffWarnings()).toEqual([]);
+    expect(s.map.getStyle()).toBeDefined();
+    expect(s.map.getLayer('land').paint).toBeUndefined();
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+    expect(terrainCalls(s.map)).toEqual(['setTerrain null', 'setTerrain dem']);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('overlapping changes whose earlier response arrives first: the terrain, repaint and components wait for the last style', async () => {
+    const s = scene(LIGHT);
+    animatedLayer();
+    const shadeAdded = () => pushed(s.shade).filter((name) => name === 'layer:added').length;
+
+    await overlappingChanges(s, LIGHT_URL);
+    s.map.respondToStyleRequest(OTHER, OTHER_URL);
+
+    expect(s.map.getTerrain()).toBeNull();
+    expect(s.map.repaint).toBe(false);
+    expect(s.map.getLayer('land').paint).toBeUndefined();
+    drawFrame(s.map);
+
+    s.map.respondToStyleRequest(LIGHT, LIGHT_URL);
+    drawFrame(s.map);
+
+    expect(diffWarnings()).toEqual([]);
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+    expect(terrainCalls(s.map)).toEqual(['setTerrain null', 'setTerrain dem']);
+    expect(s.map.repaint).toBe(true);
+    expect(s.map.getLayersOrder()).toEqual(['land', 'shade', 'flow']);
+    expect(shadeAdded()).toBe(1);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('overlapping changes ending with a style object: a late response to an earlier URL does not replace it', async () => {
+    const s = scene(LIGHT);
+
+    await overlappingChanges(s, DARK);
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+    s.map.respondToStyleRequest(OTHER, OTHER_URL);
+
+    expect(diffWarnings()).toEqual([]);
+    expect(s.map.getLayer('land').paint).toEqual({ 'fill-color': '#111' });
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+  });
+
+  it('without terrain, overlapping changes also end on the last style asked for', async () => {
+    const s = scene(LIGHT, false);
+
+    await overlappingChanges(s, LIGHT_URL);
+    s.map.respondToStyleRequest(LIGHT, LIGHT_URL);
+    s.map.respondToStyleRequest(OTHER, OTHER_URL);
+
+    expect(s.map.getLayer('land').paint).toBeUndefined();
+    expect(s.map.getLayer('shade')).toBeDefined();
+    expect(terrainCalls(s.map)).toEqual([]);
+  });
+
+  it('a styledata the outgoing style fires while the new style URL is fetched does not end the change', () => {
+    const s = scene(LIGHT);
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    // The outgoing style still takes changes, and fires styledata of its own
+    // (MapLibre's Style.update after a change, a sprite or image loaded).
+    s.map.emit('styledata', { type: 'styledata', dataType: 'style' });
+
+    expect(s.map.getTerrain()).toBeNull();
+    s.map.respondToStyleRequest(DARK);
+    expect(diffWarnings()).toEqual([]);
+    expect(s.map.getTerrain()).toEqual(TERRAIN);
+  });
+
   it('a terrain switched on with <.terrain_control> is taken off and set again; a <.terrain> standing by stays so', () => {
     const s = scene(LIGHT);
     const control = mountHook(TerrainControlHook, {

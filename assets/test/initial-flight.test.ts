@@ -446,7 +446,7 @@ describe('The opening flight and other moves (#56)', () => {
     vi.advanceTimersByTime(2800);
     map.emit('idle');
 
-    expect(map.setStyle).toHaveBeenCalledWith('https://tiles.openfreemap.org/styles/liberty');
+    expect(map.setStyle).toHaveBeenCalledWith('https://tiles.openfreemap.org/styles/liberty', { transformStyle: expect.any(Function) });
     expect(map.flyTo).toHaveBeenCalledTimes(1);
     expect(cameraOf(map)).toEqual(DESTINATION);
   });

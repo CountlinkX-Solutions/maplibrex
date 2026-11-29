@@ -253,7 +253,8 @@ describe('MapHook.updated() applies what changed, and only that (#16)', () => {
     m.update(configFor({ style: next }));
 
     expect(map.setStyle).toHaveBeenCalledTimes(1);
-    expect(map.setStyle).toHaveBeenCalledWith(next);
+    // With the `transformStyle` that keeps a late style of an earlier change off the map (#78).
+    expect(map.setStyle).toHaveBeenCalledWith(next, { transformStyle: expect.any(Function) });
     expect(map.getLayer('bg').paint).toEqual({ 'background-color': '#000' });
   });
 
@@ -262,7 +263,7 @@ describe('MapHook.updated() applies what changed, and only that (#16)', () => {
 
     m.update(configFor({ style: 'https://tiles.openfreemap.org/styles/liberty' }));
 
-    expect(map.setStyle).toHaveBeenCalledWith('https://tiles.openfreemap.org/styles/liberty');
+    expect(map.setStyle).toHaveBeenCalledWith('https://tiles.openfreemap.org/styles/liberty', { transformStyle: expect.any(Function) });
   });
 });
 

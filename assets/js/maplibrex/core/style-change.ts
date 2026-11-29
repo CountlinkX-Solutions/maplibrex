@@ -39,8 +39,11 @@
  * - a style object was diffed in at once (`setStyle` returns with the style
  *   ready);
  * - otherwise, on the first `style.load` or `styledata` after which the style
- *   accepts changes (a fetched URL diffed in, or a rebuilt style loaded;
- *   maplibre-gl 5.0.0 fires no `style.load` after a diff);
+ *   accepts changes, once the style last asked for has reached the map (a
+ *   fetched URL diffed in, or a rebuilt style loaded; maplibre-gl 5.0.0 fires
+ *   no `style.load` after a diff). The outgoing style accepts changes while
+ *   a URL is fetched, and fires `styledata` of its own, so readiness alone
+ *   does not tell; see "Overlapping style changes" below;
  * - on an `error` event that is not about a source or a tile: the style URL
  *   could not be fetched, and the current style stays;
  * - after `STYLE_CHANGE_TIMEOUT` at the latest, as a fetched style that
@@ -50,6 +53,22 @@
  * A new style change while one is in progress takes over its waiting items. A
  * map removed while a change is in progress drops them: there is nothing left
  * to put them on.
+ *
+ * Overlapping style changes (#78). `Map._diffStyle` aborts the style URL
+ * request it holds when `setStyle` is called again, but the aborted
+ * request's own handler then sets `_diffStyleRequest` to null, whatever
+ * request it holds by then (maplibre-gl 5.24.0 `ui/map.ts` 2159-2185, 6.5.0
+ * 2742-2768). So after changes in quick succession MapLibre may no longer
+ * abort a request a later change replaced, and applies its response
+ * whenever it arrives, also after the style last asked for. Each change
+ * passes `setStyle` a `transformStyle`, which MapLibre calls with the
+ * current style and the one it is about to take in, on the diff and the
+ * rebuild paths (`style/style.ts` 867 and 471; 6.5.0 843 and 468). For the
+ * last change asked for, it notes that its style has reached the map: only
+ * then can the change settle, so the terrain, continuous repaint and every
+ * follower wait for that style. For an earlier change, it gives MapLibre
+ * back the current style, so the late style is not taken in: the map ends
+ * on the style last asked for.
  *
  * LiveView runs the hooks' `updated()` in document order, after patching the
  * whole view: components rendered after the map element (its slot, as
@@ -92,7 +111,12 @@ interface StyleChange {
   stop?: () => void;
   /** Ends the pause of continuous repaint, once the change has begun (#78). */
   resume?: (mapRemoved?: boolean) => void;
+  /** The style the last `changeStyle()` asked for has reached the map; see `takeStyle`. */
+  arrived?: boolean;
 }
+
+/** How many `changeStyle()` calls each map has had: the number of the last one (see `takeStyle`). */
+const asked = new WeakMap<Map, number>();
 
 /** The style change in progress, or announced, on each map. */
 const changes = new WeakMap<Map, StyleChange>();
@@ -122,10 +146,13 @@ export function changeStyle(map: Map, style: StyleSpecification | string): void 
   changes.set(map, change);
   // One pause for the change and those that replace it, until the last settles.
   change.resume ??= pauseRepaint(map);
+  const number = (asked.get(map) ?? 0) + 1;
+  asked.set(map, number);
+  change.arrived = false;
   tell(preparers, map, 'preparing for a style change');
 
   try {
-    map.setStyle(style);
+    map.setStyle(style, { transformStyle: (previous, next) => takeStyle(map, change, number, previous, next) });
   } catch (error) {
     settle(map, change);
     throw error;
@@ -238,11 +265,32 @@ function announced(map: Map): boolean {
   }
 }
 
+/**
+ * MapLibre's `transformStyle` for the `number`th `changeStyle()` on `map`,
+ * called with the current style and `next`, the style it is about to take
+ * in. For the last change asked for, note that its style has arrived, and
+ * let MapLibre take it. For an earlier one, which MapLibre may still apply
+ * after the last (see the module comment), give it the current style:
+ * diffed against itself, it changes nothing. Only a rebuild of a map that
+ * had no style before passes no current style; it takes `next`.
+ */
+function takeStyle(
+  map: Map,
+  change: StyleChange,
+  number: number,
+  previous: StyleSpecification | undefined,
+  next: StyleSpecification
+): StyleSpecification {
+  if (number !== asked.get(map)) return previous ?? next;
+  change.arrived = true;
+  return next;
+}
+
 /** Wait for `change` to settle; see the module comment. */
 function watch(map: Map, change: StyleChange): void {
   const done = () => settle(map, change);
   const onStyle = () => {
-    if (isStyleReady(map)) done();
+    if (change.arrived && isStyleReady(map)) done();
   };
   const onError = (event: object) => {
     const about = event as { sourceId?: unknown; tile?: unknown };
