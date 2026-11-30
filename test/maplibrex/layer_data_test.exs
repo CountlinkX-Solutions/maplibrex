@@ -1,8 +1,9 @@
 defmodule MaplibreX.LayerDataTest do
-  # `geojson_layer` renders its data in an attribute of its own,
-  # `data-geojson`, apart from `data-config` (#47). LiveView then sends the
-  # data to the browser again only when `data` changes, not with every
-  # change to paint or another attribute.
+  # `geojson_layer` and `deckgl_layer` render their data in an attribute of
+  # its own, apart from `data-config` (#47): `data-geojson` and
+  # `data-records`. LiveView then sends the data to the browser again only
+  # when `data` changes, not with every change to paint, props or another
+  # attribute.
   #
   # What LiveView sends is checked where it is decided: the diff of each
   # render, computed as Phoenix.LiveView.Channel computes it
@@ -31,6 +32,23 @@ defmodule MaplibreX.LayerDataTest do
     end
   end
 
+  defmodule ScatterLive do
+    use Phoenix.LiveView
+    import MaplibreX.Components
+
+    def render(assigns) do
+      ~H"""
+      <.deckgl_layer
+        id="points"
+        map_id="map"
+        layer_type="ScatterplotLayer"
+        data={@data}
+        props={%{"getPosition" => "position", "getRadius" => @radius}}
+      />
+      """
+    end
+  end
+
   # 500 points with a few properties, as in a heatmap of sample data.
   @features (for i <- 1..500 do
                %{
@@ -46,6 +64,10 @@ defmodule MaplibreX.LayerDataTest do
                }
              end)
   @geojson %{"type" => "FeatureCollection", "features" => @features}
+  @records Enum.map(
+             @features,
+             &%{"name" => &1["properties"]["place"], "position" => &1["geometry"]["coordinates"]}
+           )
 
   # The diffs a LiveView sends: the first render with `assigns`, then one
   # render for each of `changes`, each assigned on top of the previous ones.
@@ -146,6 +168,40 @@ defmodule MaplibreX.LayerDataTest do
     end
   end
 
+  describe "deckgl_layer" do
+    test "renders its data in data-records, and data-config without it" do
+      [first] = diffs(ScatterLive, %{data: @records, radius: 20}, [])
+      html = html(first)
+
+      assert Jason.decode!(attribute(html, "data-records")) == @records
+      config = Jason.decode!(attribute(html, "data-config"))
+      refute Map.has_key?(config, "data")
+      assert config["props"]["getRadius"] == 20
+    end
+
+    test "a props change sends data-config again, not the data" do
+      [first, props] =
+        ScatterLive |> diffs(%{data: @records, radius: 20}, [%{radius: 30}]) |> Enum.map(&wire/1)
+
+      assert first =~ "sample 500"
+      assert props =~ "getRadius"
+      refute props =~ "data-records"
+      assert byte_size(Jason.encode!(@records)) > 15_000
+      assert byte_size(props) < 1_000, "a props change sent #{byte_size(props)} bytes"
+    end
+
+    test "new data is sent, and only then" do
+      [_, data, props] =
+        ScatterLive
+        |> diffs(%{data: @records, radius: 20}, [%{data: Enum.take(@records, 1)}, %{radius: 30}])
+        |> Enum.map(&wire/1)
+
+      assert data =~ "sample 1"
+      refute data =~ "sample 2"
+      refute props =~ "sample"
+    end
+  end
+
   describe "the data attribute is escaped" do
     @hostile ~S|</div><script>alert("x")</script> & 'quoted'|
 
@@ -159,6 +215,15 @@ defmodule MaplibreX.LayerDataTest do
       refute raw =~ ~r/[<>']/
       refute raw =~ ~r/&(?!(quot|amp|lt|gt|#39);)/
       assert Jason.decode!(attribute(html, "data-geojson")) == data
+    end
+
+    test "for deckgl_layer" do
+      data = [%{"position" => [0, 0], "name" => @hostile}]
+      [first] = diffs(ScatterLive, %{data: data, radius: 20}, [])
+      html = html(first)
+
+      refute html =~ "<script>"
+      assert Jason.decode!(attribute(html, "data-records")) == data
     end
   end
 end

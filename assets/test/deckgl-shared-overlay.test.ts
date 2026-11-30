@@ -75,13 +75,15 @@ import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironm
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** The `data-config` `<.deckgl_layer id={id} map_id="map" ...>` renders, plus `extra`. */
+/**
+ * The `data-config` `<.deckgl_layer id={id} map_id="map" ...>` renders, plus
+ * `extra`; its data, `[]`, is in `data-records` (#47).
+ */
 function layerConfig(id: string, extra: Record<string, unknown> = {}) {
   return {
     id,
     mapId: 'map',
     layerType: 'ScatterplotLayer',
-    data: [],
     props: { id, pickable: true, opacity: 1 },
     beforeId: null,
     updateTriggers: {},
@@ -89,9 +91,11 @@ function layerConfig(id: string, extra: Record<string, unknown> = {}) {
   };
 }
 
+const RECORDS = { attributes: { 'data-records': '[]' } };
+
 /** Mount `<.deckgl_layer>` components, in this order, and let deck.gl load. */
 async function mount(...configs: Record<string, unknown>[]): Promise<MountedHook[]> {
-  const mounted = configs.map((config) => mountHook(DeckGlLayerHook, config));
+  const mounted = configs.map((config) => mountHook(DeckGlLayerHook, config, '', RECORDS));
   await flush();
   return mounted;
 }
@@ -207,7 +211,7 @@ describe('the <.deckgl_layer> components on a map share one overlay (#11)', () =
   it('a component destroyed before deck.gl has loaded puts no layer on the map', async () => {
     const map = registerMap('map');
 
-    mountHook(DeckGlLayerHook, layerConfig('points')).destroy();
+    mountHook(DeckGlLayerHook, layerConfig('points'), '', RECORDS).destroy();
     await flush();
 
     expect(FakeOverlay.instances).toEqual([]);
@@ -219,7 +223,7 @@ describe('the overlay draws the layers in the order of their components in the p
   const attr = (config: Record<string, unknown>) => JSON.stringify(withEvents(config)).replace(/"/g, '&quot;');
   const MAP = '<div id="map" phx-hook="MapHook" phx-update="ignore"></div>';
   const deck = (id: string, extra: Record<string, unknown> = {}) =>
-    `<div id="${id}" phx-hook="DeckGlLayerHook" data-config="${attr(layerConfig(id, extra))}" style="display: none;"></div>`;
+    `<div id="${id}" phx-hook="DeckGlLayerHook" data-config="${attr(layerConfig(id, extra))}" data-records="[]" style="display: none;"></div>`;
 
   it('a component rendered later, before the others in the template, is drawn under them', async () => {
     const lv = renderLiveView(MAP + deck('arcs') + deck('labels'));
@@ -386,7 +390,7 @@ describe('a picked object is pushed by the component whose layer it is (#11)', (
 describe('a <.deckgl_layer> follows the map registered under its map id (#11)', () => {
   const attr = (config: Record<string, unknown>) => JSON.stringify(withEvents(config)).replace(/"/g, '&quot;');
   const mapElement = (tag = 'div') => `<${tag} id="map" phx-hook="MapHook" phx-update="ignore"></${tag}>`;
-  const POINTS = `<div id="points" phx-hook="DeckGlLayerHook" data-config="${attr(layerConfig('points'))}" style="display: none;"></div>`;
+  const POINTS = `<div id="points" phx-hook="DeckGlLayerHook" data-config="${attr(layerConfig('points'))}" data-records="[]" style="display: none;"></div>`;
 
   it('waits for a map rendered after it', async () => {
     const lv = renderLiveView(POINTS);
