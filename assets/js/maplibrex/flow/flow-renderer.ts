@@ -17,7 +17,8 @@
  *    trails would smear across the map, so the new ones start clear.
  *
  * Then, in its place among the map's layers (`render`), the trails are laid
- * on the map at the layer's opacity.
+ * on the map at the layer's opacity, in the depth state MapLibre sets for
+ * that place, so that an opaque layer above hides them.
  *
  * Speeds are on screen: a particle where the flow's speed is `s` (in the
  * field's units) moves `speedFactor * s` CSS pixels a second, at any zoom,
@@ -297,8 +298,9 @@ export class FlowRenderer implements CustomLayerInterface {
     if (!this.drawn || !resources || !trails) return;
     const { gl, composite } = resources;
 
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.STENCIL_TEST);
+    // The depth state stays as MapLibre set it for the layer's place: an
+    // opaque layer above, drawn first in MapLibre's opaque pass, hides the
+    // trails under it, as `before_id` asks.
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(composite.program);
