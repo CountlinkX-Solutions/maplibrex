@@ -50,7 +50,9 @@ defmodule MaplibreX.Components.DeckGlLayerTest do
       assert html =~ ~s(&quot;id&quot;:&quot;points&quot;)
       assert html =~ ~s(&quot;mapId&quot;:&quot;my-map&quot;)
       assert html =~ ~s(&quot;layerType&quot;:&quot;ScatterplotLayer&quot;)
-      assert html =~ ~s(&quot;data&quot;:)
+      # The data has an attribute of its own (#47).
+      refute html =~ ~s(&quot;data&quot;:)
+      assert html =~ ~s(data-records="[{&quot;pos&quot;:[0,0]}]")
     end
   end
 
@@ -598,7 +600,7 @@ defmodule MaplibreX.Components.DeckGlLayerTest do
         <.deckgl_layer id={@id} map_id={@map_id} layer_type={@layer_type} data={@data} />
         """)
 
-      assert html =~ ~s(&quot;data&quot;:[])
+      assert html =~ ~s(data-records="[]")
     end
 
     test "handles opacity of 0" do

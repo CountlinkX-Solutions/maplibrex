@@ -45,6 +45,18 @@ defmodule MaplibreX.Components.DeckGlLayer do
   it. On a map removed and rendered again under the same id, its layer comes
   back.
 
+  ## Updates
+
+  The data and the other attributes update independently. The data is
+  rendered in an attribute of its own, `data-records`, apart from the others
+  in `data-config`, so LiveView sends it to the browser only when `data`
+  changes. A change to `props` or another attribute is sent without the
+  data, and the new deck.gl layer gets the same data object: deck.gl then
+  recomputes only what the change needs, where new `data` makes it rebuild
+  every attribute buffer of the layer. An accessor given as a property name,
+  such as `"getPosition" => "coordinates"`, is recomputed when that name
+  changes.
+
   ## Attributes
 
     * `id` (required) - Unique layer identifier, also the deck.gl layer's id
@@ -247,11 +259,14 @@ defmodule MaplibreX.Components.DeckGlLayer do
 
     assigns = assign(assigns, :config, config)
 
+    # `data-records` is an expression of `@data` alone: LiveView evaluates it,
+    # and sends it to the browser, only when `data` changes (#47).
     ~H"""
     <div
       id={@id}
       phx-hook="DeckGlLayerHook"
       data-config={@config}
+      data-records={Jason.encode!(@data)}
       style="display: none;"
     />
     """
@@ -259,12 +274,12 @@ defmodule MaplibreX.Components.DeckGlLayer do
 
   # Private functions
 
+  # Everything but the data, which has an attribute of its own (#47).
   defp build_layer_config(assigns) do
     %{
       id: assigns.id,
       mapId: assigns.map_id,
       layerType: assigns.layer_type,
-      data: assigns.data,
       props:
         Map.merge(
           %{

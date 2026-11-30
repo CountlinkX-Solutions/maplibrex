@@ -12,6 +12,15 @@
  * waits for a map rendered after it, and moves to a map rendered again under
  * that id (#11).
  *
+ * The data is in its own attribute, `data-records`, apart from the rest of
+ * the config in `data-config` (#47), so that LiveView sends it again only
+ * when it changes. Each attribute is parsed only when its text changed, and
+ * every update builds a new deck.gl layer with the same data object while
+ * `data-records` stays the same: deck.gl rebuilds a layer's buffers only for
+ * a new data object (`props.data !== oldProps.data`), so a change to the
+ * props alone recomputes only what they change. Markup written for 0.3.0,
+ * with the data in `data-config`, keeps working (core/element-data.ts).
+ *
  * deck.gl is imported on first use (utils/deckgl-lazy-loader.ts), which
  * keeps it out of the main bundle.
  */
@@ -24,12 +33,23 @@ import { removeDeckLayer, setDeckLayer } from '../utils/deckgl-manager';
 import { createDeckLayer, type PickingCallbacks } from '../utils/deckgl-layer-factory';
 import type { DeckGLLayerConfig } from '../types/deckgl';
 import { loadDeckGL } from '../utils/deckgl-lazy-loader';
+import { type ElementData, readData } from '../core/element-data';
 
 import { logger } from '../core/logger';
 import { push } from '../core/push';
 
+/** The `data-config` of the component: the layer's config, without the data but in markup written for 0.3.0 (#47). */
+type RenderedConfig = Omit<DeckGLLayerConfig, 'data'> & { data?: unknown[] };
+
+/** The attribute the component renders its data in (#47). */
+const DATA_ATTRIBUTE = 'data-records';
+
 interface DeckGlLayerHookState {
-  config: DeckGLLayerConfig;
+  config: RenderedConfig;
+  /** The `data-config` that `config` was parsed from. */
+  configText: string;
+  /** The data, from `data-records`: the same object while that attribute is the same (#47). */
+  data: ElementData;
   /** The layer's picking callbacks, which push this component's events. */
   callbacks: PickingCallbacks;
   /** The map the layer follows, once it is there. */
@@ -51,8 +71,15 @@ export const DeckGlLayerHook: LiveViewHook = {
         return;
       }
 
-      const config: DeckGLLayerConfig = JSON.parse(configStr);
-      state = { config, callbacks: pickingCallbacks(this), loaded: false, stopFollowing: () => {} };
+      const config: RenderedConfig = JSON.parse(configStr);
+      state = {
+        config,
+        configText: configStr,
+        data: readData(el, DATA_ATTRIBUTE, config.data),
+        callbacks: pickingCallbacks(this),
+        loaded: false,
+        stopFollowing: () => {}
+      };
       this._maplibrex_deckgl = state;
 
       logger.debug(`[MaplibreX] Mounting DeckGL layer: ${config.id}`);
@@ -86,8 +113,11 @@ export const DeckGlLayerHook: LiveViewHook = {
       const configStr = el.dataset.config;
       if (!configStr) return;
 
-      state.config = JSON.parse(configStr);
-      logger.debug(`[MaplibreX] Updating DeckGL layer: ${state.config.id}`);
+      // Each attribute is parsed only when LiveView sent it again (#47).
+      const config: RenderedConfig = configStr === state.configText ? state.config : JSON.parse(configStr);
+      const data = readData(el, DATA_ATTRIBUTE, config.data, state.data);
+      Object.assign(state, { config, configText: configStr, data });
+      logger.debug(`[MaplibreX] Updating DeckGL layer: ${config.id}`);
     } catch (error) {
       reportError(this, 'updating', error);
       return;
@@ -111,14 +141,15 @@ export const DeckGlLayerHook: LiveViewHook = {
 };
 
 /**
- * Put the layer, built afresh from the config, on the map it follows, in
- * place of the one it had there. Nothing before the map is there.
+ * Put the layer, built afresh from the config and the data, on the map it
+ * follows, in place of the one it had there. Nothing before the map is there.
  */
 function place(hook: any, state: DeckGlLayerHookState): void {
   if (!state.map) return;
 
   try {
-    setDeckLayer(state.map, hook.el, createDeckLayer(state.config, state.callbacks));
+    const config: DeckGLLayerConfig = { ...state.config, data: state.data.value as unknown[] };
+    setDeckLayer(state.map, hook.el, createDeckLayer(config, state.callbacks));
   } catch (error) {
     reportError(hook, state.loaded ? 'updating' : 'adding', error);
     return;

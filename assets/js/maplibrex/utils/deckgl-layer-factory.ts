@@ -82,8 +82,35 @@ export function createDeckLayer(config: DeckGLLayerConfig, callbacks: PickingCal
     ...(config.beforeId ? { beforeId: config.beforeId } : {}),
     id: config.id,
     data: config.data,
-    updateTriggers: config.updateTriggers || {}
+    updateTriggers: updateTriggers(config.props, config.updateTriggers || {})
   });
+}
+
+/**
+ * The layer's update triggers: the component's own and, for each accessor
+ * given by name (`"coords"`, `["get", "coords"]`), that name with the
+ * component's trigger for it, if any.
+ *
+ * deck.gl does not compare accessor functions, and each layer gets new ones
+ * here: it recomputes an accessor when the accessor's update trigger
+ * changes, or when the layer gets a new data object. The hook keeps the
+ * data object while the data does not change (#47), so a new name has to
+ * change the trigger. A JSON string compares by value, where deck.gl would
+ * compare a list or map by its items.
+ */
+function updateTriggers(props: Record<string, any>, triggers: Record<string, any>): Record<string, any> {
+  const result = { ...triggers };
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('get') && isNamedAccessor(value)) {
+      result[key] = JSON.stringify([value, triggers[key] ?? null]);
+    }
+  }
+  return result;
+}
+
+/** Whether `value` names a property of the objects: `createAccessor` makes a function of it. */
+function isNamedAccessor(value: unknown): value is string | ['get', string] {
+  return typeof value === 'string' || (Array.isArray(value) && value[0] === 'get' && value.length === 2);
 }
 
 /**
@@ -118,14 +145,9 @@ function createAccessor(value: any): any {
     return value;
   }
   
-  // A string/atom: a property name
-  if (typeof value === 'string') {
-    return (d: any) => d[value];
-  }
-  
-  // An array of the form ["get", "propName"]
-  if (Array.isArray(value) && value[0] === 'get' && value.length === 2) {
-    const propName = value[1];
+  // A string/atom: a property name, or an array of the form ["get", "propName"]
+  if (isNamedAccessor(value)) {
+    const propName = typeof value === 'string' ? value : value[1];
     return (d: any) => d[propName];
   }
   

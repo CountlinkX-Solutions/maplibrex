@@ -73,13 +73,12 @@ async function install({ deckgl = '9.4.2', maplibre = '6.9.1', overlayPackage = 
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** The `data-config` `<.deckgl_layer id="points" map_id="map" ...>` renders, plus `extra`. */
+/** The `data-config` `<.deckgl_layer id="points" map_id="map" ...>` renders, plus `extra`; its data, in `data-records` (#47), plays no part here. */
 function layerConfig(extra: Record<string, unknown> = {}) {
   return {
     id: 'points',
     mapId: 'map',
     layerType: 'ScatterplotLayer',
-    data: [],
     props: { id: 'points', opacity: 1 },
     beforeId: null,
     updateTriggers: {},

@@ -1,15 +1,17 @@
 /**
  * The data a component renders in an attribute of its own (#47)
  *
- * `geojson_layer` renders its data apart from the rest of its config: in
- * `data-geojson`, next to `data-config`. LiveView sends an attribute again
- * only when its value changes, so a change to paint sends `data-config`
- * alone, and new data sends the data attribute alone.
+ * `geojson_layer` and `deckgl_layer` render their data apart from the rest of
+ * their config: in `data-geojson` and `data-records`, next to `data-config`.
+ * LiveView sends an attribute again only when its value changes, so a change
+ * to paint or props sends `data-config` alone, and new data sends the data
+ * attribute alone.
  *
  * `readData` parses the data attribute only when its text changed since the
  * last read; otherwise it hands back what it read then, with the same value
- * object. What compares the data by reference then sees no change, such as
- * ManagedSource's `isEqual` before it calls `setData`.
+ * object. What compares the data by reference then sees no change:
+ * ManagedSource's `isEqual` before it calls `setData`, and deck.gl, which
+ * rebuilds a layer's buffers when `props.data !== oldProps.data`.
  *
  * Markup written for 0.3.0 has no data attribute, and has the data in its
  * `data-config`: that data is taken instead, and the previous value is kept

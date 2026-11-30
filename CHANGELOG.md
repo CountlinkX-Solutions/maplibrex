@@ -117,6 +117,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sends 450 bytes. The component's attributes are unchanged. Markup written
   by hand for the hook, with the data in `data-config`'s `source` as 0.3.0
   rendered it, keeps working.
+- `<.deckgl_layer>` renders its data in an attribute of its own,
+  `data-records`, apart from its other attributes in `data-config` ([#47]),
+  as `<.geojson_layer>` does. A change to `props` or another attribute no
+  longer sends the data again: with 500 records (20 KB of JSON), a change
+  to `getRadius` sent 31 KB and now sends 461 bytes. The new deck.gl layer
+  also gets the same data object. deck.gl rebuilds every attribute buffer
+  of a layer given a new data object, which until 0.3.0 happened on every
+  update; now it recomputes only what the change needs. deck.gl does not
+  compare accessor functions, so an accessor given as a property name, such
+  as `"getPosition" => "coordinates"` or `["get", "coords"]`, now has an
+  update trigger of its own, which changes with the name: a new name is
+  still applied without new data. The `update_triggers` given to the
+  component apply as before. Markup written by hand for the hook, with the
+  data in `data-config`, keeps working.
 - `<.deckgl_layer>` follows the map registered under its `map_id`, as the
   other components do ([#11]): it can come before or after its map, and
   its layer moves to a `<.map>` removed and rendered again under the same
