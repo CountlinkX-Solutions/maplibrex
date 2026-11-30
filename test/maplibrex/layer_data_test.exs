@@ -140,6 +140,73 @@ defmodule MaplibreX.LayerDataTest do
       end
     end
 
+    # A string that starts with http://, https:// or / is a URL, which the
+    # browser fetches; JSON text cannot start with any of them (#102).
+    test "takes a URL, rendered as a JSON string for the browser to fetch" do
+      for url <- [
+            "https://example.com/quakes.geojson",
+            "http://example.com/quakes.geojson?since=2026-11-01&min=4.5",
+            "HTTPS://Example.com/quakes.geojson",
+            # What `~p"/data/quakes.geojson"` gives: a path from the root.
+            "/data/quakes.geojson",
+            "/data/quakes.geojson?v=2"
+          ] do
+        [first] = diffs(HeatmapLive, %{data: url, radius: 20}, [])
+        assert Jason.decode!(attribute(html(first), "data-geojson")) == url
+      end
+    end
+
+    test "takes any other string as JSON text, as before" do
+      url = "https://example.com/quakes.geojson"
+      [first] = diffs(HeatmapLive, %{data: Jason.encode!(url), radius: 20}, [])
+      assert Jason.decode!(attribute(html(first), "data-geojson")) == url
+
+      [first] = diffs(HeatmapLive, %{data: "  " <> Jason.encode!(@geojson), radius: 20}, [])
+      assert Jason.decode!(attribute(html(first), "data-geojson")) == @geojson
+    end
+
+    test "raises an ArgumentError for a string that is neither JSON nor a URL" do
+      for text <- [
+            "quakes.geojson",
+            "data/quakes.geojson",
+            "ftp://example.com/quakes.geojson",
+            "https://",
+            "https:/quakes.geojson",
+            "https://example.com/my quakes.geojson",
+            " https://example.com/quakes.geojson",
+            "[not json",
+            ""
+          ] do
+        error =
+          assert_raise ArgumentError, fn ->
+            diffs(HeatmapLive, %{data: text, radius: 20}, [])
+          end
+
+        assert error.message =~ "GeoJSON map or JSON string, or a URL"
+        assert error.message =~ "http:// or https:// URL, or a path that starts with /"
+        assert error.message =~ inspect(text)
+      end
+    end
+
+    test "a new URL, or a switch between data and a URL, sends the new data-geojson" do
+      [_, to_url, other_url, to_data, paint] =
+        HeatmapLive
+        |> diffs(%{data: @geojson, radius: 20}, [
+          %{data: "/data/quakes.geojson"},
+          %{data: "/data/quakes-today.geojson"},
+          %{data: @geojson},
+          %{radius: 30}
+        ])
+        |> Enum.map(&wire/1)
+
+      # The attribute is the URL as a JSON string, escaped in the HTML.
+      assert to_url =~ "&quot;/data/quakes.geojson&quot;"
+      refute to_url =~ "sample"
+      assert other_url =~ "&quot;/data/quakes-today.geojson&quot;"
+      assert to_data =~ "sample 500"
+      refute paint =~ "sample"
+    end
+
     test "a paint change sends data-config again, not the data" do
       [first, paint] =
         HeatmapLive |> diffs(%{data: @geojson, radius: 20}, [%{radius: 30}]) |> Enum.map(&wire/1)

@@ -103,6 +103,39 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         IO.inspect(feature, label: "Clicked feature")
         {:noreply, socket}
       end
+
+  Data from a URL, which the browser fetches (see "Data" below):
+
+      <.geojson_layer
+        id="quakes"
+        map_id="my-map"
+        data="https://example.com/quakes.geojson"
+        type="circle"
+      />
+
+  ## Data
+
+  `data` takes the GeoJSON in one of three forms:
+
+  * a map, encoded to JSON when the component renders;
+  * JSON text, decoded when the component renders, so that invalid JSON
+    raises there rather than in the browser;
+  * a URL: an `http://` or `https://` URL, or a path from the root of your
+    site, such as the one `~p"/data/quakes.geojson"` gives. The browser
+    fetches it (MapLibre's `setData` with a URL), so the data does not go
+    through the LiveView: from your own site, or from another one that
+    allows your pages to fetch it with CORS headers.
+
+  A string that starts with `http://`, `https://` or `/` is a URL, as no
+  JSON text can start that way; any other string is JSON text. A string
+  that is neither a URL of these kinds nor JSON raises an `ArgumentError`,
+  a relative path such as `"data/quakes.geojson"` included; JSON text that
+  starts with `{` and does not decode raises a `Jason.DecodeError`.
+
+  A new URL goes to the source as new data does, and so does a switch
+  between data and a URL, either way. `layer:source_loaded` comes once the
+  data has loaded; a fetch that fails is a MapLibre error, which the map
+  pushes as `map:error` when its `events` ask for it.
   """
 
   use Phoenix.Component
@@ -124,7 +157,8 @@ defmodule MaplibreX.Components.GeoJSONLayer do
 
   * `id` (required) - Unique identifier for the layer
   * `map_id` (required) - ID of the map to add the layer to
-  * `data` (required) - GeoJSON data as a map or JSON string
+  * `data` (required) - GeoJSON data: a map, JSON text, or a URL the
+    browser fetches (see "Data" in the module docs)
   * `type` (required) - Layer type: `"fill"`, `"line"`, `"circle"`, `"symbol"`, `"heatmap"`, or `"fill-extrusion"`
   * `paint` - Paint properties for styling the layer
   * `layout` - Layout properties for the layer
@@ -291,11 +325,51 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     """
   end
 
-  # The data as JSON: a map, or a JSON string, decoded first so that
-  # invalid JSON raises here rather than in the browser.
-  defp encode_data!(data) when is_binary(data), do: data |> Jason.decode!() |> Jason.encode!()
+  # The data as JSON (see "Data" in the moduledoc): a map; a URL, as a JSON
+  # string, which the browser fetches (#102); or JSON text, decoded first so
+  # that invalid JSON raises here rather than in the browser.
   defp encode_data!(data) when is_map(data), do: Jason.encode!(data)
-  defp encode_data!(_data), do: raise(ArgumentError, "data must be a GeoJSON map or JSON string")
+
+  defp encode_data!(data) when is_binary(data) do
+    if url?(data), do: Jason.encode!(data), else: decode_json!(data)
+  end
+
+  defp encode_data!(data), do: raise_invalid_data!(data)
+
+  # An http or https URL with a host, or a path from the root of the site,
+  # as `~p` gives. JSON text cannot start like either.
+  defp url?(text) do
+    case URI.new(text) do
+      {:ok, %URI{scheme: scheme, host: host}} when scheme in ["http", "https"] ->
+        host not in [nil, ""]
+
+      {:ok, %URI{scheme: nil}} ->
+        String.starts_with?(text, "/")
+
+      _ ->
+        false
+    end
+  end
+
+  # Text that starts with `{` is meant as a GeoJSON document, and keeps the
+  # decoder's error; any other string that is not JSON is not data at all.
+  defp decode_json!(text) do
+    case Jason.decode(text) do
+      {:ok, value} ->
+        Jason.encode!(value)
+
+      {:error, error} ->
+        if String.starts_with?(String.trim_leading(text), "{"),
+          do: raise(error),
+          else: raise_invalid_data!(text)
+    end
+  end
+
+  defp raise_invalid_data!(data) do
+    raise ArgumentError,
+          "data must be a GeoJSON map or JSON string, or a URL: an http:// or https:// URL, " <>
+            "or a path that starts with /, got: #{inspect(data, limit: 5, printable_limit: 100)}"
+  end
 
   # Private helper to conditionally add keys to a map
   defp maybe_put(map, _key, nil), do: map
