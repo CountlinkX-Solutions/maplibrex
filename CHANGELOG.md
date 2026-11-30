@@ -157,6 +157,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the flow at a clicked point (`u`, `v`, `speed`, and the `direction`
   the flow goes towards, in degrees clockwise from north) and `flow:error`
   when its field cannot be loaded.
+- `followMap` is exported from the package entry ([#101]), with the types
+  of its callbacks, `MapAttach` and `MapDetach`, and `MapReadyCallback`, the
+  type of the callback of `MapManager.whenReady`. `followMap(mapId, attach)`
+  calls `attach` with the map registered under `mapId` as soon as there is
+  one, and, when that map is removed, calls what `attach` returned with
+  `true`, then `attach` again with the map rendered under the id in its
+  place. The function it returns stops following, and calls what `attach`
+  returned with `false`. It is how the components stay on a `<.map>`
+  rendered again under the same id (behind `:if`, say); until now
+  application code had to rebuild it from `MapManager.whenNextRegistered`.
 
 ### Changed
 
@@ -1576,6 +1586,7 @@ First public release.
 [#87]: https://github.com/CountlinkX-Solutions/maplibrex/issues/87
 [#91]: https://github.com/CountlinkX-Solutions/maplibrex/issues/91
 [#94]: https://github.com/CountlinkX-Solutions/maplibrex/issues/94
+[#101]: https://github.com/CountlinkX-Solutions/maplibrex/issues/101
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1

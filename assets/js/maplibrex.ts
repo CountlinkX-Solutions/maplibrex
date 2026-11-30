@@ -133,8 +133,12 @@ export {
   ZoomRangeHook
 } from './maplibrex/hooks';
 
-// Export core utilities
-export { MapManager, useMap, requireMap } from './maplibrex/core/map-manager';
+// The JavaScript API for application code (guides/javascript-api.md, #101):
+// `MapManager` (its `whenReady`, `whenNextRegistered`, `get` and
+// `isRegistered`), `useMap`, `requireMap` and `followMap`, with the types of
+// their callbacks.
+export { MapManager, useMap, requireMap, followMap } from './maplibrex/core/map-manager';
+export type { MapReadyCallback, MapAttach, MapDetach } from './maplibrex/core/map-manager';
 export { EventDispatcher, createEventDispatcher } from './maplibrex/core/event-dispatcher';
 
 // Export types
