@@ -37,6 +37,16 @@
  * added again. It stops asking outside that range, when the component goes,
  * and on a map that was removed, which it leaves as it is.
  *
+ * `flow:clicked` (#86). While the component asks for it, a click on the
+ * map reads the field drawn at the point clicked (`readField`: interpolated
+ * as the particles see it) and pushes its `u`, `v`, `speed` and the
+ * `direction` it goes towards, in degrees clockwise from north, with the
+ * point's longitude wrapped to [-180, 180). Nothing is pushed for a click
+ * outside the field or where it has no data, before a field has loaded, or
+ * while the zoom is outside the layer's range. The click listener is on the
+ * map only while the component asks for the event: it follows `events`
+ * after mount, and moves to a map rendered again.
+ *
  * WebGL resources: see FlowRenderer. `destroyed()` releases them, unless
  * the map was removed: its WebGL context is lost with it.
  */
@@ -46,9 +56,9 @@ import type { HookContext, LiveViewHook } from '../types';
 
 import { type DesiredLayer, ManagedLayer, isEqual } from '../core/managed-layer';
 import { MapManager } from '../core/map-manager';
-import { type EventPusher, push } from '../core/push';
+import { type EventPusher, push, wantsEvent } from '../core/push';
 import { requestRepaint } from '../core/repaint';
-import type { Bounds, FieldImage } from '../flow/field';
+import { type Bounds, type FieldImage, type FlowField, flowReading, readField } from '../flow/field';
 import { loadFieldImage } from '../flow/field-image';
 import { FlowRenderer, type FlowSettings } from '../flow/flow-renderer';
 import type { ColorStop } from '../flow/ramp';
@@ -94,6 +104,11 @@ function inZoomRange(config: FlowLayerConfig, zoom: number): boolean {
   return !(config.minZoom != null && zoom < config.minZoom) && !(config.maxZoom != null && zoom >= config.maxZoom);
 }
 
+/** `lng` in [-180, 180). */
+function wrapLongitude(lng: number): number {
+  return ((((lng + 180) % 360) + 360) % 360) - 180;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -109,12 +124,15 @@ class FlowLayer {
   private loaded?: { url: string; image: FieldImage };
   /** The URL being loaded, if any. */
   private loading?: string;
-  /** What the renderer draws: the spec of its field. */
+  /** What the renderer draws: the spec of its field, and the field. */
   private shown?: FieldSpec;
+  private field?: FlowField;
   /** While the layer animates on a map: that map, and the end of its request for continuous repaint. */
   private repainting?: { map: Map; stop: (mapRemoved?: boolean) => void };
   /** The map's `zoom` listener, which follows the zoom range, and the map it is on. */
   private zoomListener?: { map: Map; listener: () => void };
+  /** The map's `click` listener, while the component asks for `flow:clicked`, and the map it is on. */
+  private clickListener?: { map: Map; listener: (event: any) => void };
   private destroyed = false;
 
   constructor(
@@ -135,6 +153,7 @@ class FlowLayer {
     this.managed.update(this.desired(next));
     this.followField();
     this.followRepaint();
+    this.followClicks();
   }
 
   destroy(): void {
@@ -143,6 +162,7 @@ class FlowLayer {
     const map = this.map;
     const mapRemoved = !map || !this.isRegistered(map);
     this.detachZoomListener();
+    this.detachClickListener();
     this.repainting?.stop(mapRemoved);
     this.repainting = undefined;
     // Nothing to draw, so nothing set up again while a style change holds the removal back.
@@ -200,7 +220,8 @@ class FlowLayer {
     const spec = specOf(this.config);
     if (isEqual(spec, this.shown)) return;
     this.shown = spec;
-    this.renderer.setField({ ...image, bounds: spec.bounds, uRange: spec.uRange, vRange: spec.vRange });
+    this.field = { ...image, bounds: spec.bounds, uRange: spec.uRange, vRange: spec.vRange };
+    this.renderer.setField(this.field);
     this.followRepaint();
   }
 
@@ -214,6 +235,40 @@ class FlowLayer {
       this.zoomListener = { map, listener };
     }
     this.followRepaint();
+    this.followClicks();
+  }
+
+  /** Listen for clicks on the map while the component asks for `flow:clicked`, and only then. */
+  private followClicks(): void {
+    const map = this.map;
+    const wanted = !this.destroyed && map !== undefined && wantsEvent(this.hook, 'flow:clicked');
+    if (this.clickListener && (!wanted || this.clickListener.map !== map)) this.detachClickListener();
+    if (!wanted || this.clickListener || !map) return;
+    const listener = (event: any) => this.clicked(map, event);
+    map.on('click', listener);
+    this.clickListener = { map, listener };
+  }
+
+  private detachClickListener(): void {
+    const attached = this.clickListener;
+    this.clickListener = undefined;
+    if (attached) attached.map.off('click', attached.listener);
+  }
+
+  /** Push the flow of the field drawn at the point clicked, if the layer draws there. */
+  private clicked(map: Map, event: { lngLat?: { lng: number; lat: number } }): void {
+    const field = this.field;
+    const lngLat = event.lngLat;
+    if (!field || !lngLat || !inZoomRange(this.config, map.getZoom())) return;
+    const flow = readField(field, lngLat.lng, lngLat.lat);
+    if (!flow) return;
+    const id = this.config.id;
+    push(this.hook, 'flow:clicked', {
+      layer_id: id,
+      layerId: id,
+      lngLat: [wrapLongitude(lngLat.lng), lngLat.lat],
+      ...flowReading(flow)
+    });
   }
 
   private detachZoomListener(): void {

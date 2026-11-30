@@ -31,7 +31,7 @@ end
 
 - **Declarative** — components and assigns, not imperative JS glue.
 - **Reactive** — the map follows your assigns; events flow back into `handle_event/3`.
-- **Small** — the published bundle is about 108 KB (33 KB gzipped). MapLibre GL is a
+- **Small** — the published bundle is about 109 KB (34 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
 - **Complete** — 33 components covering layers, sources, controls, 3D terrain,
   deck.gl, custom WebGL layers and flows (wind, ocean currents). A map can also open with a camera flight

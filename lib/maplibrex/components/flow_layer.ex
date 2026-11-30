@@ -175,9 +175,45 @@ defmodule MaplibreX.Components.FlowLayer do
   The layer pushes only the events its `events` attribute names, none
   without it:
 
+  * `"flow:clicked"` - the map was clicked where the layer draws: the flow
+    of the field drawn at that point.
+
+        %{
+          "layer_id" => "wind",
+          "layerId" => "wind",
+          "lngLat" => [-30.5, 41.2],
+          "u" => 7.1,
+          "v" => -2.4,
+          "speed" => 7.49,
+          "direction" => 108.7
+        }
+
+    `lngLat` is the point clicked, its longitude wrapped to -180 to under
+    180. `u` (eastward) and `v` (northward) are in the field's units, those
+    of `u_range` and `v_range`, interpolated between pixel centres as the
+    particles see them; `speed` is `sqrt(u² + v²)` in the same units.
+    `direction` is **the direction the flow goes towards**, in degrees
+    clockwise from north, from 0 to under 360: 0 is a flow going north, 90
+    one going east (the oceanographic convention, and the way the particles
+    move). Winds are usually given by the direction they come from (the
+    meteorological convention): that is `:math.fmod(direction + 180, 360)`, as in
+    the example below. `direction` is `nil` where the flow is still. Nothing
+    is pushed for a click outside the field or where it has no data, before
+    the field has loaded, or while the zoom is outside `min_zoom` and
+    `max_zoom`. The layer listens for clicks only while it is asked for this
+    event.
+
   * `"flow:error"` - the field image could not be loaded:
     `%{"layer_id" => id, "layerId" => id, "field" => url, "error" => message}`.
     The field drawn before, if any, stays.
+
+  For example:
+
+      def handle_event("flow:clicked", %{"speed" => speed, "direction" => towards}, socket) do
+        # The wind comes from the opposite direction: meteorologists give that one.
+        from = if towards, do: :math.fmod(towards + 180, 360)
+        {:noreply, assign(socket, wind: %{speed: speed, from: from})}
+      end
 
       def handle_event("flow:error", %{"field" => url, "error" => message}, socket) do
         {:noreply, put_flash(socket, :error, "Cannot load \#{url}: \#{message}")}
@@ -188,7 +224,7 @@ defmodule MaplibreX.Components.FlowLayer do
   alias MaplibreX.Components.Events
 
   # The events this component can push; `events` takes these names (#45).
-  @events ~w(flow:error)
+  @events ~w(flow:clicked flow:error)
 
   @doc false
   def __events__, do: @events
@@ -279,6 +315,9 @@ defmodule MaplibreX.Components.FlowLayer do
 
   ## Events
 
+  * `flow:clicked` - The map was clicked where the layer draws: the flow
+    there (`u`, `v`, `speed`, and the `direction` it goes towards); see
+    Events above.
   * `flow:error` - The field image could not be loaded; see Events above.
   """
   attr :id, :string, required: true

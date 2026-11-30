@@ -69,3 +69,76 @@ export function prepareField(image: FieldImage, uRange: [number, number], vRange
 function zeroByte([min, max]: [number, number]): number {
   return Math.min(255, Math.max(0, Math.round((-min / (max - min)) * 255)));
 }
+
+/** The flow at a point: its eastward and northward components. */
+export interface Flow {
+  u: number;
+  v: number;
+}
+
+/** The flow at a point as the layer reports it. */
+export interface FlowReading extends Flow {
+  /** `sqrt(u² + v²)`, in the field's units. */
+  speed: number;
+  /**
+   * The direction the flow goes towards, in degrees clockwise from north
+   * (0 north, 90 east): the oceanographic convention. Null where the flow is
+   * still.
+   */
+  direction: number | null;
+}
+
+/**
+ * The flow of `field` at `lng`, `lat`, as the particles see it: the
+ * channels interpolated linearly between pixel centres, as the GPU samples
+ * the texture (field.ts's pixels without data making a zero flow, wrapping
+ * around in a field that wraps around, clamped to the edge otherwise).
+ * Null outside the field, and where pixels without data weigh more than
+ * half, as a particle is not drawn there.
+ */
+export function readField(field: FlowField, lng: number, lat: number): Flow | null {
+  const [west, south, east, north] = field.bounds;
+  const wraps = wrapsAround(field.bounds);
+  const t = (north - lat) / (north - south);
+  if (!(t >= 0 && t <= 1)) return null;
+
+  let s: number;
+  if (wraps) {
+    s = (((lng - west) % 360) + 360) % 360 / 360;
+  } else {
+    const inField = [lng, lng + 360, lng - 360].find((candidate) => candidate >= west && candidate <= east);
+    if (inField === undefined) return null;
+    s = (inField - west) / (east - west);
+  }
+
+  const { width, height } = field;
+  const x = s * width - 0.5;
+  const y = t * height - 0.5;
+  const [col, row] = [Math.floor(x), Math.floor(y)];
+  const [fx, fy] = [x - col, y - row];
+  const column = (c: number) => (wraps ? ((c % width) + width) % width : Math.min(width - 1, Math.max(0, c)));
+  const line = (r: number) => Math.min(height - 1, Math.max(0, r));
+  const zero = [zeroByte(field.uRange), zeroByte(field.vRange)];
+
+  // The channel `c` (0 red, 1 green, 3 alpha) at a pixel, as prepareField leaves it.
+  const channel = (c: number, r: number, k: number): number => {
+    const at = (line(r) * width + column(c)) * 4;
+    const data = field.pixels[at + 3] >= DATA_ALPHA;
+    if (k === 3) return data ? 255 : 0;
+    return data ? field.pixels[at + k] : zero[k];
+  };
+  const sample = (k: number): number =>
+    (1 - fx) * ((1 - fy) * channel(col, row, k) + fy * channel(col, row + 1, k)) +
+    fx * ((1 - fy) * channel(col + 1, row, k) + fy * channel(col + 1, row + 1, k));
+
+  if (sample(3) / 255 < 0.5) return null;
+  const decode = ([min, max]: [number, number], byte: number) => min + ((max - min) * byte) / 255;
+  return { u: decode(field.uRange, sample(0)), v: decode(field.vRange, sample(1)) };
+}
+
+/** The speed and direction of `flow`. */
+export function flowReading({ u, v }: Flow): FlowReading {
+  const speed = Math.hypot(u, v);
+  const direction = speed === 0 ? null : (((Math.atan2(u, v) * 180) / Math.PI) % 360 + 360) % 360;
+  return { u, v, speed, direction };
+}
