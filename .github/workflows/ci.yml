@@ -150,3 +150,13 @@ jobs:
           fi
           grep -q 'from"maplibre-gl"' "$bundle" \
             || { echo "::error::maplibre-gl is not an external import."; exit 1; }
+
+  # The browser checks live in the demo application, which exercises every
+  # component on real pages. They run here against this commit's library, so a
+  # change that breaks a map in a browser fails before it is merged.
+  browser:
+    name: Browser
+    uses: CountlinkX-Solutions/maplibrex_demo/.github/workflows/browser-checks.yml@main
+    with:
+      maplibrex-repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      maplibrex-ref: ${{ github.event.pull_request.head.sha || github.sha }}
