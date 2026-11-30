@@ -2,10 +2,11 @@
  * Every hook pushes its events to the LiveView through one helper
  * (core/push.ts), so for every hook:
  *
- * - without an `events` list in its config, the component pushes every event
- *   it emits, with the same payloads as before (#45);
- * - with one, it pushes only the events named in it, and none for an empty
- *   list (#45);
+ * - the component pushes only the events its `events` list names: none for
+ *   an empty list, which is what a component renders when it is given no
+ *   `events`, nor without an `events` key at all (#45);
+ * - with `"all"` (`events={:all}`), it pushes every event it emits, with the
+ *   same payloads as before (#45);
  * - a push that fails (the view is disconnected, the push times out, the hook
  *   is gone) is dropped quietly: no unhandled promise rejection, and the hook
  *   carries on (#23).
@@ -83,7 +84,7 @@ type Push = [string, unknown];
 interface Scenario {
   /** Mount the hook with `extra` merged into its config and make it emit each of its events once. */
   run(extra: Config, options?: MountOptions): Promise<MountedHook>;
-  /** What it pushes without an `events` list, in order. */
+  /** What it pushes with `events: 'all'`, in order. */
   pushes: Push[];
 }
 
@@ -502,9 +503,30 @@ afterEach(() => {
   resetEnvironment();
 });
 
-describe('without an events list a component pushes every event, as before (#45)', () => {
+describe('a component given no events pushes nothing (#45)', () => {
+  it.each(SCENARIOS)('%s, with the empty list a component renders without events', async (_name, s) => {
+    const m = await s.run({ events: [] });
+
+    expect(recorded(m)).toEqual([]);
+  });
+
+  it.each(SCENARIOS)('%s, with no events key at all', async (_name, s) => {
+    // An `undefined` key is left out of `data-config` (see mountHook).
+    const m = await s.run({ events: undefined });
+
+    expect(recorded(m)).toEqual([]);
+  });
+
+  it.each(SCENARIOS)('%s, with an events value that is not a list or "all"', async (_name, s) => {
+    const m = await s.run({ events: 'map:moved' });
+
+    expect(recorded(m)).toEqual([]);
+  });
+});
+
+describe('with events "all" a component pushes every event it emits, as before (#45)', () => {
   it.each(SCENARIOS)('%s', async (_name, s) => {
-    const m = await s.run({});
+    const m = await s.run({ events: 'all' });
 
     expect(recorded(m)).toEqual(s.pushes);
   });
@@ -519,12 +541,6 @@ describe('with an events list a component pushes only the events it names (#45)'
     expect(recorded(m)).toEqual(s.pushes.filter(([name]) => name === event));
   });
 
-  it.each(SCENARIOS)('%s pushes nothing for an empty list', async (_name, s) => {
-    const m = await s.run({ events: [] });
-
-    expect(recorded(m)).toEqual([]);
-  });
-
   it('a component follows a new events list from a re-render', async () => {
     const map = registerMap('map');
     map.addSource('src', GEOJSON);
@@ -536,6 +552,30 @@ describe('with an events list a component pushes only the events it names (#45)'
     m.destroy();
 
     expect(recorded(m).map(([event]) => event)).toEqual(['layer:added', 'layer:feature_clicked']);
+  });
+
+  it('a map follows a new events list from a patch, without being created again', () => {
+    vi.useFakeTimers();
+    try {
+      const config = { id: 'map', center: [1, 2], zoom: 5, style: { version: 8, sources: {}, layers: [] }, events: [] };
+      const m = mountHook(MapHook, config);
+      const map = MapManager.get('map') as unknown as FakeMap;
+      map.emit('load');
+
+      m.update({ ...config, events: ['map:clicked', 'map:moved'] });
+      map.emit('click', { lngLat: { lng: 1, lat: 2 }, point: { x: 3, y: 4 } });
+      map.emit('moveend');
+      vi.advanceTimersByTime(150);
+      m.update({ ...config, events: 'all' });
+      map.emit('zoomend');
+      m.update({ ...config, events: [] });
+      map.emit('click', { lngLat: { lng: 1, lat: 2 }, point: { x: 3, y: 4 } });
+
+      expect(MapManager.get('map')).toBe(map);
+      expect(recorded(m).map(([event]) => event)).toEqual(['map:clicked', 'map:moved', 'map:zoom_changed']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -558,7 +598,7 @@ describe('a push that fails is dropped quietly (#23)', () => {
       return Promise.reject(new Error('unable to push hook event. LiveView not connected'));
     };
 
-    await s.run({}, { pushEvent: reject });
+    await s.run({ events: 'all' }, { pushEvent: reject });
     await flush();
 
     expect(attempted).toEqual(s.pushes.map(([event]) => event));
@@ -572,7 +612,7 @@ describe('a push that fails is dropped quietly (#23)', () => {
       throw new Error('view gone');
     };
 
-    await s.run({}, { pushEvent: fail });
+    await s.run({ events: 'all' }, { pushEvent: fail });
 
     expect(attempted).toEqual(s.pushes.map(([event]) => event));
   });
@@ -596,6 +636,7 @@ describe('a push that fails is dropped quietly (#23)', () => {
 });
 
 describe('push says what became of the push (#49)', () => {
+  const ALL = { events: 'all' };
   const hook = (pushEvent: (...args: any[]) => unknown, config?: Record<string, unknown>) => {
     const el = document.createElement('div');
     if (config) el.dataset.config = JSON.stringify(config);
@@ -609,12 +650,19 @@ describe('push says what became of the push (#49)', () => {
     expect(pushEvent).not.toHaveBeenCalled();
   });
 
+  it('returns false for an element without a config, and sends nothing', () => {
+    const pushEvent = vi.fn();
+
+    expect(push(hook(pushEvent), 'map:moved', {})).toBe(false);
+    expect(pushEvent).not.toHaveBeenCalled();
+  });
+
   it('returns false when pushEvent throws', () => {
     expect(
       push(
         hook(() => {
           throw new Error('view gone');
-        }),
+        }, ALL),
         'map:moved',
         {}
       )
@@ -622,13 +670,13 @@ describe('push says what became of the push (#49)', () => {
   });
 
   it('returns true when pushEvent gives no promise', () => {
-    expect(push(hook(() => undefined), 'map:moved', {})).toBe(true);
+    expect(push(hook(() => undefined, ALL), 'map:moved', {})).toBe(true);
   });
 
   it('returns a promise that resolves once the promise LiveView gave settles, also when it rejects', async () => {
     let answer!: (reply: unknown) => void;
-    const answered = push(hook(() => new Promise((resolve) => (answer = resolve))), 'map:moved', {});
-    const failed = push(hook(() => Promise.reject(new Error('push timeout'))), 'map:moved', {});
+    const answered = push(hook(() => new Promise((resolve) => (answer = resolve)), ALL), 'map:moved', {});
+    const failed = push(hook(() => Promise.reject(new Error('push timeout')), ALL), 'map:moved', {});
     const settled: string[] = [];
     (answered as Promise<void>).then(() => settled.push('answered'));
     (failed as Promise<void>).then(() => settled.push('failed'));

@@ -30,7 +30,8 @@ defmodule MaplibreX.Components.Map do
         class="h-screen w-full"
       />
 
-  Map with event handling:
+  Map with event handling. The map pushes only the events its `events`
+  attribute names, so the LiveView needs a clause for those only:
 
       def render(assigns) do
         ~H\"\"\"
@@ -39,7 +40,7 @@ defmodule MaplibreX.Components.Map do
           center={@center}
           zoom={@zoom}
           style={@map_style}
-          phx-click="map_clicked"
+          events={["map:clicked", "map:moved"]}
           class="h-96"
         />
         \"\"\"
@@ -54,10 +55,8 @@ defmodule MaplibreX.Components.Map do
         {:noreply, assign(socket, center: center, zoom: zoom)}
       end
 
-      # Without an `events` list, the components push every event they emit
-      # (`map:loaded`, for example); ignore the ones you do not use, or pass
-      # `events={["map:moved", "map:clicked"]}` to push only those.
-      def handle_event(_event, _params, socket), do: {:noreply, socket}
+  `events={:all}` pushes every event the map emits; a LiveView that uses
+  it needs a clause for each of them.
 
   ## Nesting components
 
@@ -337,6 +336,12 @@ defmodule MaplibreX.Components.Map do
   @type center :: {float(), float()} | list(float())
   @type bounds :: {center(), center()} | list(center())
 
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(map:moved map:clicked map:loaded map:zoom_changed map:error)
+
+  @doc false
+  def __events__, do: @events
+
   @doc """
   Renders a MapLibre GL JS map component.
 
@@ -431,9 +436,7 @@ defmodule MaplibreX.Components.Map do
     on a wrapper element
   * `testid` - Test ID for the map element (`data-testid`), patched like
     any `data-*` attribute
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["map:moved"]`. Optional: without it, every event listed under Events
-    is pushed. A new list applies from the next event on
+  * `events` - #{Events.doc(@events)}
 
   ## Events
 
@@ -490,7 +493,7 @@ defmodule MaplibreX.Components.Map do
   attr :class, :string, default: "maplibrex-map"
   attr :testid, :string, default: nil
   attr :rest, :global
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   slot :inner_block, required: false
 
@@ -534,7 +537,7 @@ defmodule MaplibreX.Components.Map do
 
     assigns =
       assigns
-      |> assign(:config, Jason.encode!(Events.put(config, assigns.events)))
+      |> assign(:config, Jason.encode!(Events.put(config, assigns, @events)))
       |> assign(:curtain_label, curtain && curtain.label)
 
     ~H"""

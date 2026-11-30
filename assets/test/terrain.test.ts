@@ -11,7 +11,7 @@ import { MapManager } from '../js/maplibrex/core/map-manager';
 import { ManagedSource } from '../js/maplibrex/core/managed-source';
 import { TerrainHook } from '../js/maplibrex/hooks';
 import { FakeMap, type StyleSpec } from './mocks/maplibre-gl';
-import { type MountedHook, mountHook, renderLiveView, resetEnvironment } from './helpers';
+import { type MountedHook, mountHook, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
 const DEM = { type: 'raster-dem', tiles: ['https://dem.example.com/{z}/{x}/{y}.png'], tileSize: 256 };
 const STYLEDATA = { type: 'styledata', dataType: 'style' };
@@ -368,7 +368,8 @@ describe('destroyed()', () => {
 });
 
 describe('terrain in a LiveView', () => {
-  const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  // A data-config, as its component renders it with `events={:all}` (see withEvents).
+  const attr = (config: Record<string, unknown>) => JSON.stringify(withEvents(config)).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const MAP = '<div id="m" phx-hook="MapHook" phx-update="ignore"></div>';
   const SOURCE =
     `<div id="dem" phx-hook="RasterDEMSourceHook" ` +

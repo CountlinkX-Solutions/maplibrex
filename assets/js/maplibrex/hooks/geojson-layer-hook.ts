@@ -28,7 +28,7 @@
  *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
- * names, when it has one):
+ * names, or all with `"all"`):
  * - `layer:feature_clicked`, `layer:feature_mouseenter`,
  *   `layer:feature_mouseleave`;
  * - `layer:source_loaded` (also with `sourceId`), once, the first time the

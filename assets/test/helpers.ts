@@ -232,9 +232,20 @@ export interface MountOptions {
 }
 
 /**
+ * `config` as its component renders it with `events={:all}`, unless it has an
+ * `events` key of its own: a hook pushes only the events its component asks
+ * for (#45), and most tests watch every push. `events: undefined` renders no
+ * `events` key at all, as hand-written markup might.
+ */
+export function withEvents(config: Record<string, unknown>): Record<string, unknown> {
+  return 'events' in config ? config : { ...config, events: 'all' };
+}
+
+/**
  * Mount a hook object the way LiveView would: `this.el` carries the JSON
- * config in `data-config`, and `pushEvent` / `handleEvent` are spies.
- * `innerHTML` is rendered inside the element before `mounted()` runs.
+ * config in `data-config` (with `events: 'all'` unless it names its own, see
+ * `withEvents`), and `pushEvent` / `handleEvent` are spies. `innerHTML` is
+ * rendered inside the element before `mounted()` runs.
  */
 export function mountHook(
   definition: any,
@@ -244,7 +255,7 @@ export function mountHook(
 ): MountedHook {
   const el = document.createElement('div');
   el.id = String(config.id);
-  el.dataset.config = JSON.stringify(config);
+  el.dataset.config = JSON.stringify(withEvents(config));
   for (const [name, value] of Object.entries(options.attributes ?? {})) el.setAttribute(name, value);
   el.innerHTML = innerHTML;
   document.body.appendChild(el);
@@ -269,7 +280,7 @@ export function mountHook(
     },
     update(next, patch) {
       hook.beforeUpdate?.();
-      el.dataset.config = JSON.stringify(next);
+      el.dataset.config = JSON.stringify(withEvents(next));
       patch?.(el);
       hook.updated?.();
     },

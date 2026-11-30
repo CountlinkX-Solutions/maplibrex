@@ -45,7 +45,7 @@ defmodule MaplibreX do
 
   ## Events
 
-  Components push these to your LiveView:
+  Components push these to your LiveView, when asked to:
 
     * `map:loaded` - the map finished loading
     * `map:moved` - the map was panned, zoomed, rotated or pitched (debounced 150ms)
@@ -55,19 +55,15 @@ defmodule MaplibreX do
     * `marker:clicked`, `marker:drag_start`, `marker:dragging`, `marker:drag_end`
     * `layer:feature_clicked`, `layer:feature_mouseenter`, `layer:feature_mouseleave`
 
-  A component given an `events` list, such as `events={["map:moved"]}` above,
-  pushes only the events named in it. Without one it pushes every event it
-  emits to the LiveView it is rendered in, and a LiveView with no
-  `handle_event/3` clause that matches one crashes on the first such event
-  (a plain `<.map>` pushes `map:loaded` once it has loaded): the LiveView
-  process exits and the browser reconnects to a newly mounted one, without
-  the old assigns. A LiveView that renders a component without `events` needs
-  a clause for each event it pushes, or this catch-all clause after its other
-  `handle_event/3` clauses
-  ([#45](https://github.com/CountlinkX-Solutions/maplibrex/issues/45)):
-
-      # Catch-all: components push every event they emit unless given `events`.
-      def handle_event(_event, _params, socket), do: {:noreply, socket}
+  A component pushes only the events its `events` attribute names, such as
+  `events={["map:moved"]}` above, and none without it, so a LiveView needs a
+  `handle_event/3` clause only for the events it asks for
+  ([#45](https://github.com/CountlinkX-Solutions/maplibrex/issues/45)).
+  `events={:all}` pushes every event the component emits, as components did
+  before 0.4.0; a LiveView that uses it needs a clause for each of them, or it
+  crashes on the first one it has none for. A name the component does not
+  push raises an `ArgumentError` when it renders. Each component's docs list
+  the events it can push.
 
   Every `layer:*` event names its layer with `"layer_id"` (the canonical key).
   The same value is also sent as `"layerId"`, kept for compatibility.

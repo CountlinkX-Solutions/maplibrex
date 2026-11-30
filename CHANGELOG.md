@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- A component pushes to the LiveView only the events its `events`
+  attribute names, and none without it ([#45]). Until 0.3.0 a component
+  given no `events` pushed every event it emitted, and a LiveView with no
+  `handle_event/3` clause for one of them crashed on it: a plain `<.map>`
+  did on `map:loaded`. Now a LiveView needs a clause only for the events it
+  asks for, and the others cost no round trip. `events` takes a list of the
+  component's event names, as in 0.2.1 and 0.3.0, or `:all` for every event
+  the component emits. Its default is `[]`, and `nil` means `[]` too. A name
+  the component does not push, or a value that is neither a list nor
+  `:all`, raises an `ArgumentError` when the component renders, naming the
+  events it does push; each component's docs list them. Names are checked
+  when the component renders, not at compile time: `attr` cannot check the
+  names in a list, nor take both a list and `:all`, so the attribute is now
+  `:any`. A new value applies from the next event on, without recreating the
+  map or the component. It applies to every component that pushes events:
+  `map`, `marker`, `popup`, `geolocate_control`, `fullscreen_control`,
+  `terrain_control`, `terrain`, `sky`, `deckgl_layer`, `geojson_layer`, the
+  layer components and the source components.
+
+  **Migration from 0.3.0.** Give each component the events your LiveView
+  handles: `<.map id="map" events={["map:moved", "map:clicked"]} />`.
+  `events={:all}` keeps the 0.3.0 behaviour of a component, one attribute
+  at a time; a LiveView that uses it keeps its catch-all `handle_event/3`
+  clause. A catch-all clause is no longer needed otherwise, and dropping it
+  lets a misspelt `handle_event/3` clause show. Markup written by hand for a
+  hook, without the component, pushes nothing unless its `data-config` has
+  an `events` key: `"all"`, or a list of names.
+
+### Changed
+
+- `pushToLiveView` of the exported `EventDispatcher` (the map hook's
+  `dispatcher`, or one from `createEventDispatcher`), called without a reply
+  callback, is the way the map pushes its own events, so it follows the
+  map's `events` too: for a map given none it now sends nothing. With a
+  callback it is a request of the application's own and is sent whatever
+  the map's `events`, as before, and so is `pushToLiveViewTarget`; both are
+  still dropped quietly when they cannot be delivered.
+
 ## [0.3.0] - 2026-11-29
 
 Markers, popups, the control components, `custom_layer` and the map's own

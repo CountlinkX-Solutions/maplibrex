@@ -30,6 +30,7 @@ defmodule MaplibreX.Components.Marker do
         map_id="my-map"
         lng_lat={@marker_position}
         draggable
+        events={["marker:drag_end"]}
       />
 
       def handle_event("marker:drag_end", %{"markerId" => id, "lngLat" => lngLat}, socket) do
@@ -39,6 +40,12 @@ defmodule MaplibreX.Components.Marker do
 
   use Phoenix.Component
   alias MaplibreX.Components.Events
+
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(marker:clicked marker:drag_start marker:dragging marker:drag_end)
+
+  @doc false
+  def __events__, do: @events
 
   @doc """
   Renders a marker on the map.
@@ -67,9 +74,7 @@ defmodule MaplibreX.Components.Marker do
     in `popup_html`) as it opens, MapLibre's `focusAfterOpen`. Defaults to
     `true`; `false` leaves the focus where it is. A change rebuilds the
     popup, open if it was
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["marker:drag_end"]`. Optional: without it, every event listed under Events
-    is pushed
+  * `events` - #{Events.doc(@events)}
 
   ## Events
 
@@ -115,7 +120,7 @@ defmodule MaplibreX.Components.Marker do
   attr :popup_text, :string, default: nil
   attr :popup_html, :string, default: nil
   attr :popup_focus_after_open, :boolean, default: true
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def marker(assigns) do
     # A popup only for text or HTML that is given and not empty (#36)
@@ -143,7 +148,7 @@ defmodule MaplibreX.Components.Marker do
       |> maybe_put(:offset, assigns.offset)
       |> maybe_put(:popup, popup_config)
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
+    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
 
     ~H"""
     <div

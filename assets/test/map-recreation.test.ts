@@ -15,9 +15,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import { type FakeMap, Marker, Popup } from './mocks/maplibre-gl';
-import { type LiveViewHarness, renderLiveView, resetEnvironment } from './helpers';
+import { type LiveViewHarness, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
-const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+// A data-config, as its component renders it with `events={:all}` (see withEvents).
+const attr = (config: Record<string, unknown>) => JSON.stringify(withEvents(config)).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
 /** What `<.map id="m" ...>` renders (lib/maplibrex/components/map.ex), as a `tag` element. */
 function mapElement(tag = 'div'): string {

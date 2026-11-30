@@ -58,7 +58,9 @@ defmodule MaplibreX.Components.Terrain do
 
   ## Events
 
-  The terrain component can emit the following events to LiveView:
+  The terrain component pushes only the events its `events` attribute names, none
+  without it. With `events={["terrain:enabled", "terrain:disabled"]}`,
+  the LiveView handles them like this:
 
       def handle_event("terrain:enabled", %{"exaggeration" => exag}, socket) do
         IO.inspect(exag, label: "Terrain enabled with exaggeration")
@@ -84,6 +86,12 @@ defmodule MaplibreX.Components.Terrain do
   use Phoenix.Component
   alias MaplibreX.Components.Events
 
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(terrain:enabled terrain:disabled terrain:error)
+
+  @doc false
+  def __events__, do: @events
+
   @doc """
   Renders a terrain component.
 
@@ -96,9 +104,7 @@ defmodule MaplibreX.Components.Terrain do
     - 1.0 = realistic terrain
     - >1.0 = more dramatic/exaggerated terrain
     - <1.0 = flattened terrain
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["terrain:enabled"]`. Optional: without it, every event listed under Events
-    is pushed
+  * `events` - #{Events.doc(@events)}
 
   ## Events
 
@@ -127,7 +133,7 @@ defmodule MaplibreX.Components.Terrain do
   attr :map_id, :string, required: true
   attr :source_id, :string, required: true
   attr :exaggeration, :float, default: 1.0
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def terrain(assigns) do
     # Validate exaggeration range
@@ -142,7 +148,7 @@ defmodule MaplibreX.Components.Terrain do
       exaggeration: assigns.exaggeration
     }
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
+    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
 
     ~H"""
     <div

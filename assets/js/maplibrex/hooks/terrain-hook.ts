@@ -14,7 +14,7 @@
  *
  * Events pushed to the server
  * (through `push`, core/push.ts: only those the component's `events` list
- * names, when it has one):
+ * names, or all with `"all"`):
  * - `terrain:enabled`, with `source_id` and `exaggeration`, once, the first
  *   time the terrain is on (not again when a style change or an update sets it
  *   again);

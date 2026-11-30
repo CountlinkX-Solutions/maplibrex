@@ -21,7 +21,7 @@
  * `enabled` as it was keeps the state the user chose.
  *
  * Events pushed to the server (through `push`, core/push.ts: only those the
- * component's `events` list names, when it has one):
+ * component's `events` list names, or all with `"all"`):
  * - `terrain_control:toggled`, with `enabled`, `source_id` and
  *   `exaggeration`, for a click, once the terrain is on or off as the click
  *   asked. A click MapLibre refuses pushes no `toggled`; a change the server

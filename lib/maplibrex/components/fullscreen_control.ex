@@ -54,6 +54,12 @@ defmodule MaplibreX.Components.FullscreenControl do
 
   @valid_positions ~w(top-left top-right bottom-left bottom-right)
 
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(fullscreen:entered fullscreen:exited)
+
+  @doc false
+  def __events__, do: @events
+
   @doc """
   Renders a fullscreen control on the map.
 
@@ -73,9 +79,7 @@ defmodule MaplibreX.Components.FullscreenControl do
     control with a new one, in the same place. A page in fullscreen through
     the control it replaces stays in fullscreen, and leaving it pushes no
     `fullscreen:exited`
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["fullscreen:entered"]`. Optional: without it, every event listed under Events
-    is pushed. A new list applies to the next event
+  * `events` - #{Events.doc(@events)}
 
   The control appears once its map is on the page, whether the map is
   rendered before or after it, and comes back on a map rendered again with
@@ -107,7 +111,7 @@ defmodule MaplibreX.Components.FullscreenControl do
   attr :position, :string, default: "top-right"
   attr :container_id, :string, default: nil
   attr :rest, :global
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def fullscreen_control(assigns) do
     # Validate position
@@ -124,7 +128,7 @@ defmodule MaplibreX.Components.FullscreenControl do
       containerSelector: assigns.container_id
     }
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
+    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
 
     ~H"""
     <div

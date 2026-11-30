@@ -32,7 +32,7 @@
  *   is the location dot, so `false` hid the dot.
  *
  * Events pushed to the server (through `push`, core/push.ts: only those the
- * component's `events` list names, when it has one), all from the control's
+ * component's `events` list names, or all with `"all"`), all from the control's
  * own events:
  * - `geolocate:location_found`, with `coords`, for every position MapLibre
  *   locates (`geolocate`);

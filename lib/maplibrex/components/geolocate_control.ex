@@ -47,7 +47,9 @@ defmodule MaplibreX.Components.GeolocateControl do
 
   ## Events
 
-  The geolocate control emits the following events to LiveView:
+  The geolocate control pushes only the events its `events` attribute names, none
+  without it. With `events={["geolocate:location_found", "geolocate:location_error", "geolocate:tracking_started", "geolocate:tracking_stopped", "geolocate:user_location_updated"]}`,
+  the LiveView handles them like this:
 
       def handle_event("geolocate:location_found", %{"coords" => coords}, socket) do
         # coords = %{"latitude" => lat, "longitude" => lng, "accuracy" => meters, ...}
@@ -87,6 +89,12 @@ defmodule MaplibreX.Components.GeolocateControl do
   alias MaplibreX.Components.Events
 
   @valid_positions ~w(top-left top-right bottom-left bottom-right)
+
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(geolocate:location_found geolocate:location_error geolocate:tracking_started geolocate:tracking_stopped geolocate:user_location_updated)
+
+  @doc false
+  def __events__, do: @events
 
   @doc """
   Renders a geolocate control component.
@@ -131,9 +139,7 @@ defmodule MaplibreX.Components.GeolocateControl do
     accuracy and keeps the 6 second timeout. A new value applies to the
     next position request: a control already tracking the user keeps the
     options it started with until it starts again
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["geolocate:location_found"]`. Optional: without it, every event listed under Events
-    is pushed. A new list applies to the next event
+  * `events` - #{Events.doc(@events)}
 
   The control appears once its map is on the page, whether the map is
   rendered before or after it, and comes back on a map rendered again with
@@ -166,7 +172,7 @@ defmodule MaplibreX.Components.GeolocateControl do
   attr :show_user_location, :boolean, default: true
   attr :fit_bounds_options, :map, default: nil
   attr :position_options, :map, default: nil
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def geolocate_control(assigns) do
     # Validate position
@@ -189,7 +195,7 @@ defmodule MaplibreX.Components.GeolocateControl do
       |> put_options(:fitBoundsOptions, assigns.fit_bounds_options)
       |> put_options(:positionOptions, assigns.position_options)
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
+    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
 
     ~H"""
     <div

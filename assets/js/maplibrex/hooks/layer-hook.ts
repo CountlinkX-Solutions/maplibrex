@@ -16,7 +16,7 @@
  *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
- * names, when it has one):
+ * names, or all with `"all"`):
  * - `layer:added`, once, the first time the layer is on the map (not again
  *   when a style change puts it back);
  * - `layer:removed`, from `destroyed()`, if `layer:added` was pushed;

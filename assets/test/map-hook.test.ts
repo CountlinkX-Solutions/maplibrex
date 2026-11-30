@@ -20,7 +20,7 @@ import { MapManager } from '../js/maplibrex/core/map-manager';
 import { isDebug } from '../js/maplibrex/core/logger';
 import { CircleLayerHook, MapHook } from '../js/maplibrex/hooks';
 import { type FakeMap, INTERACTION_HANDLERS, type StyleSpec } from './mocks/maplibre-gl';
-import { type MountOptions, type MountedHook, mountHook, renderLiveView, resetEnvironment } from './helpers';
+import { type MountOptions, type MountedHook, mountHook, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
 const STYLE: StyleSpec = {
   version: 8,
@@ -807,7 +807,8 @@ describe('MapHook applies a camera the LiveView sets (#49)', () => {
 });
 
 describe('MapHook in a LiveView that keeps map:moved in its assigns, as the README shows (#49)', () => {
-  const attr = (value: unknown) => JSON.stringify(value).replace(/"/g, '&quot;');
+  // A data-config, as its component renders it with `events={:all}` (see withEvents).
+  const attr = (config: Record<string, unknown>) => JSON.stringify(withEvents(config)).replace(/"/g, '&quot;');
   const mapElement = (config: Record<string, unknown>) =>
     `<div id="map" phx-hook="MapHook" phx-update="ignore" data-config="${attr(config)}"></div>`;
   const readme = (event: string, payload: any) => (event === 'map:moved' ? mapElement(readmeAnswer(payload)) : undefined);

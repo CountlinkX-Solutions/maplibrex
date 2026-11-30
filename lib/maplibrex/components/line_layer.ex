@@ -69,7 +69,9 @@ defmodule MaplibreX.Components.LineLayer do
 
   ## Events
 
-  The line layer can emit the following events to LiveView:
+  The line layer pushes only the events its `events` attribute names, none
+  without it. With `events={["layer:feature_clicked", "layer:feature_mouseenter", "layer:feature_mouseleave"]}`,
+  the LiveView handles them like this:
 
       def handle_event("layer:feature_clicked", %{"layer_id" => id, "feature" => feature}, socket) do
         IO.inspect(feature, label: "Clicked road")
@@ -90,6 +92,12 @@ defmodule MaplibreX.Components.LineLayer do
   use Phoenix.Component
   alias MaplibreX.Components.Events
 
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:added layer:removed)
+
+  @doc false
+  def __events__, do: @events
+
   @doc """
   Renders a line layer component.
 
@@ -105,9 +113,7 @@ defmodule MaplibreX.Components.LineLayer do
   * `min_zoom` - Minimum zoom level for layer visibility
   * `max_zoom` - Maximum zoom level for layer visibility
   * `before_id` - ID of layer to insert this layer before
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["layer:feature_clicked"]`. Optional: without it, every event listed under Events
-    is pushed
+  * `events` - #{Events.doc(@events)}
 
   ## Events
 
@@ -130,7 +136,7 @@ defmodule MaplibreX.Components.LineLayer do
   attr :min_zoom, :integer, default: nil
   attr :max_zoom, :integer, default: nil
   attr :before_id, :string, default: nil
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def line_layer(assigns) do
     # Build configuration
@@ -150,7 +156,7 @@ defmodule MaplibreX.Components.LineLayer do
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
       |> Map.new()
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
+    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
 
     ~H"""
     <div
