@@ -319,6 +319,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again, which every style change does, diffed in or rebuilt; and sources
   and layers the application adds go with a style change. Its code samples
   run in the test suite, and its signatures are checked against the API.
+- The README's installation section names the keys `MapHooks` adds to an
+  application's `hooks` (`MapHook`, `MarkerHook` and the others), and says
+  what happens when the application has a hook of its own under one of
+  them ([#110]): one of the two is dropped, silently, by whichever spread
+  comes last. With `...MapHooks` last the components keep working; with
+  the application's hooks last, `<.map>` mounts the application's
+  `MapHook` and no map appears. A test checks the list against the keys of
+  `MapHooks`, so it follows a hook added or renamed.
 
 ## [0.3.0] - 2026-11-29
 
@@ -1639,6 +1647,7 @@ First public release.
 [#102]: https://github.com/CountlinkX-Solutions/maplibrex/issues/102
 [#108]: https://github.com/CountlinkX-Solutions/maplibrex/issues/108
 [#109]: https://github.com/CountlinkX-Solutions/maplibrex/issues/109
+[#110]: https://github.com/CountlinkX-Solutions/maplibrex/issues/110
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1

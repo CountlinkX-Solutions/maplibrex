@@ -121,6 +121,29 @@ const liveSocket = new LiveSocket("/live", Socket, {
 })
 ```
 
+`MapHooks` adds these keys to `hooks`, one for each hook a component names
+in its `phx-hook` attribute:
+
+`AttributionControlHook`, `BackgroundLayerHook`, `CircleLayerHook`,
+`ControlButtonHook`, `ControlGroupHook`, `ControlHook`, `CustomLayerHook`,
+`DeckGlLayerHook`, `FillExtrusionLayerHook`, `FillLayerHook`,
+`FlowLayerHook`, `FullscreenControlHook`, `GeoJSONLayerHook`,
+`GeolocateControlHook`, `HeatmapLayerHook`, `HillshadeLayerHook`,
+`ImageSourceHook`, `LineLayerHook`, `MapHook`, `MarkerHook`,
+`NavigationControlHook`, `PopupHook`, `RasterDEMSourceHook`,
+`RasterLayerHook`, `RasterTileSourceHook`, `ScaleControlHook`, `SkyHook`,
+`SymbolLayerHook`, `TerrainControlHook`, `TerrainHook`,
+`VectorTileSourceHook`, `VideoSourceHook`, `ZoomRangeHook`.
+
+If your application has a hook of its own under one of these names, a
+`MapHook` that wrapped a map before you adopted MaplibreX say, the two
+collide: `hooks` holds one hook per name, the spread that comes last wins,
+and nothing is logged. With `...MapHooks` last, as above, the components
+keep working and your hook of that name no longer runs: rename it, and the
+`phx-hook` attributes that name it. With your hooks last, the component
+that names that hook mounts yours instead: for `MapHook`, no map appears,
+and the components on that map wait for it.
+
 The bare `"maplibrex"` import resolves through `NODE_PATH`, which the generated
 esbuild profile points at `deps/`, the same way Phoenix resolves `phoenix` and
 `phoenix_live_view`. The MaplibreX bundle found there imports `maplibre-gl`,
