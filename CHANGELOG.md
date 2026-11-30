@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
 Components push only the events they are given, `<.sky>` draws MapLibre's
 sky, and `<.deckgl_layer>` works on maplibre-gl 6 as well as 5, through
 deck.gl 9.4's `@deck.gl/maplibre`. `<.flow_layer>` is new: particles that
@@ -1735,7 +1737,8 @@ First public release.
 [#109]: https://github.com/CountlinkX-Solutions/maplibrex/issues/109
 [#110]: https://github.com/CountlinkX-Solutions/maplibrex/issues/110
 [#111]: https://github.com/CountlinkX-Solutions/maplibrex/issues/111
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.1.1...v0.2.0
