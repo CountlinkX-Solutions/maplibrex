@@ -558,6 +558,65 @@ describe('FakeMap custom layers', () => {
     expect(drawn).toEqual(['under', 'top']);
   });
 
+  it('renderFrame() runs every prerender before any render, with MapLibre’s options for the projection drawn', () => {
+    const map = new FakeMap();
+    const passes: string[] = [];
+    const seen: any[] = [];
+    const layer = (id: string) => ({
+      id,
+      type: 'custom',
+      prerender: (gl: unknown, options: unknown) => {
+        expect(gl).toBe(map.gl);
+        seen.push(options);
+        passes.push(`prerender ${id}`);
+      },
+      render: () => passes.push(`render ${id}`)
+    });
+    map.addLayer(layer('a'));
+    map.addLayer(layer('b'));
+
+    map.renderFrame();
+    map.setProjection({ type: 'globe' });
+    map.renderFrame();
+
+    expect(passes.slice(0, 4)).toEqual(['prerender a', 'prerender b', 'render a', 'render b']);
+    expect(seen[0].shaderData).toMatchObject({ variantName: 'mercator', define: '' });
+    expect(seen[0].shaderData.vertexShaderPrelude).toContain('vec4 projectTile(vec2 p)');
+    expect(seen[2].shaderData).toMatchObject({ variantName: 'globe', define: '#define GLOBE' });
+    expect(seen[2].shaderData.vertexShaderPrelude).toContain('uniform highp float u_projection_transition;');
+    expect(seen[2].defaultProjectionData).toMatchObject({ tileMercatorCoords: [0, 0, 1, 1], projectionTransition: 1 });
+  });
+
+  it('renderFrame() gives a mainMatrix that changes with the camera', () => {
+    const map = new FakeMap();
+    const matrices: number[][] = [];
+    map.addLayer({ id: 'c', type: 'custom', render: (_gl: unknown, o: any) => matrices.push(Array.from(o.defaultProjectionData.mainMatrix)) });
+
+    map.renderFrame();
+    map.renderFrame();
+    map.zoom += 1;
+    map.renderFrame();
+
+    expect(matrices[1]).toEqual(matrices[0]);
+    expect(matrices[2]).not.toEqual(matrices[1]);
+  });
+
+  it('getBounds() is the view of a 1024 by 512 viewport around the centre, unwrapped across the antimeridian', () => {
+    const map = new FakeMap();
+    map.zoom = 2;
+    map.center = [170, 0];
+
+    const bounds = map.getBounds();
+
+    // 1024 px at zoom 2 (a world of 2048 px) is half the world: 180 degrees.
+    expect(bounds.getWest()).toBeCloseTo(80, 6);
+    expect(bounds.getEast()).toBeCloseTo(260, 6);
+    // 256 px is an eighth of the world: Mercator's y 0.375, 40.98°N.
+    expect(bounds.getNorth()).toBeCloseTo(-bounds.getSouth(), 6);
+    expect(bounds.getNorth()).toBeCloseTo(40.98, 2);
+    expect(map.getPixelRatio()).toBe(1);
+  });
+
   it('redraw() draws a frame at once, as renderFrame() does, and nothing on a removed map', () => {
     const map = new FakeMap();
     const drawn: string[] = [];
@@ -621,6 +680,58 @@ describe('FakeMap custom layers', () => {
       expect(gl.valuesOf(linked)).toEqual({ u_size: 3, u_color: [0.1, 0.2, 0.3] });
       expect(gl.drawsOf(linked)).toBe(1);
       expect(gl.getParameter(gl.CURRENT_PROGRAM)).toBe(linked);
+    });
+
+    it('keeps what textures, framebuffers, vertex arrays and transform feedback hold, and lists each draw', () => {
+      const gl = new FakeMap().gl;
+      const linked = program(gl, 'in vec4 a_state; out vec4 v_state; void main() {}');
+      gl.transformFeedbackVaryings(linked, ['v_state'], gl.INTERLEAVED_ATTRIBS);
+      const [source, target] = [gl.createBuffer()!, gl.createBuffer()!];
+      gl.bindBuffer(gl.ARRAY_BUFFER, source);
+      gl.bufferData(gl.ARRAY_BUFFER, 64, gl.DYNAMIC_COPY);
+      const array = gl.createVertexArray()!;
+      gl.bindVertexArray(array);
+      gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+      const texture = gl.createTexture()!;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 2, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(8));
+      const framebuffer = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      const feedback = gl.createTransformFeedback()!;
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, feedback);
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, target);
+      gl.useProgram(linked);
+      gl.enable(gl.RASTERIZER_DISCARD);
+      gl.beginTransformFeedback(gl.POINTS);
+      gl.drawArrays(gl.POINTS, 0, 4);
+      gl.endTransformFeedback();
+      gl.bindBuffer(gl.COPY_READ_BUFFER, source);
+      gl.bindBuffer(gl.COPY_WRITE_BUFFER, target);
+      gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, 32);
+
+      expect(linked.varyings).toEqual(['v_state']);
+      expect(linked.attributes).toEqual(['a_state']);
+      expect(source.size).toBe(64);
+      expect(array.attributes.get(0)).toBe(source);
+      expect(texture).toMatchObject({ width: 2, height: 1, uploads: 1 });
+      expect(texture.parameters[gl.TEXTURE_WRAP_S]).toBe(gl.REPEAT);
+      expect(framebuffer.color).toBe(texture);
+      expect(gl.draws).toEqual([
+        { program: linked, mode: gl.POINTS, count: 4, framebuffer, vertexArray: array, texture, feedback: target, discarded: true }
+      ]);
+      expect(gl.copies).toEqual([{ from: source, to: target, size: 32 }]);
+      expect(gl.bindings()).toMatchObject({ framebuffer, vertexArray: array, transformFeedback: feedback, rasterizerDiscard: true });
+    });
+
+    it('webgl1() takes WebGL 2’s functions away', () => {
+      const gl = new FakeMap().gl.webgl1();
+
+      expect(typeof (gl as any).createTransformFeedback).toBe('undefined');
+      expect(typeof (gl as any).createVertexArray).toBe('undefined');
+      expect(typeof gl.createProgram).toBe('function');
     });
 
     it('marks what is deleted, and does nothing once the context is lost, though it lists every call', () => {
