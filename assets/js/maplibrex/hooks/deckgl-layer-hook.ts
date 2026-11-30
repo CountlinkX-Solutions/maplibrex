@@ -1,15 +1,27 @@
 /**
  * LiveView hook for deck.gl layers
- * 
- * Manages the lifecycle of deck.gl layers inside LiveView,
- * keeping server and client updates in sync.
- * 
- * Uses lazy loading to only load deck.gl when needed, reducing initial bundle size.
+ *
+ * Every `<.deckgl_layer>` on a map draws through the map's one deck.gl
+ * overlay (utils/deckgl-manager.ts): the component puts its layer in once
+ * deck.gl has loaded and its map is there, replaces it when it is updated,
+ * and takes it out when it goes. A picked object of its layer is pushed by
+ * the component, as its `events` ask, through the layer's own picking
+ * callbacks.
+ *
+ * It follows the map registered under its map id (`followMap`): the layer
+ * waits for a map rendered after it, and moves to a map rendered again under
+ * that id (#11).
+ *
+ * deck.gl is imported on first use (utils/deckgl-lazy-loader.ts), which
+ * keeps it out of the main bundle.
  */
 
+import type { PickingInfo } from '@deck.gl/core';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { LiveViewHook } from '../types';
-import { MapManager } from '../core/map-manager';
-import { DeckGLLayerManager } from '../utils/deckgl-manager';
+import { followMap } from '../core/map-manager';
+import { removeDeckLayer, setDeckLayer } from '../utils/deckgl-manager';
+import { createDeckLayer, type PickingCallbacks } from '../utils/deckgl-layer-factory';
 import type { DeckGLLayerConfig } from '../types/deckgl';
 import { loadDeckGL } from '../utils/deckgl-lazy-loader';
 
@@ -18,92 +30,162 @@ import { push } from '../core/push';
 
 interface DeckGlLayerHookState {
   config: DeckGLLayerConfig;
-  deckglManager: DeckGLLayerManager | null;
+  /** The layer's picking callbacks, which push this component's events. */
+  callbacks: PickingCallbacks;
+  /** The map the layer follows, once it is there. */
+  map?: MapLibreMap;
+  /** Whether `deckgl:layer_loaded` went out: once, the first time the layer is on a map. */
+  loaded: boolean;
+  stopFollowing: () => void;
 }
 
 export const DeckGlLayerHook: LiveViewHook = {
   async mounted(this: any) {
     const el = this.el as HTMLElement;
-    
+
+    let state: DeckGlLayerHookState;
     try {
       const configStr = el.dataset.config;
       if (!configStr) {
         console.error('[MaplibreX] No config for DeckGL layer');
         return;
       }
-      
+
       const config: DeckGLLayerConfig = JSON.parse(configStr);
-      const map = MapManager.get(config.mapId);
-      
-      if (!map) {
-        console.error(`[MaplibreX] Map "${config.mapId}" not found for DeckGL layer`);
-        return;
-      }
-      
+      state = { config, callbacks: pickingCallbacks(this), loaded: false, stopFollowing: () => {} };
+      this._maplibrex_deckgl = state;
+
       logger.debug(`[MaplibreX] Mounting DeckGL layer: ${config.id}`);
-      
+
       // Lazy load deck.gl modules (only on first use)
       await loadDeckGL();
-      
-      // Initialize DeckGL manager
-      const deckglManager = new DeckGLLayerManager(map, this);
-      
-      // Add layer
-      deckglManager.addLayer(config);
-      
-      // Store state
-      (this as any)._maplibrex_deckgl = {
-        config,
-        deckglManager
-      };
-      
-      push(this, 'deckgl:layer_loaded', { layerId: config.id });
-      
     } catch (error) {
-      console.error('[MaplibreX] Error mounting DeckGL layer:', error);
-      push(this, 'deckgl:error', { 
-        error: error instanceof Error ? error.message : String(error) 
-      });
+      reportError(this, 'mounting', error);
+      return;
     }
+
+    // Destroyed while deck.gl loaded: nothing to put on the map.
+    if (this._maplibrex_deckgl !== state) return;
+
+    state.stopFollowing = followMap(state.config.mapId, (map) => {
+      state.map = map;
+      place(this, state);
+      return () => {
+        state.map = undefined;
+        removeDeckLayer(map, el);
+      };
+    });
   },
-  
+
   updated(this: any) {
     const el = this.el as HTMLElement;
-    const state: DeckGlLayerHookState | undefined = (this as any)._maplibrex_deckgl;
-    
+    const state: DeckGlLayerHookState | undefined = this._maplibrex_deckgl;
     if (!state) return;
-    
+
     try {
       const configStr = el.dataset.config;
       if (!configStr) return;
-      
-      const newConfig: DeckGLLayerConfig = JSON.parse(configStr);
-      
-      logger.debug(`[MaplibreX] Updating DeckGL layer: ${newConfig.id}`);
-      
-      // Update layer
-      state.deckglManager?.updateLayer(newConfig);
-      state.config = newConfig;
-      
+
+      state.config = JSON.parse(configStr);
+      logger.debug(`[MaplibreX] Updating DeckGL layer: ${state.config.id}`);
     } catch (error) {
-      console.error('[MaplibreX] Error updating DeckGL layer:', error);
-      push(this, 'deckgl:error', { 
-        error: error instanceof Error ? error.message : String(error) 
-      });
+      reportError(this, 'updating', error);
+      return;
     }
+
+    place(this, state);
   },
-  
+
   destroyed(this: any) {
-    const state: DeckGlLayerHookState | undefined = (this as any)._maplibrex_deckgl;
+    const state: DeckGlLayerHookState | undefined = this._maplibrex_deckgl;
     if (!state) return;
-    
+    this._maplibrex_deckgl = undefined;
+
     try {
       logger.debug(`[MaplibreX] Destroying DeckGL layer: ${state.config.id}`);
-      
-      state.deckglManager?.removeLayer(state.config.id);
-      state.deckglManager?.destroy();
+      state.stopFollowing();
     } catch (error) {
       console.error('[MaplibreX] Error destroying DeckGL layer:', error);
     }
   }
 };
+
+/**
+ * Put the layer, built afresh from the config, on the map it follows, in
+ * place of the one it had there. Nothing before the map is there.
+ */
+function place(hook: any, state: DeckGlLayerHookState): void {
+  if (!state.map) return;
+
+  try {
+    setDeckLayer(state.map, hook.el, createDeckLayer(state.config, state.callbacks));
+  } catch (error) {
+    reportError(hook, state.loaded ? 'updating' : 'adding', error);
+    return;
+  }
+
+  if (!state.loaded) {
+    state.loaded = true;
+    push(hook, 'deckgl:layer_loaded', { layerId: state.config.id });
+  }
+}
+
+function reportError(hook: any, doing: string, error: unknown): void {
+  console.error(`[MaplibreX] Error ${doing} DeckGL layer:`, error);
+  push(hook, 'deckgl:error', {
+    error: error instanceof Error ? error.message : String(error)
+  });
+}
+
+/** The layer's picking callbacks: deck.gl calls them for the object it picked in this layer. */
+function pickingCallbacks(hook: any): PickingCallbacks {
+  return {
+    onClick(info: PickingInfo) {
+      if (info.object) {
+        push(hook, 'deckgl:click', {
+          layerId: info.layer?.id,
+          object: info.object,
+          x: info.x,
+          y: info.y,
+          coordinate: info.coordinate
+        });
+      }
+    },
+
+    onHover(info: PickingInfo) {
+      if (info.object) {
+        push(hook, 'deckgl:hover', {
+          layerId: info.layer?.id,
+          object: info.object,
+          x: info.x,
+          y: info.y
+        });
+      }
+    },
+
+    onDragStart(info: PickingInfo) {
+      if (info.object) {
+        push(hook, 'deckgl:drag_start', {
+          layerId: info.layer?.id,
+          object: info.object
+        });
+      }
+    },
+
+    onDrag(info: PickingInfo) {
+      if (info.object) {
+        push(hook, 'deckgl:drag', {
+          layerId: info.layer?.id,
+          object: info.object,
+          coordinate: info.coordinate
+        });
+      }
+    },
+
+    onDragEnd(info: PickingInfo) {
+      push(hook, 'deckgl:drag_end', {
+        layerId: info.layer?.id
+      });
+    }
+  };
+}

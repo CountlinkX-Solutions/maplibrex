@@ -67,3 +67,21 @@ describe('createDeckLayer and before_id (#10)', () => {
     expect(props.beforeId).toBe('waterway-label');
   });
 });
+
+describe('createDeckLayer and the picking callbacks (#11)', () => {
+  // The overlay is shared by every component on the map: deck.gl calls the
+  // callbacks of the layer it picked, which push through that layer's component.
+  it('gives the layer the picking callbacks it is handed', () => {
+    const callbacks = { onClick: () => {}, onHover: () => {}, onDragStart: () => {}, onDrag: () => {}, onDragEnd: () => {} };
+
+    const props = propsOf(createDeckLayer(configFor(), callbacks));
+
+    expect(props).toMatchObject(callbacks);
+  });
+
+  it('gives a layer handed no callbacks none', () => {
+    const props = propsOf(createDeckLayer(configFor()));
+
+    expect(props).not.toHaveProperty('onClick');
+  });
+});

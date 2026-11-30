@@ -5,7 +5,7 @@
  * deck.gl layer instance.
  */
 
-import type { Layer } from '@deck.gl/core';
+import type { Layer, LayerProps } from '@deck.gl/core';
 import type { DeckGLLayerConfig } from '../types/deckgl';
 import { requireDeckGL } from './deckgl-lazy-loader';
 
@@ -49,14 +49,19 @@ function layerConstructor(layerType: string): any {
   return modules[layerType];
 }
 
+/** The callbacks deck.gl calls on the layer whose object it picked. */
+export type PickingCallbacks = Pick<LayerProps, 'onClick' | 'onHover' | 'onDragStart' | 'onDrag' | 'onDragEnd'>;
+
 /**
  * Create a deck.gl layer instance from a configuration object
  * 
  * @param config - Layer configuration
+ * @param callbacks - Picking callbacks for the layer: the overlay is shared
+ *   by every component on the map, so each layer carries its own (#11)
  * @returns The deck.gl layer instance
  * @throws Error if the layer type is not supported
  */
-export function createDeckLayer(config: DeckGLLayerConfig): Layer {
+export function createDeckLayer(config: DeckGLLayerConfig, callbacks: PickingCallbacks = {}): Layer {
   const LayerConstructor = layerConstructor(config.layerType);
 
   if (!LayerConstructor) {
@@ -71,6 +76,7 @@ export function createDeckLayer(config: DeckGLLayerConfig): Layer {
 
   return new LayerConstructor({
     ...processedProps,
+    ...callbacks,
     // The overlay is interleaved: deck.gl draws a layer under the MapLibre
     // layer its `beforeId` prop names, and on top without one (#10).
     ...(config.beforeId ? { beforeId: config.beforeId } : {}),

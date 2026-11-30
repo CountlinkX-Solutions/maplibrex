@@ -84,12 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MapLibre layers drawn after a deck.gl layer, such as the labels above a
   layer given `before_id`, can change size or disappear
   ([visgl/deck.gl#10700](https://github.com/visgl/deck.gl/issues/10700),
-  fixed in maplibre-gl 6.9.1). `MapLibreOverlay` takes one interleaved
-  overlay per map, and each `<.deckgl_layer>` creates its own: a second one
-  on the same map fails with deck.gl's "MapLibreOverlay supports one
-  interleaved overlay per map", logged and pushed as `deckgl:error`. Until
-  0.3.0 a second one took over the first one's deck.gl instance and
-  replaced its layers.
+  fixed in maplibre-gl 6.9.1).
 
   **Migration from 0.3.0.** Replace `@deck.gl/mapbox` with
   `@deck.gl/maplibre`, and bring the other deck.gl packages to 9.4:
@@ -108,6 +103,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `<.deckgl_layer>` follows the map registered under its `map_id`, as the
+  other components do ([#11]): it can come before or after its map, and
+  its layer moves to a `<.map>` removed and rendered again under the same
+  id. Until 0.3.0 it had to come after its map, logged "not found"
+  otherwise, and stayed on the removed map. `deckgl:layer_loaded` still
+  goes out once, the first time the layer is on a map.
+- `deckgl:drag_end` is pushed for a drag that started on an object of the
+  layer, as `deckgl:drag_start` and `deckgl:drag` are, with that layer's
+  id ([#11]). Until 0.3.0 the overlay's own callback pushed it at the end
+  of any drag on the map, without a `layerId` when the drag did not start
+  on one of the layer's objects. Each layer now carries its own picking
+  callbacks, which deck.gl calls for the layer it picked.
 - A layer component attaches its click listener only while it asks for
   `layer:feature_clicked`, and its hover listeners only while it asks for
   one of `layer:feature_clicked`, `layer:feature_mouseenter` and
@@ -133,6 +140,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Several `<.deckgl_layer>` components on one map draw together ([#11]).
+  They share the map's one deck.gl overlay, which the first one creates and
+  the last one to go takes off the map, so a component that replaces
+  another in one patch (behind `:if`, say) leaves the map with its own
+  layer, whether LiveView mounts it before or after it destroys the other.
+  `MapLibreOverlay` allows one interleaved overlay per map, and refuses a
+  second one with "MapLibreOverlay supports one interleaved overlay per
+  map"; until 0.3.0, with `@deck.gl/mapbox`, a second component took over
+  the first one's deck.gl instance and replaced its layers. An update of a
+  component replaces its own layer only, and its removal leaves the others
+  drawn. Layers drawn in the same place, on top of the map or under the
+  same `before_id`, are drawn in the order of their components in the
+  template, the later over the earlier, whatever order they mount in. A
+  picked object is pushed by the component whose layer it is, as that
+  component's `events` ask. A component with the id of a deck.gl layer
+  already on the map gets no layer, and pushes a `deckgl:error` that names
+  the id; the other layer stays.
 - Quick basemap switches no longer make maplibre-gl throw "Length of new
   data is N, which doesn't match current length of 0" from its render loop
   ([#94]). The fault is in maplibre-gl (seen with 5.24.0, with or without

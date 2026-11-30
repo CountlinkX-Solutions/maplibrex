@@ -17,7 +17,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { FakeOverlay } = vi.hoisted(() => {
-  /** deck.gl's MapLibreOverlay: a map control that reports picks through the callbacks it was given. */
+  /** deck.gl's MapLibreOverlay: a map control that keeps the props it is given, its layers among them. */
   class FakeOverlay {
     static last?: FakeOverlay;
     constructor(public props: Record<string, any>) {
@@ -34,16 +34,17 @@ const { FakeOverlay } = vi.hoisted(() => {
   return { FakeOverlay };
 });
 
-// deck.gl itself is not loaded: the overlay is the fake above, and a layer
-// whose props ask for it fails to build.
+// deck.gl itself is not loaded: the overlay is the fake above, a layer keeps
+// the picking callbacks it is given, as deck.gl calls them for the layer it
+// picked, and a layer whose props ask for it fails to build.
 vi.mock('../js/maplibrex/utils/deckgl-lazy-loader', () => ({
   loadDeckGL: async () => ({}),
   requireDeckGL: () => ({ maplibre: { MapLibreOverlay: FakeOverlay } })
 }));
 vi.mock('../js/maplibrex/utils/deckgl-layer-factory', () => ({
-  createDeckLayer: (config: { id: string; props?: { fail?: boolean } }) => {
+  createDeckLayer: (config: { id: string; props?: { fail?: boolean } }, callbacks: Record<string, unknown> = {}) => {
     if (config.props?.fail) throw new Error('Unknown layer type');
-    return { id: config.id };
+    return { id: config.id, props: { id: config.id, ...callbacks } };
   }
 }));
 
@@ -305,12 +306,12 @@ function deckglScenario(): Scenario {
       const config = { id: 'arcs', mapId: 'map', layerType: 'ScatterplotLayer', data: [], props: {}, ...extra };
       const m = mountHook(DeckGlLayerHook, config, '', options);
       await flush(); // mounted() waits for deck.gl to load
-      const overlay = FakeOverlay.last!;
-      overlay.props.onClick(info);
-      overlay.props.onHover(info);
-      overlay.props.onDragStart(info);
-      overlay.props.onDrag(info);
-      overlay.props.onDragEnd(info);
+      const layer = FakeOverlay.last!.props.layers[0];
+      layer.props.onClick(info);
+      layer.props.onHover(info);
+      layer.props.onDragStart(info);
+      layer.props.onDrag(info);
+      layer.props.onDragEnd(info);
       m.update({ ...config, props: { fail: true } });
       m.destroy();
       return m;
