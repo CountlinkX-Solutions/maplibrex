@@ -720,7 +720,7 @@ describe('FakeMap custom layers', () => {
       expect(texture.parameters[gl.TEXTURE_WRAP_S]).toBe(gl.REPEAT);
       expect(framebuffer.color).toBe(texture);
       expect(gl.draws).toEqual([
-        { program: linked, mode: gl.POINTS, count: 4, framebuffer, vertexArray: array, texture, feedback: target, discarded: true }
+        { program: linked, mode: gl.POINTS, count: 4, framebuffer, vertexArray: array, texture, feedback: target, discarded: true, depthTest: false }
       ]);
       expect(gl.copies).toEqual([{ from: source, to: target, size: 32 }]);
       expect(gl.bindings()).toMatchObject({ framebuffer, vertexArray: array, transformFeedback: feedback, rasterizerDiscard: true });

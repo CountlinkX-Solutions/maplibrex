@@ -294,6 +294,17 @@ describe('a FlowRenderer on a map', () => {
     expect(frame(map, 16).filter(isUpdate)).toHaveLength(1);
   });
 
+  it('lays its trails on the map in MapLibre’s depth state, so that an opaque layer above it hides them', () => {
+    const renderer = new FlowRenderer('wind', SETTINGS);
+    const map = mapWith(renderer);
+    renderer.setField(FIELD);
+
+    const draws = frame(map, 0);
+
+    expect(draws.find(has('u_opacity'))!.depthTest).toBe(true);
+    expect(draws.filter((draw) => draw.framebuffer !== null).every((draw) => !draw.depthTest)).toBe(true);
+  });
+
   it('leaves none of its framebuffers, vertex arrays or transform feedback bound, nor the rasterizer off', () => {
     const renderer = new FlowRenderer('wind', SETTINGS);
     const map = mapWith(renderer);

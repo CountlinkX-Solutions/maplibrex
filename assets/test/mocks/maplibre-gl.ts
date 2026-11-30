@@ -1007,9 +1007,10 @@ export class FakeMap extends Emitter {
    * Test-only: draw one frame of the custom layers, as MapLibre's painter
    * does: the offscreen pass first, each one's `prerender(gl, options)` if it
    * has one, then each one's `render(gl, options)`, in the layer order, with
-   * the map's WebGL context, skipping a layer hidden at the map's zoom
-   * (`StyleLayer.isHidden`: below its `minzoom`, or at or above its
-   * `maxzoom`). `options` are those MapLibre 5 and 6 pass (`drawCustom`):
+   * the map's WebGL context and, for `render`, the depth test on, as
+   * MapLibre sets it for a custom layer; skipping a layer hidden at the
+   * map's zoom (`StyleLayer.isHidden`: below its `minzoom`, or at or above
+   * its `maxzoom`). `options` are those MapLibre 5 and 6 pass (`drawCustom`):
    * `shaderData` for the projection drawn (see `customLayerOptions`) and
    * `defaultProjectionData`, whose `mainMatrix` the mock fills from the
    * camera, so that a camera change changes it.
@@ -1035,7 +1036,12 @@ export class FakeMap extends Emitter {
       .filter((layer) => layer?.type === 'custom')
       .filter((layer) => !((layer.minzoom && this.zoom < layer.minzoom) || (layer.maxzoom && this.zoom >= layer.maxzoom)));
     for (const layer of drawn) layer.implementation.prerender?.(this.gl, options);
-    for (const layer of drawn) layer.implementation.render(this.gl, options);
+    for (const layer of drawn) {
+      // MapLibre's depth mode for a custom layer (`getDepthModeForSublayer`, read-only): layers above it,
+      // drawn first in the opaque pass, hide what it draws under them.
+      this.gl.enable(this.gl.DEPTH_TEST);
+      layer.implementation.render(this.gl, options);
+    }
   }
 
   /**

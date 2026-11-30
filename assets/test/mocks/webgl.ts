@@ -20,7 +20,8 @@
  * - every draw is listed in `draws`, with the program, the framebuffer
  *   drawn into (null for the map's own), the vertex array, the texture on
  *   unit 0, whether transform feedback was active and into which buffer,
- *   and whether the rasterizer discarded the result;
+ *   whether the rasterizer discarded the result, and whether the depth test
+ *   was on;
  * - deleted objects are marked (`isDeleted`), not freed; `live*()` list the
  *   ones not deleted;
  * - once the context is lost (`loseContext()`; MapLibre's `Map.remove()`
@@ -130,6 +131,8 @@ export interface FakeDraw {
   feedback: FakeBuffer | null;
   /** RASTERIZER_DISCARD was on: the draw wrote no pixel. */
   discarded: boolean;
+  /** DEPTH_TEST was on: the map's depth buffer could hide what the draw wrote. */
+  depthTest: boolean;
 }
 
 interface FakeUniformLocation {
@@ -667,7 +670,8 @@ export class FakeWebGL {
       vertexArray: this.vertexArray,
       texture: this.units.get(0) ?? null,
       feedback: this.feedbackActive ? this.feedbackBuffer : null,
-      discarded: this.enabled.has(this.RASTERIZER_DISCARD)
+      discarded: this.enabled.has(this.RASTERIZER_DISCARD),
+      depthTest: this.enabled.has(this.DEPTH_TEST)
     });
   }
 }
