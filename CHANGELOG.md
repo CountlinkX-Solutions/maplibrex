@@ -7,10 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Components push only the events they are given, `<.sky>` draws MapLibre's
+sky, and `<.deckgl_layer>` works on maplibre-gl 6 as well as 5, through
+deck.gl 9.4's `@deck.gl/maplibre`. `<.flow_layer>` is new: particles that
+travel along a vector field, such as wind or ocean currents.
+`<.geojson_layer>` takes a URL as its data, and `promote_id`; the
+JavaScript API has a guide of its own, and a new export, `followMap`. An
+application written for 0.3.0 needs changes: **Upgrading from 0.3.0** lists
+them, the likeliest first, and each item under **Breaking**, in the same
+order, has the details and its migration.
+
+### Upgrading from 0.3.0
+
+1. Give each component the `events` your LiveView handles ([#45]). Without
+   `events` a component pushes nothing, so `handle_event/3` clauses written
+   for 0.3.0 are no longer called: `<.map id="map" events={["map:moved"]} />`.
+   `events={:all}` keeps a component as it was in 0.3.0, and a catch-all
+   `handle_event/3` clause is no longer needed.
+2. A layer that asks for no `layer:feature_*` event shows no pointer cursor
+   over its features ([#45]): give a layer whose features are clicked the
+   feature event you handle, `events={["layer:feature_clicked"]}`.
+3. With `<.deckgl_layer>`, replace `@deck.gl/mapbox` with
+   `@deck.gl/maplibre` and bring the deck.gl packages to 9.4 ([#11]), or an
+   esbuild build that bundles deck.gl stops. deck.gl then works on
+   maplibre-gl 6 too, from 6.9.1.
+4. Give `<.sky>` MapLibre's sky properties (`sky_color` for
+   `atmosphere_color`, say), and handle `sky:enabled` and `sky:disabled`
+   where you handled `sky:added` and `sky:removed` ([#14]). The old
+   attributes are ignored, without a warning through
+   `import MaplibreX.Components`.
+5. Draw a `<.custom_layer>` that used a `preset` with `<.flow_layer>` and a
+   vector field instead ([#87]): `preset`, or a missing shader, raises.
+6. Expect `deckgl:drag_end` only for a drag that started on one of the
+   layer's objects, as `deckgl:drag_start` is ([#11]).
+7. Read the data of `<.geojson_layer>` and `<.deckgl_layer>` from
+   `data-geojson` and `data-records`, not `data-config`, in tests or code
+   that read the rendered markup ([#47]).
+8. Expect an `ArgumentError`, not a `Jason.DecodeError`, for a
+   `<.geojson_layer>` `data` string that is not JSON, unless it starts with
+   `{` ([#102]).
+9. Call `requireMap` where a missing map should be logged: `MapManager.get`
+   and `useMap` no longer warn ([#109]).
+
 ### Breaking
 
 - A component pushes to the LiveView only the events its `events`
-  attribute names, and none without it ([#45]). Until 0.3.0 a component
+  attribute names, and none without it ([#45]). In 0.3.0 a component
   given no `events` pushed every event it emitted, and a LiveView with no
   `handle_event/3` clause for one of them crashed on it: a plain `<.map>`
   did on `map:loaded`. Now a LiveView needs a clause only for the events it
@@ -25,8 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `:any`. A new value applies from the next event on, without recreating the
   map or the component. It applies to every component that pushes events:
   `map`, `marker`, `popup`, `geolocate_control`, `fullscreen_control`,
-  `terrain_control`, `terrain`, `sky`, `deckgl_layer`, `geojson_layer`, the
-  layer components and the source components.
+  `terrain_control`, `terrain`, `sky`, `deckgl_layer`, `geojson_layer`,
+  `flow_layer`, the layer components and the source components.
 
   **Migration from 0.3.0.** Give each component the events your LiveView
   handles: `<.map id="map" events={["map:moved", "map:clicked"]} />`.
@@ -36,53 +78,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lets a misspelt `handle_event/3` clause show. Markup written by hand for a
   hook, without the component, pushes nothing unless its `data-config` has
   an `events` key: `"all"`, or a list of names.
-- `<.sky>` sets MapLibre's sky, and takes MapLibre's sky properties as its
-  attributes ([#14]). Until 0.3.0 it drew no sky on any supported
-  maplibre-gl version: its hook added a layer of type `"sky"` with Mapbox
-  GL sky paint properties, and MapLibre has no such layer type. Its sky is
-  a property of the style, which the component now sets with
-  `map.setSky()`. The attributes are the properties of MapLibre's sky
-  specification, in snake_case: `sky_color`, `horizon_color` and
-  `fog_color` take a color string, `fog_ground_blend`, `horizon_fog_blend`,
-  `sky_horizon_blend` and `atmosphere_blend` a number from 0 to 1, and each
-  takes a MapLibre expression as a list, such as
-  `["interpolate", ["linear"], ["zoom"], 0, 1, 12, 0]`. An attribute not
-  given, or `nil`, has MapLibre's default; any other value raises an
-  `ArgumentError`. The Mapbox attributes `type`, `atmosphere_sun`,
-  `atmosphere_sun_intensity`, `atmosphere_color`, `atmosphere_halo_color`,
-  `gradient_center`, `gradient_radius` and `gradient` are removed, with no
-  deprecation, as they never drew anything. The events are named as the
-  terrain component's: `sky:enabled`, once, the first time the component
-  sets its sky, and `sky:disabled`, when it is removed and takes its sky
-  off, both with no payload keys; `sky:added` and `sky:removed` are gone,
-  and an `events` list that names them raises. Like `terrain`, the sky can
-  come before or after its map, follows its attributes in place, comes back
-  after a map style change and on a map rendered again under its id, and
-  goes with the component, which leaves the map with no sky. MapLibre draws
-  the sky above the horizon only: on a flat map it shows from a pitch of
-  about 69 degrees, past MapLibre's default maximum pitch of 60, so the map
-  needs a `max_pitch` too.
+- A layer shows the pointer cursor over its features only while it asks for
+  a feature event, one of `layer:feature_clicked`,
+  `layer:feature_mouseenter` and `layer:feature_mouseleave` ([#45]). This
+  applies to `geojson_layer` and to the layer components that push feature
+  events: `circle_layer`, `line_layer`, `fill_layer`, `symbol_layer` and
+  `fill_extrusion_layer`. In 0.3.0 they showed it whatever their `events`.
+  The hover listeners that set it now attach only for a feature event (see
+  **Changed**), so a layer that asks for none, whose features do nothing
+  when clicked, shows the map's own cursor over them.
 
-  **Migration from 0.3.0.** Replace the attributes with MapLibre's:
-  `<.sky map_id="map" type="atmosphere" atmosphere_color="#87ceeb" />`
-  becomes `<.sky map_id="map" sky_color="#87ceeb" />`, and
-  `handle_event/3` clauses for `sky:added` and `sky:removed` become clauses
-  for `sky:enabled` and `sky:disabled`.
+  **Migration from 0.3.0.** A layer whose features the user clicks asks for
+  the event its LiveView handles, which brings the pointer back:
+  `<.circle_layer id="stops" map_id="map" source_id="stops" events={["layer:feature_clicked"]} />`.
 - `<.deckgl_layer>` draws with `MapLibreOverlay` from `@deck.gl/maplibre`,
-  and works on maplibre-gl 6 ([#11]). Until 0.3.0 it used `MapboxOverlay`
+  and works on maplibre-gl 6 ([#11]). In 0.3.0 it used `MapboxOverlay`
   from `@deck.gl/mapbox`, which reads the internal `map.transform` that
   maplibre-gl 6 removed, so the component refused to load on v6 and an
   application that used it had to pin maplibre-gl to `^5.0.0`. deck.gl 9.4
   added `@deck.gl/maplibre` for maplibre-gl 5 and 6, so the optional
   `@deck.gl/*` peer dependencies now start at 9.4 (`^9.4.0`), and
   `@deck.gl/maplibre` replaces `@deck.gl/mapbox` among them. The overlay is
-  interleaved as before, and the attributes, events and payloads are
-  unchanged. Without `@deck.gl/maplibre` (with only `@deck.gl/mapbox`
-  installed, say), or with an `@deck.gl/core` older than 9.4, the layer logs
-  an error that names the packages to install, and pushes it as
-  `deckgl:error`. With maplibre-gl 6, use 6.9.1 or later: before it, the
-  MapLibre layers drawn after a deck.gl layer, such as the labels above a
-  layer given `before_id`, can change size or disappear
+  interleaved as before, the attributes are unchanged, and so are the events
+  and their payloads but for `deckgl:drag_end` (below). Without
+  `@deck.gl/maplibre` (with only `@deck.gl/mapbox` installed, say), or with
+  an `@deck.gl/core` older than 9.4, the layer logs an error that names the
+  packages to install, and pushes it as `deckgl:error`. With maplibre-gl 6,
+  use 6.9.1 or later: before it, the MapLibre layers drawn after a deck.gl
+  layer, such as the labels above a layer given `before_id`, can change
+  size or disappear
   ([visgl/deck.gl#10700](https://github.com/visgl/deck.gl/issues/10700),
   fixed in maplibre-gl 6.9.1).
 
@@ -100,6 +124,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   external (`--external:@deck.gl/*`), for an application without it, needs
   no change. A maplibre-gl pinned to `^5.0.0` for deck.gl's sake can now be
   upgraded to 6.9.1 or later, with the worker step of the README.
+- `<.sky>` sets MapLibre's sky, and takes MapLibre's sky properties as its
+  attributes ([#14]). In 0.3.0 it drew no sky on any supported
+  maplibre-gl version: its hook added a layer of type `"sky"` with Mapbox
+  GL sky paint properties, and MapLibre has no such layer type. Its sky is
+  a property of the style, which the component now sets with
+  `map.setSky()`. The attributes are the properties of MapLibre's sky
+  specification, in snake_case: `sky_color`, `horizon_color` and
+  `fog_color` take a color string, `fog_ground_blend`, `horizon_fog_blend`,
+  `sky_horizon_blend` and `atmosphere_blend` a number from 0 to 1, and each
+  takes a MapLibre expression as a list, such as
+  `["interpolate", ["linear"], ["zoom"], 0, 1, 12, 0]`. An attribute not
+  given, or `nil`, has MapLibre's default; any other value raises an
+  `ArgumentError`. The Mapbox attributes `type`, `atmosphere_sun`,
+  `atmosphere_sun_intensity`, `atmosphere_color`, `atmosphere_halo_color`,
+  `gradient_center`, `gradient_radius` and `gradient` are removed, with no
+  deprecation, as they never drew anything. One left in a template raises
+  nothing and is ignored, so the sky has MapLibre's default for each
+  property; through `import MaplibreX.Components`, which delegates to the
+  component, the compiler does not warn about it either (it does with
+  `import MaplibreX.Components.Sky`).
+  The events are named as the terrain component's: `sky:enabled`, once, the
+  first time the component sets its sky, and `sky:disabled`, when it is
+  removed and takes its sky off, both with no payload keys; `sky:added` and
+  `sky:removed` are gone, and an `events` list that names them raises. Like
+  `terrain`, the sky can come before or after its map, follows its
+  attributes in place, comes back after a map style change and on a map
+  rendered again under its id, and goes with the component, which leaves
+  the map with no sky. MapLibre draws the sky above the horizon only: on a
+  flat map it shows from a pitch of about 69 degrees, past MapLibre's
+  default maximum pitch of 60, so the map needs a `max_pitch` too.
+
+  **Migration from 0.3.0.** Replace the attributes with MapLibre's:
+  `<.sky map_id="map" type="atmosphere" atmosphere_color="#87ceeb" />`
+  becomes `<.sky map_id="map" sky_color="#87ceeb" />`; remove the Mapbox
+  attributes that have no MapLibre counterpart. `handle_event/3` clauses for
+  `sky:added` and `sky:removed` become clauses for `sky:enabled` and
+  `sky:disabled`, and the `events` list names those.
 - `<.custom_layer>` has no presets ([#87]). Its `ocean_currents` and
   `wind_flow` presets promised a flow but drew round points of one colour at
   fixed places, which read no data and never moved. They are presets of the
@@ -135,6 +196,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `u_color: [0.2, 0.6, 0.9]`, `u_opacity: 0.8`, `u_point_size: 3.0`
   (`ocean_currents`) and `u_color: [0.9, 0.9, 0.9]`, `u_opacity: 0.6`,
   `u_point_size: 2.0` (`wind_flow`).
+- `deckgl:drag_end` is pushed for a drag that started on an object of the
+  layer, as `deckgl:drag_start` and `deckgl:drag` are, with that layer's
+  id ([#11]). In 0.3.0 the overlay's own callback pushed it at the end of
+  any drag on the map, without a `layerId` when the drag did not start on
+  one of the layer's objects. Each layer now carries its own picking
+  callbacks, which deck.gl calls for the layer it picked.
+
+  **Migration from 0.3.0.** A `deckgl:drag_end` clause that stood for the
+  end of any drag on the map, a pan say, handles the map's `map:moved`
+  instead; a clause for a drag of the layer's objects gets its `layerId`
+  every time.
+- `<.geojson_layer>` renders its data in an attribute of its own,
+  `data-geojson`, and `<.deckgl_layer>` in `data-records`, no longer in
+  `data-config` ([#47]), so that a change to another attribute does not
+  send the data again (see **Changed**). The components' attributes are
+  unchanged, and markup written by hand for their hooks, with the data in
+  `data-config` as 0.3.0 rendered it, keeps working: only code that reads
+  the data back from the rendered markup is affected.
+
+  **Migration from 0.3.0.** Code that reads the data from the rendered
+  `data-config`, in its `source.data` for `<.geojson_layer>` or its `data`
+  for `<.deckgl_layer>` (a test that decodes it, say), reads `data-geojson`
+  or `data-records` instead, which hold the data alone, as JSON.
+- A `<.geojson_layer>` `data` string that is neither JSON nor a URL raises
+  an `ArgumentError` naming the forms `data` takes ([#102]); in 0.3.0 it
+  raised a `Jason.DecodeError`. JSON text that starts with `{` and does not
+  decode still raises a `Jason.DecodeError`, and a string that starts with
+  `http://`, `https://` or `/`, which raised one in 0.3.0, is now a URL
+  (see **Added**).
+
+  **Migration from 0.3.0.** Code that rescues, or a test that asserts, a
+  `Jason.DecodeError` for such a string expects an `ArgumentError` instead.
+- `MapManager.get(mapId)`, and `useMap(mapId)`, which is the same, return
+  `undefined` for an id with no map without logging anything ([#109]). In
+  0.3.0 each miss logged a console warning, so code that asks whether a map
+  exists yet, polling say, flooded the console;
+  `MapManager.get(mapId) !== undefined` is now the quiet way to ask.
+  `requireMap(mapId)` is unchanged: with no map it warns, then throws an
+  `Error`, both naming the id. No component looked its map up with `get`:
+  they wait for it with `whenReady` and `followMap`, so what they log is
+  unchanged.
+
+  **Migration from 0.3.0.** Code that counted on the warning to show a
+  wrong id calls `requireMap(mapId)` where the map has to exist, or logs
+  the miss itself.
 
 ### Added
 
@@ -157,11 +263,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the flow at a clicked point (`u`, `v`, `speed`, and the `direction`
   the flow goes towards, in degrees clockwise from north) and `flow:error`
   when its field cannot be loaded. `bounds`, the outer edges of the image's
-  pixels, may go up to 5 degrees past the poles and west of 180°W ([#111]):
-  a grid with points on the poles and at 180°W, such as a 1° weather model
-  grid, has pixels centred there, whose edges lie half a pixel beyond, and
-  the documented `[-180.5, -90.5, 179.5, 90.5]` for one raised an
-  `ArgumentError`.
+  pixels, may go up to 5 degrees past the poles and west of 180°W
+  ([#111]): a grid with points on the poles and at 180°W, such as a 1°
+  weather model grid, has pixels centred there, whose edges lie half a
+  pixel beyond, as in `[-180.5, -90.5, 179.5, 90.5]`.
 - `followMap` is exported from the package entry ([#101]), with the types
   of its callbacks, `MapAttach` and `MapDetach`, and `MapReadyCallback`, the
   type of the callback of `MapManager.whenReady`. `followMap(mapId, attach)`
@@ -170,7 +275,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `true`, then `attach` again with the map rendered under the id in its
   place. The function it returns stops following, and calls what `attach`
   returned with `false`. It is how the components stay on a `<.map>`
-  rendered again under the same id (behind `:if`, say); until now
+  rendered again under the same id (behind `:if`, say); in 0.3.0
   application code had to rebuild it from `MapManager.whenNextRegistered`.
 - `<.geojson_layer>` takes a URL as `data` ([#102]): an `http://` or
   `https://` URL, or a path from the root of the site, such as
@@ -179,12 +284,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer has to go through the LiveView; it must come from the same site,
   or from one whose CORS headers let the page fetch it. A string that starts
   with `http://`, `https://` or `/` is a URL, as no JSON text can start
-  that way; any other string is JSON text, as before. A string that is
-  neither raises an `ArgumentError` naming the forms `data` takes, where it
-  raised a `Jason.DecodeError` until now; JSON text that starts with `{` and
-  does not decode still raises a `Jason.DecodeError`. A new URL, or a switch
-  between data and a URL, goes to the source with `setData`, as new data
-  does.
+  that way; any other string is JSON text, as before, and one that is
+  neither raises (see **Breaking**). A new URL, or a switch between data
+  and a URL, goes to the source with `setData`, as new data does.
 - `<.geojson_layer>` takes `promote_id`, the name of a feature property
   that MapLibre takes each feature's id from, passed to the source as
   `promoteId` ([#108]). Feature state then addresses a feature by that
@@ -198,77 +300,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `<.geojson_layer>` renders its data in an attribute of its own,
-  `data-geojson`, apart from its other attributes in `data-config` ([#47]).
-  LiveView sends an attribute again when an assign it is rendered from
-  changes, and until 0.3.0 the data was part of `data-config`, rendered
-  from every attribute: a change to any of them, such as a paint property
-  driven by a slider, sent the whole data set to the browser again, which
-  parsed it again. Now such a change sends
-  `data-config` without the data, and the hook leaves the source as it is;
-  new `data` sends `data-geojson` alone, which the hook gives to the source
-  with `setData`, leaving paint, layout and filter alone. With 500 points
-  (57 KB of GeoJSON), a change to `heatmap-radius` sent 102 KB and now
-  sends 450 bytes. The component's attributes are unchanged. Markup written
-  by hand for the hook, with the data in `data-config`'s `source` as 0.3.0
-  rendered it, keeps working.
-- `<.deckgl_layer>` renders its data in an attribute of its own,
-  `data-records`, apart from its other attributes in `data-config` ([#47]),
-  as `<.geojson_layer>` does. A change to `props` or another attribute no
-  longer sends the data again: with 500 records (20 KB of JSON), a change
-  to `getRadius` sent 31 KB and now sends 461 bytes. The new deck.gl layer
-  also gets the same data object. deck.gl rebuilds every attribute buffer
-  of a layer given a new data object, which until 0.3.0 happened on every
-  update; now it recomputes only what the change needs. deck.gl does not
-  compare accessor functions, so an accessor given as a property name, such
-  as `"getPosition" => "coordinates"` or `["get", "coords"]`, now has an
-  update trigger of its own, which changes with the name: a new name is
-  still applied without new data. The `update_triggers` given to the
-  component apply as before. Markup written by hand for the hook, with the
-  data in `data-config`, keeps working.
+- `<.geojson_layer>` sends its data to the browser only when the data
+  changes ([#47]). LiveView sends an attribute again when an assign it is
+  rendered from changes, and in 0.3.0 the data was part of `data-config`,
+  rendered from every attribute: a change to any of them, such as a paint
+  property driven by a slider, sent the whole data set to the browser
+  again, which parsed it again. Now such a change sends `data-config`
+  without the data, and the hook leaves the source as it is; new `data`
+  sends `data-geojson` alone, which the hook gives to the source with
+  `setData`, leaving paint, layout and filter alone. With 500 points (57 KB
+  of GeoJSON), a change to `heatmap-radius` sent 102 KB and now sends 450
+  bytes. See **Breaking** for code that reads the rendered markup.
+- `<.deckgl_layer>` sends its data to the browser only when the data
+  changes ([#47]), in `data-records`, as `<.geojson_layer>` does. A change
+  to `props` or another attribute no longer sends the data again: with 500
+  records (20 KB of JSON), a change to `getRadius` sent 31 KB and now sends
+  461 bytes. The new deck.gl layer also gets the same data object. deck.gl
+  rebuilds every attribute buffer of a layer given a new data object, which
+  in 0.3.0 happened on every update; now it recomputes only what the change
+  needs. deck.gl does not compare accessor functions, so an accessor given
+  as a property name, such as `"getPosition" => "coordinates"` or
+  `["get", "coords"]`, now has an update trigger of its own, which changes
+  with the name: a new name is still applied without new data. The
+  `update_triggers` given to the component apply as before.
 - `<.deckgl_layer>` follows the map registered under its `map_id`, as the
   other components do ([#11]): it can come before or after its map, and
   its layer moves to a `<.map>` removed and rendered again under the same
-  id. Until 0.3.0 it had to come after its map, logged "not found"
+  id. In 0.3.0 it had to come after its map, logged "not found"
   otherwise, and stayed on the removed map. `deckgl:layer_loaded` still
   goes out once, the first time the layer is on a map.
-- `deckgl:drag_end` is pushed for a drag that started on an object of the
-  layer, as `deckgl:drag_start` and `deckgl:drag` are, with that layer's
-  id ([#11]). Until 0.3.0 the overlay's own callback pushed it at the end
-  of any drag on the map, without a `layerId` when the drag did not start
-  on one of the layer's objects. Each layer now carries its own picking
-  callbacks, which deck.gl calls for the layer it picked.
 - A layer component attaches its click listener only while it asks for
   `layer:feature_clicked`, and its hover listeners only while it asks for
   one of `layer:feature_clicked`, `layer:feature_mouseenter` and
   `layer:feature_mouseleave` ([#45]). MapLibre runs a layer's hover
   listeners on every pointer move over the map, so a layer that asks for
-  none no longer costs that. The hover listeners also set the pointer cursor
-  over the layer's features, so a layer that asks for no feature event no
-  longer shows it: nothing happens when its features are clicked. A source
-  component attaches its `sourcedata` and `sourcedataloading` listeners,
-  which MapLibre fires for every tile of every source, only while it asks
-  for `source:data`, and its `error` listener only while it asks for
-  `source:error`. Both follow a new `events` value at once. The map's own
-  listeners, and those of markers, popups, controls and deck.gl layers,
-  stay attached: they fire once per gesture or per user action, or keep
-  state the component needs.
+  none no longer costs that; the pointer cursor, which the hover listeners
+  set, goes with them (see **Breaking**). A source component attaches its
+  `sourcedata` and `sourcedataloading` listeners, which MapLibre fires for
+  every tile of every source, only while it asks for `source:data`, and its
+  `error` listener only while it asks for `source:error`. Both follow a new
+  `events` value at once. The map's own listeners, and those of markers,
+  popups, controls and deck.gl layers, stay attached: they fire once per
+  gesture or per user action, or keep state the component needs.
 - `pushToLiveView` of the exported `EventDispatcher` (the map hook's
-  `dispatcher`, or one from `createEventDispatcher`), called without a reply
-  callback, is the way the map pushes its own events, so it follows the
-  map's `events` too: for a map given none it now sends nothing. With a
-  callback it is a request of the application's own and is sent whatever
-  the map's `events`, as before, and so is `pushToLiveViewTarget`; both are
-  still dropped quietly when they cannot be delivered.
-- `MapManager.get(mapId)`, and `useMap(mapId)`, which is the same, return
-  `undefined` for an id with no map without logging anything ([#109]).
-  Until 0.3.0 each miss logged a console warning, so code that asks
-  whether a map exists yet, polling say, flooded the console;
-  `MapManager.get(mapId) !== undefined` is now the quiet way to ask.
-  `requireMap(mapId)` is unchanged: with no map it warns, then throws an
-  `Error`, both naming the id. No component looked its map up with `get`:
-  they wait for it with `whenReady` and `followMap`, so what they log is
-  unchanged.
+  `dispatcher`, or one from `createEventDispatcher`, both internal exports:
+  see the JavaScript API guide), called without a reply callback, is the
+  way the map pushes its own events, so it follows the map's `events` too:
+  for a map given none it now sends nothing. With a callback it is a
+  request of the application's own and is sent whatever the map's
+  `events`, as before, and so is `pushToLiveViewTarget`; both are still
+  dropped quietly when they cannot be delivered.
 
 ### Fixed
 
@@ -279,7 +360,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   layer, whether LiveView mounts it before or after it destroys the other.
   `MapLibreOverlay` allows one interleaved overlay per map, and refuses a
   second one with "MapLibreOverlay supports one interleaved overlay per
-  map"; until 0.3.0, with `@deck.gl/mapbox`, a second component took over
+  map"; in 0.3.0, with `@deck.gl/mapbox`, a second component took over
   the first one's deck.gl instance and replaced its layers. An update of a
   component replaces its own layer only, and its removal leaves the others
   drawn. Layers drawn in the same place, on top of the map or under the
