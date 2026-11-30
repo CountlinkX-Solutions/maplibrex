@@ -100,6 +100,7 @@ defmodule MaplibreX.MixProject do
       source_url: @source_url,
       extras: [
         "README.md",
+        "guides/javascript-api.md",
         "CHANGELOG.md",
         "CONTRIBUTING.md",
         "CODE_OF_CONDUCT.md",
