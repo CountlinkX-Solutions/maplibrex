@@ -641,3 +641,53 @@ describe('push says what became of the push (#49)', () => {
     expect(settled).toEqual(['failed', 'answered']);
   });
 });
+
+describe("the map's dispatcher sends the pushes an application asks for itself", () => {
+  // `EventDispatcher` is exported: an application can push its own events
+  // through it. Those are no events of the map, so its `events` list does not
+  // filter them; they are delivered like the map's own (#23).
+  const mount = (options?: MountOptions) => {
+    const m = mountHook(MapHook, { id: 'map', style: { version: 8, sources: {}, layers: [] }, events: [] }, '', options);
+    return { m, dispatcher: m.hook._maplibrex.dispatcher };
+  };
+
+  it('a push with a reply callback is sent, with the callback', () => {
+    const { m, dispatcher } = mount();
+    const onReply = vi.fn();
+
+    dispatcher.pushToLiveView('app:ask', { a: 1 }, onReply);
+
+    expect(m.hook.pushEvent).toHaveBeenCalledWith('app:ask', { a: 1 }, onReply);
+  });
+
+  it('a push without a callback is one of the map\'s: filtered by its events list', () => {
+    const { m, dispatcher } = mount();
+
+    expect(dispatcher.pushToLiveView('map:clicked', {})).toBe(false);
+    expect(m.hook.pushEvent).not.toHaveBeenCalled();
+  });
+
+  it('a push to a target is sent, and one that fails is dropped quietly', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const { m, dispatcher } = mount();
+      m.hook.pushEventTo.mockImplementationOnce(() => Promise.reject(new Error('push timeout')));
+      m.hook.pushEventTo.mockImplementationOnce(() => {
+        throw new Error('view gone');
+      });
+
+      dispatcher.pushToLiveViewTarget('#panel', 'app:tell', { a: 1 });
+      dispatcher.pushToLiveViewTarget('#panel', 'app:tell', { a: 2 });
+      await flush();
+
+      expect(m.hook.pushEventTo.mock.calls.map(([target, event, payload]: unknown[]) => [target, event, payload])).toEqual([
+        ['#panel', 'app:tell', { a: 1 }],
+        ['#panel', 'app:tell', { a: 2 }]
+      ]);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+});
