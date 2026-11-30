@@ -1,0 +1,164 @@
+defmodule MaplibreX.LayerDataTest do
+  # `geojson_layer` renders its data in an attribute of its own,
+  # `data-geojson`, apart from `data-config` (#47). LiveView then sends the
+  # data to the browser again only when `data` changes, not with every
+  # change to paint or another attribute.
+  #
+  # What LiveView sends is checked where it is decided: the diff of each
+  # render, computed as Phoenix.LiveView.Channel computes it
+  # (`Renderer.to_rendered/2`, then `Diff.render/4` against the
+  # fingerprints and components of the previous render) and JSON-encoded as
+  # the socket serializer sends it. These are LiveView internals, used here
+  # to measure the wire payload itself rather than the HTML.
+  use ExUnit.Case, async: true
+
+  alias Phoenix.LiveView.{Diff, Renderer, Socket, Utils}
+
+  defmodule HeatmapLive do
+    use Phoenix.LiveView
+    import MaplibreX.Components
+
+    def render(assigns) do
+      ~H"""
+      <.geojson_layer
+        id="quakes"
+        map_id="map"
+        type="heatmap"
+        data={@data}
+        paint={%{"heatmap-radius" => @radius}}
+      />
+      """
+    end
+  end
+
+  # 500 points with a few properties, as in a heatmap of sample data.
+  @features (for i <- 1..500 do
+               %{
+                 "type" => "Feature",
+                 "properties" => %{"id" => i, "mag" => rem(i, 70) / 10, "place" => "sample #{i}"},
+                 "geometry" => %{
+                   "type" => "Point",
+                   "coordinates" => [
+                     -180 + rem(i * 7919, 36_000) / 100,
+                     -85 + rem(i * 104_729, 17_000) / 100
+                   ]
+                 }
+               }
+             end)
+  @geojson %{"type" => "FeatureCollection", "features" => @features}
+
+  # The diffs a LiveView sends: the first render with `assigns`, then one
+  # render for each of `changes`, each assigned on top of the previous ones.
+  defp diffs(view, assigns, changes) do
+    socket = assign_all(%Socket{}, assigns)
+
+    {first, prints, components} =
+      render(view, socket, Diff.new_fingerprints(), Diff.new_components())
+
+    {next, _} =
+      Enum.map_reduce(changes, {socket, prints, components}, fn change,
+                                                                {socket, prints, components} ->
+        socket = socket |> Utils.clear_changed() |> assign_all(change)
+        {diff, prints, components} = render(view, socket, prints, components)
+        {diff, {socket, prints, components}}
+      end)
+
+    [first | next]
+  end
+
+  # What the socket carries for `diff`.
+  defp wire(diff), do: Jason.encode!(diff)
+
+  defp render(view, socket, prints, components) do
+    Diff.render(socket, Renderer.to_rendered(socket, view), prints, components)
+  end
+
+  defp assign_all(socket, assigns) do
+    Enum.reduce(assigns, socket, fn {key, value}, socket ->
+      Phoenix.Component.assign(socket, key, value)
+    end)
+  end
+
+  # The value of attribute `name` in `html`, unescaped.
+  defp attribute(html, name) do
+    [_, value] = Regex.run(~r/\s#{name}="([^"]*)"/, html)
+
+    value
+    |> String.replace("&quot;", "\"")
+    |> String.replace("&#39;", "'")
+    |> String.replace("&lt;", "<")
+    |> String.replace("&gt;", ">")
+    |> String.replace("&amp;", "&")
+  end
+
+  defp html(diff), do: diff |> Diff.to_iodata() |> IO.iodata_to_binary()
+
+  describe "geojson_layer" do
+    test "renders its data in data-geojson, and data-config without it" do
+      [first] = diffs(HeatmapLive, %{data: @geojson, radius: 20}, [])
+      html = html(first)
+
+      assert Jason.decode!(attribute(html, "data-geojson")) == @geojson
+      config = Jason.decode!(attribute(html, "data-config"))
+      refute Map.has_key?(config["source"], "data")
+      assert config["source"]["type"] == "geojson"
+      assert config["layer"]["paint"] == %{"heatmap-radius" => 20}
+    end
+
+    test "takes the data as a JSON string too, decoded when it renders" do
+      [first] = diffs(HeatmapLive, %{data: Jason.encode!(@geojson), radius: 20}, [])
+      assert Jason.decode!(attribute(html(first), "data-geojson")) == @geojson
+
+      assert_raise Jason.DecodeError, fn ->
+        diffs(HeatmapLive, %{data: "{not json", radius: 20}, [])
+      end
+
+      assert_raise ArgumentError, ~r/GeoJSON map or JSON string/, fn ->
+        diffs(HeatmapLive, %{data: [], radius: 20}, [])
+      end
+    end
+
+    test "a paint change sends data-config again, not the data" do
+      [first, paint] =
+        HeatmapLive |> diffs(%{data: @geojson, radius: 20}, [%{radius: 30}]) |> Enum.map(&wire/1)
+
+      assert first =~ "sample 500"
+      assert paint =~ "heatmap-radius"
+      refute paint =~ "sample"
+      refute paint =~ "data-geojson"
+      # The data alone is about 60 KB; the change sends a few hundred bytes.
+      assert byte_size(Jason.encode!(@geojson)) > 50_000
+      assert byte_size(paint) < 1_000, "a paint change sent #{byte_size(paint)} bytes"
+    end
+
+    test "new data is sent, with data-config, and only then" do
+      [_, data, paint] =
+        HeatmapLive
+        |> diffs(%{data: @geojson, radius: 20}, [
+          %{data: %{@geojson | "features" => Enum.take(@features, 1)}},
+          %{radius: 30}
+        ])
+        |> Enum.map(&wire/1)
+
+      assert data =~ "sample 1"
+      refute data =~ "sample 2"
+      refute paint =~ "sample"
+    end
+  end
+
+  describe "the data attribute is escaped" do
+    @hostile ~S|</div><script>alert("x")</script> & 'quoted'|
+
+    test "for geojson_layer" do
+      data = %{"type" => "FeatureCollection", "features" => [], "name" => @hostile}
+      [first] = diffs(HeatmapLive, %{data: data, radius: 20}, [])
+      html = html(first)
+
+      refute html =~ "<script>"
+      [_, raw] = Regex.run(~r/\sdata-geojson="([^"]*)"/, html)
+      refute raw =~ ~r/[<>']/
+      refute raw =~ ~r/&(?!(quot|amp|lt|gt|#39);)/
+      assert Jason.decode!(attribute(html, "data-geojson")) == data
+    end
+  end
+end

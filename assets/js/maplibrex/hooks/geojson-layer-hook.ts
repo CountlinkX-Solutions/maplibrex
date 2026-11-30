@@ -13,6 +13,15 @@
  * zoom with `setClusterOptions`; any other source change (turning clustering
  * off, cluster properties, `generateId`) replaces the source under the layer.
  *
+ * The data is in its own attribute, `data-geojson`, apart from the rest of the
+ * config in `data-config` (#47), so that LiveView sends it again only when it
+ * changes. Each attribute is parsed only when its text changed: a change to
+ * `data-config` alone leaves the source as it is, with the same data object,
+ * and a change to `data-geojson` alone changes the source only. The data is
+ * a GeoJSON object or a URL, which MapLibre fetches. Markup written for 0.3.0,
+ * with the data in `data-config`'s source and no `data-geojson`, keeps
+ * working (core/element-data.ts).
+ *
  * Commands. `set_paint_property`, `set_layout_property`, `set_filter` and
  * `set_data` come as DOM events on the element,
  * `maplibrex:layer_set_paint_property` and so on, which the component's JS
@@ -45,6 +54,7 @@ import { type DesiredLayer, type LayerListener, type LayerSpec, ManagedLayer } f
 import { type InPlaceUpdate, type InPlaceUpdates, ManagedSource, type SourceSpec } from '../core/managed-source';
 import { listenForCommands } from '../core/dom-commands';
 import { isEqual } from '../core/managed-item';
+import { type ElementData, readData } from '../core/element-data';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
 import { featureListenersFor } from './layer-hook';
@@ -54,7 +64,8 @@ interface GeoJSONLayerConfig {
   mapId: string;
   source: {
     type: 'geojson';
-    data: unknown;
+    /** Only in markup written for 0.3.0: the component renders the data in `data-geojson` (#47). */
+    data?: unknown;
     generateId?: boolean;
     cluster?: boolean;
     clusterMaxZoom?: number;
@@ -85,6 +96,10 @@ interface Commanded {
 
 interface GeoJSONLayerHookState {
   config: GeoJSONLayerConfig;
+  /** The `data-config` that `config` was parsed from. */
+  configText: string;
+  /** The data, from `data-geojson` (#47). */
+  data: ElementData;
   commanded: Commanded;
   source: ManagedSource;
   layer: ManagedLayer;
@@ -112,6 +127,9 @@ const GEOJSON_UPDATES: InPlaceUpdates = {
 
 const sourceIdOf = (config: GeoJSONLayerConfig) => `${config.id}-source`;
 
+/** The attribute the component renders its data in (#47). */
+const DATA_ATTRIBUTE = 'data-geojson';
+
 /** `rendered` with the commanded properties on top; a commanded `null` removes the property. */
 function withCommanded(rendered: Record<string, unknown> | undefined, commanded: Record<string, unknown>) {
   const properties = { ...rendered };
@@ -125,10 +143,8 @@ function withCommanded(rendered: Record<string, unknown> | undefined, commanded:
   return properties;
 }
 
-function desiredSource(config: GeoJSONLayerConfig, commanded: Commanded): SourceSpec {
-  const spec: SourceSpec = { ...config.source };
-  if (commanded.data) spec.data = commanded.data.value;
-  return spec;
+function desiredSource(config: GeoJSONLayerConfig, data: ElementData, commanded: Commanded): SourceSpec {
+  return { ...config.source, data: commanded.data ? commanded.data.value : data.value };
 }
 
 function desiredLayer(config: GeoJSONLayerConfig, commanded: Commanded): DesiredLayer {
@@ -157,12 +173,6 @@ function dropOutdated(commanded: Commanded, previous: GeoJSONLayerConfig, next: 
     }
   }
   if (!isEqual(previous.layer.filter, next.layer.filter)) commanded.filter = undefined;
-  if (!isEqual(previous.source.data, next.source.data)) commanded.data = undefined;
-}
-
-function readConfig(el: HTMLElement): GeoJSONLayerConfig | undefined {
-  const config = el.dataset.config;
-  return config ? JSON.parse(config) : undefined;
 }
 
 function featureListeners(hook: HookContext, layerId: string): Record<string, LayerListener> {
@@ -195,11 +205,13 @@ function featureListeners(hook: HookContext, layerId: string): Record<string, La
 export const GeoJSONLayerHook: LiveViewHook = {
   mounted(this: GeoJSONLayerHookContext) {
     try {
-      const config = readConfig(this.el);
-      if (!config) {
+      const configText = this.el.dataset.config;
+      if (!configText) {
         console.error('[MaplibreX] No config found on GeoJSON layer element');
         return;
       }
+      const config: GeoJSONLayerConfig = JSON.parse(configText);
+      const data = readData(this.el, DATA_ATTRIBUTE, config.source.data);
 
       const mapId = config.mapId || 'default';
       const layerId = config.id;
@@ -207,7 +219,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       const commanded: Commanded = { paint: {}, layout: {} };
       let sourceLoaded = false;
 
-      const source = new ManagedSource(mapId, sourceId, desiredSource(config, commanded), {
+      const source = new ManagedSource(mapId, sourceId, desiredSource(config, data, commanded), {
         label: `GeoJSON source "${sourceId}"`,
         inPlace: GEOJSON_UPDATES,
         listeners: {
@@ -224,7 +236,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
         label: `GeoJSON layer "${layerId}"`,
         listeners: featureListenersFor(this, listeners)
       });
-      const state: GeoJSONLayerHookState = { config, commanded, source, layer, listeners, stopCommands: () => {} };
+      const state: GeoJSONLayerHookState = { config, configText, data, commanded, source, layer, listeners, stopCommands: () => {} };
       this._maplibrex_geojson_layer = state;
 
       const updateLayer = () => layer.update(desiredLayer(state.config, commanded));
@@ -243,7 +255,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
         }],
         ['set_data', (payload) => {
           commanded.data = { value: payload.data };
-          source.update(desiredSource(state.config, commanded));
+          source.update(desiredSource(state.config, state.data, commanded));
         }]
       ];
 
@@ -270,12 +282,17 @@ export const GeoJSONLayerHook: LiveViewHook = {
     if (!state) return;
 
     try {
-      const config = readConfig(this.el);
-      if (!config) return;
+      const configText = this.el.dataset.config;
+      if (!configText) return;
+      // Each attribute is parsed only when LiveView sent it again (#47).
+      const config: GeoJSONLayerConfig = configText === state.configText ? state.config : JSON.parse(configText);
+      const data = readData(this.el, DATA_ATTRIBUTE, config.source.data, state.data);
 
       dropOutdated(state.commanded, state.config, config);
-      state.config = config;
-      state.source.update(desiredSource(config, state.commanded));
+      // New data from the server is newer than data a command set.
+      if (data !== state.data) state.commanded.data = undefined;
+      Object.assign(state, { config, configText, data });
+      state.source.update(desiredSource(config, data, state.commanded));
       state.layer.update(desiredLayer(config, state.commanded));
       state.layer.setListeners(featureListenersFor(this, state.listeners));
     } catch (error) {

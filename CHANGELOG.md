@@ -103,6 +103,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `<.geojson_layer>` renders its data in an attribute of its own,
+  `data-geojson`, apart from its other attributes in `data-config` ([#47]).
+  LiveView sends an attribute again when an assign it is rendered from
+  changes, and until 0.3.0 the data was part of `data-config`, rendered
+  from every attribute: a change to any of them, such as a paint property
+  driven by a slider, sent the whole data set to the browser again, which
+  parsed it again. Now such a change sends
+  `data-config` without the data, and the hook leaves the source as it is;
+  new `data` sends `data-geojson` alone, which the hook gives to the source
+  with `setData`, leaving paint, layout and filter alone. With 500 points
+  (57 KB of GeoJSON), a change to `heatmap-radius` sent 102 KB and now
+  sends 450 bytes. The component's attributes are unchanged. Markup written
+  by hand for the hook, with the data in `data-config`'s `source` as 0.3.0
+  rendered it, keeps working.
 - `<.deckgl_layer>` follows the map registered under its `map_id`, as the
   other components do ([#11]): it can come before or after its map, and
   its layer moves to a `<.map>` removed and rendered again under the same
@@ -1463,6 +1477,7 @@ First public release.
 [#42]: https://github.com/CountlinkX-Solutions/maplibrex/issues/42
 [#45]: https://github.com/CountlinkX-Solutions/maplibrex/issues/45
 [#46]: https://github.com/CountlinkX-Solutions/maplibrex/issues/46
+[#47]: https://github.com/CountlinkX-Solutions/maplibrex/issues/47
 [#48]: https://github.com/CountlinkX-Solutions/maplibrex/issues/48
 [#49]: https://github.com/CountlinkX-Solutions/maplibrex/issues/49
 [#50]: https://github.com/CountlinkX-Solutions/maplibrex/issues/50
