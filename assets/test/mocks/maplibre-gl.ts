@@ -31,7 +31,8 @@
  * - A custom layer becomes a style layer of its own, whose `onAdd` and
  *   `onRemove` get the map's WebGL context (`gl`, see mocks/webgl.ts). The
  *   style diff never sees it; a style rebuilt from scratch and `remove()`
- *   drop it without calling its `onRemove`. `renderFrame()` draws it.
+ *   drop it without calling its `onRemove`. `renderFrame()` draws it:
+ *   `prerender`, then `render`, with the arguments MapLibre 5 and 6 pass.
  * - `renderFrame()` throws MapLibre's render-loop `TypeError` while terrain
  *   is on and a style rebuilt from scratch is still loading (#51, #78).
  * - On a globe the camera works as MapLibre's (#74): a centre given without
@@ -1004,11 +1005,14 @@ export class FakeMap extends Emitter {
 
   /**
    * Test-only: draw one frame of the custom layers, as MapLibre's painter
-   * does: each one's `render(gl, options)`, in the layer order, with the
-   * map's WebGL context and the `defaultProjectionData.mainMatrix` MapLibre 5
-   * and 6 pass, skipping a layer hidden at the map's zoom
+   * does: the offscreen pass first, each one's `prerender(gl, options)` if it
+   * has one, then each one's `render(gl, options)`, in the layer order, with
+   * the map's WebGL context, skipping a layer hidden at the map's zoom
    * (`StyleLayer.isHidden`: below its `minzoom`, or at or above its
-   * `maxzoom`).
+   * `maxzoom`). `options` are those MapLibre 5 and 6 pass (`drawCustom`):
+   * `shaderData` for the projection drawn (see `customLayerOptions`) and
+   * `defaultProjectionData`, whose `mainMatrix` the mock fills from the
+   * camera, so that a camera change changes it.
    *
    * While terrain is on and a style rebuilt from scratch has not loaded
    * yet, it throws first, as MapLibre's render loop does (#51, #78):
@@ -1025,14 +1029,81 @@ export class FakeMap extends Emitter {
     if (this.terrain && !this.styleDocumentLoaded) {
       throw new TypeError("Cannot read properties of undefined (reading 'shaderPreludeCode')");
     }
-    const mainMatrix = new Float32Array(16);
-    for (const id of this.layerOrder) {
-      const layer = this.layers.get(id);
-      if (layer?.type !== 'custom') continue;
-      if ((layer.minzoom && this.zoom < layer.minzoom) || (layer.maxzoom && this.zoom >= layer.maxzoom)) continue;
-      layer.implementation.render(this.gl, { defaultProjectionData: { mainMatrix } });
-    }
+    const options = this.customLayerOptions();
+    const drawn = this.layerOrder
+      .map((id) => this.layers.get(id))
+      .filter((layer) => layer?.type === 'custom')
+      .filter((layer) => !((layer.minzoom && this.zoom < layer.minzoom) || (layer.maxzoom && this.zoom >= layer.maxzoom)));
+    for (const layer of drawn) layer.implementation.prerender?.(this.gl, options);
+    for (const layer of drawn) layer.implementation.render(this.gl, options);
   }
+
+  /**
+   * The options a custom layer's `prerender` and `render` get, as MapLibre 5
+   * and 6 build them (`drawCustom`): `shaderData` names the projection's
+   * shader variant, `mercator` or `globe`, and gives its prelude, which
+   * declares `projectTile` and the projection uniforms MapLibre's own
+   * prelude has (the globe one declares more of them); the mock's prelude
+   * is a stand-in, never compiled. `defaultProjectionData` carries those
+   * uniforms' values. Test-only: `mainMatrix` starts with the camera (zoom,
+   * centre, bearing, pitch), so a camera change changes it.
+   */
+  customLayerOptions(): Record<string, unknown> {
+    const globe = this.drawn !== 'mercator';
+    const mainMatrix = new Float32Array(16);
+    mainMatrix.set([this.zoom, this.center[0], this.center[1], this.bearing, this.pitch]);
+    const prelude =
+      'const float PI = 3.141592653589793;\nuniform mat4 u_projection_matrix;\n' +
+      (globe
+        ? 'uniform highp vec4 u_projection_tile_mercator_coords;\nuniform highp vec4 u_projection_clipping_plane;\n' +
+          'uniform highp float u_projection_transition;\nuniform mat4 u_projection_fallback_matrix;\n' +
+          'vec4 projectTile(vec2 p) { return u_projection_matrix * vec4(p, 0.0, 1.0); }\n'
+        : 'vec4 projectTile(vec2 p) { return u_projection_matrix * vec4(p, 0.0, 1.0); }\n');
+    return {
+      farZ: 100,
+      nearZ: 1,
+      fov: 0.6435,
+      modelViewProjectionMatrix: mainMatrix,
+      projectionMatrix: mainMatrix,
+      shaderData: { variantName: globe ? 'globe' : 'mercator', vertexShaderPrelude: prelude, define: globe ? '#define GLOBE' : '' },
+      defaultProjectionData: {
+        mainMatrix,
+        fallbackMatrix: mainMatrix,
+        tileMercatorCoords: [0, 0, 1, 1],
+        clippingPlane: globe ? [0, 0, 1, 0] : [0, 0, 0, 0],
+        projectionTransition: globe ? 1 : 0
+      }
+    };
+  }
+
+  /** MapLibre's device pixel ratio; a test may change it. */
+  pixelRatio = 1;
+  getPixelRatio = (): number => this.pixelRatio;
+
+  /**
+   * MapLibre's `getBounds()` for a viewport of 1024 by 512 CSS pixels, the
+   * size of the mock's drawing buffer, around the centre at the zoom, on
+   * Mercator: longitudes are not wrapped (a view across the antimeridian
+   * may end past 180), latitudes stop at Mercator's ±85.051129.
+   */
+  getBounds = () => {
+    const worldSize = 512 * 2 ** this.zoom;
+    const x = (this.center[0] + 180) / 360;
+    const y = 0.5 - Math.log(Math.tan(Math.PI / 4 + (this.center[1] * Math.PI) / 360)) / (2 * Math.PI);
+    const latitude = (my: number) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * Math.min(1, Math.max(0, my))))) * 180) / Math.PI;
+    const [west, east] = [(x - 512 / worldSize) * 360 - 180, (x + 512 / worldSize) * 360 - 180];
+    const [north, south] = [latitude(y - 256 / worldSize), latitude(y + 256 / worldSize)];
+    return {
+      getWest: () => west,
+      getSouth: () => south,
+      getEast: () => east,
+      getNorth: () => north,
+      toArray: () => [
+        [west, south],
+        [east, north]
+      ]
+    };
+  };
   moveLayer = vi.fn((id: string, beforeId?: string) => {
     this.logStyleCall(`moveLayer ${id}`);
     this.checkLoaded();
