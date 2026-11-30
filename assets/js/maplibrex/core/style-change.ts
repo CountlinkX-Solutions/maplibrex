@@ -268,8 +268,9 @@ function announced(map: Map): boolean {
 /**
  * MapLibre's `transformStyle` for the `number`th `changeStyle()` on `map`,
  * called with the current style and `next`, the style it is about to take
- * in. For the last change asked for, note that its style has arrived, and
- * let MapLibre take it. For an earlier one, which MapLibre may still apply
+ * in. For the last change asked for, note that its style has arrived, draw
+ * a frame of the current style if MapLibre is about to diff (#94), and let
+ * MapLibre take `next`. For an earlier one, which MapLibre may still apply
  * after the last (see the module comment), give it the current style:
  * diffed against itself, it changes nothing. Only a rebuild of a map that
  * had no style before passes no current style; it takes `next`.
@@ -283,6 +284,15 @@ function takeStyle(
 ): StyleSpecification {
   if (number !== asked.get(map)) return previous ?? next;
   change.arrived = true;
+  // maplibre-gl throws once a diff brings back layers whose tile data came after the last frame and was
+  // uploaded without opacities (#94): a frame of the current style, before the diff, places that data.
+  if (isStyleReady(map)) {
+    try {
+      map.redraw();
+    } catch (error) {
+      console.error('[MaplibreX] Error drawing the current style before a style change:', error);
+    }
+  }
   return next;
 }
 

@@ -774,6 +774,94 @@ describe('a style change with terrain on (#78)', () => {
   });
 });
 
+/**
+ * maplibre-gl uploads the symbol buckets a tile brought for layers a style
+ * diff has just removed, with no opacities, when the tile came after the
+ * last frame; a diff that adds layers with those ids again before the tile
+ * has reloaded then throws from the render loop ("Length of new data is N,
+ * which doesn't match current length of 0"). A frame drawn right before the
+ * diff places and uploads those buckets under the outgoing style.
+ */
+describe('a style change draws a frame of the outgoing style before MapLibre diffs the new one in (#94)', () => {
+  /** The URL of the outgoing style's `base` source at each frame drawn with `redraw()`. */
+  function recordRedraws(map: FakeMap): string[] {
+    const drawn: string[] = [];
+    map.redraw.mockImplementation(() => {
+      drawn.push((map.getStyle()?.sources?.base as { url?: string } | undefined)?.url ?? 'no style');
+      return map;
+    });
+    return drawn;
+  }
+
+  it.each([
+    ['a style URL', DARK_URL],
+    ['a style object', DARK]
+  ])('%s: one frame, of the outgoing style, then the new style in place and the terrain back', (_, style) => {
+    const s = scene(LIGHT);
+    const drawn = recordRedraws(s.map);
+
+    s.mapHook.update(mapConfig(style));
+    if (typeof style === 'string') {
+      // Nothing while the URL is fetched.
+      expect(drawn).toEqual([]);
+      s.map.respondToStyleRequest(DARK);
+    }
+
+    expect(drawn).toEqual(['light-tiles.json']);
+    expect(s.map.getLayer('land').paint).toEqual({ 'fill-color': '#111' });
+    expect(s.map.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('no frame while the style is not ready: a style MapLibre rebuilds from scratch is taken in as it is', () => {
+    const map = registerMap('map', undefined, { loaded: false });
+
+    changeStyle(map as never, DARK);
+    // The style the map was created with, then the one rebuilt after it,
+    // which MapLibre passes to transformStyle while it loads.
+    map.finishStyleLoad();
+    map.finishStyleLoad();
+
+    expect(map.redraw).not.toHaveBeenCalled();
+    expect(map.getLayer('land').paint).toEqual({ 'fill-color': '#111' });
+  });
+
+  it('no frame for a change a later one replaced, whose style MapLibre still applies', async () => {
+    const OTHER_URL = 'https://tiles.example.com/other.json';
+    const OTHER: StyleSpec = { version: 8, sources: { base: { type: 'vector', url: 'other-tiles.json' } }, layers: [] };
+    const s = scene(LIGHT);
+    const drawn = recordRedraws(s.map);
+
+    // As in the #78 tests: MapLibre loses track of the second request, so both are answered.
+    s.mapHook.update(mapConfig(DARK_URL));
+    s.mapHook.update(mapConfig(OTHER_URL));
+    await Promise.resolve();
+    s.mapHook.update(mapConfig(LIGHT_URL));
+    s.map.respondToStyleRequest(LIGHT, LIGHT_URL);
+    s.map.respondToStyleRequest(OTHER, OTHER_URL);
+
+    expect(drawn).toEqual(['light-tiles.json']);
+    expect(s.map.getLayer('land').paint).toBeUndefined();
+    expect(s.map.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
+  });
+
+  it('a frame that throws is logged, and the change goes on: diffed in, not rebuilt, the terrain back', () => {
+    const s = scene(LIGHT);
+    s.map.redraw.mockImplementation(() => {
+      throw new Error('render loop');
+    });
+
+    s.mapHook.update(mapConfig(DARK_URL));
+    s.map.respondToStyleRequest(DARK);
+
+    expect(vi.mocked(console.warn).mock.calls.filter(([message]) => String(message).includes('Unable to perform style diff'))).toEqual([]);
+    expect(s.map.getStyle()).toBeDefined();
+    expect(s.map.getLayer('land').paint).toEqual({ 'fill-color': '#111' });
+    expect(s.map.getTerrain()).toEqual({ source: 'dem', exaggeration: 1.5 });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('[MaplibreX]'), expect.objectContaining({ message: 'render loop' }));
+  });
+});
+
 describe('followStyleChanges()', () => {
   it('tells every follower of a map of each style change, in the order they started following', () => {
     const map = registerMap('map');
