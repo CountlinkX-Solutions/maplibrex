@@ -1,140 +1,82 @@
 /**
  * SkyHook - Hook for the Sky component
- * 
- * This hook adds an atmospheric sky layer to the map for
- * mejorar visualizaciones 3D.
+ *
+ * Sets MapLibre's sky, a property of the map's style that `map.setSky()`
+ * sets (#14), and keeps it for as long as the component lives. The sky is
+ * kept by a `ManagedSky` (core/managed-sky.ts), as the terrain component's
+ * terrain is by a `ManagedTerrain`: it is set once the map is registered and
+ * its style accepts it, in any template order; it follows `updated()`; it
+ * comes back after a style change and on a map rendered again under the same
+ * id; and `destroyed()` takes it off if it is still this component's sky.
+ *
+ * Events pushed to the server
+ * (through `push`, core/push.ts: only those the component's `events` list
+ * names, or all with `"all"`):
+ * - `sky:enabled`, once, the first time the sky is set (not again when a
+ *   style change, a new map or an update sets it again);
+ * - `sky:disabled`, from `destroyed()`, when it took the sky off.
  */
 
-import type { LiveViewHook, PaintPropertyName } from '../types';
-import { MapManager } from '../core/map-manager';
+import type { SkySpecification } from 'maplibre-gl';
 
-import { logger } from '../core/logger';
+import type { HookContext, LiveViewHook } from '../types';
+import { ManagedSky } from '../core/managed-sky';
 import { push } from '../core/push';
 
+/** The `data-config` of the sky component. */
 interface SkyConfig {
   mapId: string;
-  paint: {
-    [key: string]: any;
-  };
+  /** Every property of MapLibre's sky, as `setSky` takes it. */
+  sky: SkySpecification;
 }
 
-interface SkyHookState {
-  config: SkyConfig;
+interface SkyHookContext extends HookContext {
+  _maplibrex_sky?: ManagedSky;
+}
+
+function readConfig(el: HTMLElement): SkyConfig | undefined {
+  const config = el.dataset.config;
+  return config ? JSON.parse(config) : undefined;
 }
 
 export const SkyHook: LiveViewHook = {
-  mounted(this: any) {
-    const el = this.el as HTMLElement;
-
+  mounted(this: SkyHookContext) {
     try {
-      // Read the configuration
-      const configStr = el.dataset.config;
-      if (!configStr) {
+      const config = readConfig(this.el);
+      if (!config) {
         console.error('[MaplibreX] No config found on sky element');
         return;
       }
 
-      const config: SkyConfig = JSON.parse(configStr);
-      const mapId = config.mapId;
-
-      // Get the map instance
-      const map = MapManager.get(mapId);
-      if (!map) {
-        console.error(`[MaplibreX] Map "${mapId}" not found for sky`);
-        return;
-      }
-
-      // Wait until the map is fully loaded
-      const addSky = () => {
-        try {
-          // Agregar capa de cielo
-          // @ts-ignore - sky type is valid in MapLibre but not in current type definitions
-          map.addLayer({
-            id: 'sky',
-            type: 'sky' as any,
-            paint: config.paint
-          });
-
-          // Guardar estado
-          (this as any)._maplibrex_sky = {
-            config
-          };
-
-          // Emitir evento
-          push(this, 'sky:added', {});
-
-          logger.debug(`[MaplibreX] Sky layer added to map "${mapId}"`);
-
-        } catch (error) {
-          console.error(`[MaplibreX] Error adding sky:`, error);
-        }
-      };
-
-      // If the map has already loaded, add the sky immediately
-      if (map.isStyleLoaded()) {
-        addSky();
-      } else {
-        // Wait for the style to load
-        map.once('load', addSky);
-      }
-
+      this._maplibrex_sky = new ManagedSky(config.mapId, config.sky, {
+        onFirstSet: () => push(this, 'sky:enabled', {})
+      });
     } catch (error) {
       console.error('[MaplibreX] Error mounting sky:', error);
     }
   },
 
-  updated(this: any) {
-    const el = this.el as HTMLElement;
+  updated(this: SkyHookContext) {
+    const sky = this._maplibrex_sky;
+    if (!sky) return;
 
     try {
-      const configStr = el.dataset.config;
-      if (!configStr) return;
-
-      const newConfig: SkyConfig = JSON.parse(configStr);
-      const state: SkyHookState | undefined = (this as any)._maplibrex_sky;
-      
-      if (!state) return;
-
-      // Update the sky when the configuration changed
-      const map = MapManager.get(newConfig.mapId);
-      if (map && map.getLayer('sky')) {
-        try {
-          // Update paint properties
-          for (const [key, value] of Object.entries(newConfig.paint)) {
-            map.setPaintProperty('sky', key as PaintPropertyName, value);
-          }
-
-          // Store the new configuration
-          state.config = newConfig;
-
-          logger.debug(`[MaplibreX] Sky layer updated`);
-        } catch (error) {
-          console.error('[MaplibreX] Error updating sky:', error);
-        }
-      }
+      const config = readConfig(this.el);
+      if (config) sky.update(config.sky);
     } catch (error) {
-      console.error('[MaplibreX] Error in sky updated:', error);
+      console.error('[MaplibreX] Error updating sky:', error);
     }
   },
 
-  destroyed(this: any) {
-    const state: SkyHookState | undefined = (this as any)._maplibrex_sky;
-    if (!state) return;
+  destroyed(this: SkyHookContext) {
+    const sky = this._maplibrex_sky;
+    if (!sky) return;
+    this._maplibrex_sky = undefined;
 
     try {
-      const map = MapManager.get(state.config.mapId);
-      if (map && map.getLayer('sky')) {
-        // Remove the sky layer
-        try {
-          map.removeLayer('sky');
-          push(this, 'sky:removed', {});
-          logger.debug(`[MaplibreX] Sky layer removed`);
-        } catch (e) {
-          console.warn(`[MaplibreX] Could not remove sky layer: ${e}`);
-        }
-      }
+      if (sky.destroy()) push(this, 'sky:disabled', {});
     } catch (error) {
-      console.error('[MaplibreX] Error destroying sky:', error);
+      console.warn('[MaplibreX] Could not remove sky:', error);
     }
   }
 };

@@ -32,7 +32,7 @@ defmodule MaplibreX.EventsAttrTest do
      ~w(terrain_control:toggled terrain_control:error)},
     {C.Terrain, :terrain, %{map_id: "map", source_id: "dem"},
      ~w(terrain:enabled terrain:error terrain:disabled)},
-    {C.Sky, :sky, %{map_id: "map"}, ~w(sky:added sky:removed)},
+    {C.Sky, :sky, %{map_id: "map"}, ~w(sky:enabled sky:disabled)},
     {C.DeckGlLayer, :deckgl_layer,
      %{id: "arcs", map_id: "map", layer_type: "ScatterplotLayer", data: []},
      ~w(deckgl:layer_loaded deckgl:click deckgl:hover deckgl:drag_start deckgl:drag deckgl:drag_end deckgl:error)},

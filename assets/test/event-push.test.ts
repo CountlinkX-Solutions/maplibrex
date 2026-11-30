@@ -284,16 +284,14 @@ function terrainScenario(): Scenario {
 function skyScenario(): Scenario {
   return {
     async run(extra, options) {
-      const map = registerMap('map');
-      const m = mountHook(SkyHook, { id: 'sky', mapId: 'map', paint: {}, ...extra }, '', options);
-      // The mock has no sky layer type: stand one in for the removal.
-      map.addLayer({ id: 'sky', type: 'background' });
+      registerMap('map');
+      const m = mountHook(SkyHook, { id: 'sky-map', mapId: 'map', sky: { 'sky-color': '#199EF3' }, ...extra }, '', options);
       m.destroy();
       return m;
     },
     pushes: [
-      ['sky:added', {}],
-      ['sky:removed', {}]
+      ['sky:enabled', {}],
+      ['sky:disabled', {}]
     ]
   };
 }
