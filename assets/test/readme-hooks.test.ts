@@ -4,12 +4,16 @@
  * their own hooks has the same name, which would silently drop one of the
  * two. The list is checked against the keys of the `MapHooks` the package
  * exports, so it cannot go stale: a hook added, renamed or removed fails
- * here until the README says so.
+ * here until the README says so. So is the list of the commands a LiveView
+ * can push to a map, against those the map hook's dispatcher takes. (What
+ * the README says of the Elixir side is checked in test/maplibrex/readme_test.exs.)
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MapHooks } from '../js/maplibrex';
+import { createEventDispatcher } from '../js/maplibrex/core/event-dispatcher';
+import { FakeMap } from './mocks/maplibre-gl';
 
 const README = readFileSync(join(__dirname, '../../README.md'), 'utf8');
 
@@ -51,5 +55,19 @@ describe('the README, on registering the hooks (#110)', () => {
     expect(collision).toContain('nothing is logged');
     expect(collision).toContain('`...MapHooks` last');
     expect(collision).toContain('no map appears');
+  });
+});
+
+describe('the README, on the commands pushed from the server', () => {
+  it('lists every command the map takes from the LiveView, and no other', () => {
+    const [lead] = paragraphs(section('### Commands pushed from the server'));
+    expect(lead).toMatch(/^The same commands can be sent from the LiveView process/);
+    const listed = [...lead.matchAll(/`(map:\w+)`/g)].map(([, name]) => name);
+
+    const taken: string[] = [];
+    const hook: any = { handleEvent: (event: string) => taken.push(event), pushEvent: () => {} };
+    createEventDispatcher(hook, new FakeMap() as never, 'map', true);
+
+    expect(listed.sort()).toEqual(taken.filter((event) => event.startsWith('map:')).sort());
   });
 });

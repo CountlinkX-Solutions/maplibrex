@@ -183,6 +183,71 @@ defmodule MaplibreX.DocExamplesTest.Examples do
   defp mixed?(paragraph), do: Enum.any?(paragraph, &String.starts_with?(&1, "<"))
 
   @doc """
+  The `events={[...]}` lists in `markdown`, as `{component, names}`: those
+  of its HEEx examples, with the component of the tag each is in, and those
+  in its inline code, with the component of the tag in the same code, or
+  `own`, the component the docs are of, in code with no tag (as in "With
+  `events={["sky:enabled"]}`, the LiveView..."); `nil` when there is none.
+  A component checks the names in its list when it renders, not when it
+  compiles (#45), so `compile/2` does not catch a name it does not push.
+  """
+  def events_lists(markdown, own) do
+    in_examples =
+      for {:heex, template, _} <- examples(markdown),
+          list <- tagged_events_lists(template, nil),
+          do: list
+
+    in_code =
+      for [code] <- Regex.scan(~r/`([^`\n]+)`/, markdown, capture: :all_but_first),
+          String.contains?(code, "events={["),
+          list <- tagged_events_lists(code, own),
+          do: list
+
+    in_examples ++ in_code
+  end
+
+  # The events lists of `source`, each with the component of the last tag
+  # before it, or `default` before any tag.
+  defp tagged_events_lists(source, default) do
+    ~r/<\.(\w+)\b|events=\{\[([^\]]*)\]\}/
+    |> Regex.scan(source)
+    |> Enum.reduce({default, []}, fn
+      [_, tag], {_tag, lists} -> {tag, lists}
+      [_, "", list], {tag, lists} -> {tag, [{tag, quoted_strings(list)} | lists]}
+    end)
+    |> elem(1)
+    |> Enum.reverse()
+  end
+
+  defp quoted_strings(text) do
+    ~r/"([^"]*)"/ |> Regex.scan(text, capture: :all_but_first) |> List.flatten()
+  end
+
+  @doc "The component modules, by the name of their component."
+  def component_modules do
+    {:ok, modules} = :application.get_key(:maplibrex, :modules)
+
+    for module <- modules,
+        module != MaplibreX.Components,
+        Code.ensure_loaded?(module),
+        function_exported?(module, :__components__, 0),
+        name <- Map.keys(module.__components__()),
+        into: %{},
+        do: {Atom.to_string(name), module}
+  end
+
+  @doc """
+  The component the docs labelled `label` (see `sources/0`) are of: that
+  of a module with one component, or `nil`.
+  """
+  def own_component(label) do
+    case Enum.filter(component_modules(), fn {_name, module} -> inspect(module) == label end) do
+      [{name, _module}] -> name
+      _ -> nil
+    end
+  end
+
+  @doc """
   Compile the HEEx `template` in a function component of a module of its
   own, with `preamble` in the module, and return the compiler's warnings
   and errors as messages. The components are imported from their own
@@ -292,6 +357,54 @@ defmodule MaplibreX.DocExamplesTest do
       end
 
     assert count > 100
+  end
+
+  # A name a component does not push raises an `ArgumentError` when it
+  # renders (#45), which compiling an example does not show: an events list
+  # copied from the docs, such as one naming the `sky:added` of 0.3.0, has
+  # to name events the component pushes today.
+  test "the events lists in the docs name events their component pushes" do
+    modules = DocExamples.component_modules()
+
+    lists =
+      for {label, texts} <- DocExamples.sources(),
+          own <- [DocExamples.own_component(label)],
+          text <- texts,
+          {component, names} <- DocExamples.events_lists(text, own),
+          component != nil,
+          do: {label, component, names}
+
+    assert length(lists) > 20, "found #{length(lists)} events lists"
+
+    failures =
+      for {label, component, names} <- lists,
+          unknown = names -- pushed_events(modules[component]),
+          unknown != [] do
+        "#{label}: <.#{component}> events names #{inspect(unknown)}, which it does not push"
+      end
+
+    assert failures == [], Enum.join(failures, "\n")
+  end
+
+  test "finds an events list in an example, and in inline code with or without a tag" do
+    markdown = """
+    Give it `events={["sky:enabled"]}`, or `<.map id="m" events={["map:moved"]} />`:
+
+        <.map id="m" />
+        <.marker id="p" map_id="m" lng_lat={[0, 0]} events={["marker:clicked", "marker:dragging"]} />
+    """
+
+    assert DocExamples.events_lists(markdown, "sky") == [
+             {"marker", ["marker:clicked", "marker:dragging"]},
+             {"sky", ["sky:enabled"]},
+             {"map", ["map:moved"]}
+           ]
+  end
+
+  defp pushed_events(nil), do: []
+
+  defp pushed_events(module) do
+    if function_exported?(module, :__events__, 0), do: module.__events__(), else: []
   end
 
   test "reports what does not compile, and what the compiler warns about" do
