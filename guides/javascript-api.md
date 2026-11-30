@@ -92,8 +92,11 @@ under `mapId`, even when one is registered now.
 get(mapId: string): Map | undefined
 ```
 
-The map registered under `mapId` now, or `undefined`, with a warning in the
-console.
+The map registered under `mapId` now, or `undefined`. It logs nothing
+either way, so it is the way to ask whether a map exists:
+`MapManager.get(mapId) !== undefined`. Code that needs the map and has
+none uses `requireMap`, which complains; code that can wait for it uses
+`whenReady` or `followMap`.
 
 ### `MapManager.isRegistered(mapId, map)`
 
@@ -118,8 +121,8 @@ The same as `MapManager.get(mapId)`.
 requireMap(mapId: string): Map
 ```
 
-The map registered under `mapId`. With none, it warns in the console as
-`get` does, then throws an `Error`.
+The map registered under `mapId`. With none, it warns in the console, then
+throws an `Error`; both name `mapId`.
 
 ### `followMap(mapId, attach)`
 

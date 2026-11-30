@@ -33,6 +33,34 @@ describe('MapManager registry', () => {
     expect(() => requireMap('a')).toThrow('Map with id "a" not found');
   });
 
+  // A lookup that finds nothing says so by returning undefined: code that
+  // checks whether a map exists yet must not flood the console (#109).
+  it('looks up a map that is not registered quietly, with get and useMap', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(MapManager.get('missing')).toBeUndefined();
+    expect(useMap('missing')).toBeUndefined();
+
+    MapManager.register('a', fakeMap());
+    warn.mockClear();
+    MapManager.unregister('a');
+    expect(MapManager.get('a')).toBeUndefined();
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('warns and throws, naming the id, when requireMap finds no map (#109)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    expect(() => requireMap('missing')).toThrow(
+      'Map with id "missing" not found. Make sure the map is mounted before accessing it.'
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0].join(' ')).toContain('Map with id "missing" not found');
+  });
+
   it('unregisters a map given with its id only while it is the one registered (#82)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const first = fakeMap();

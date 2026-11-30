@@ -255,6 +255,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   callback it is a request of the application's own and is sent whatever
   the map's `events`, as before, and so is `pushToLiveViewTarget`; both are
   still dropped quietly when they cannot be delivered.
+- `MapManager.get(mapId)`, and `useMap(mapId)`, which is the same, return
+  `undefined` for an id with no map without logging anything ([#109]).
+  Until 0.3.0 each miss logged a console warning, so code that asks
+  whether a map exists yet, polling say, flooded the console;
+  `MapManager.get(mapId) !== undefined` is now the quiet way to ask.
+  `requireMap(mapId)` is unchanged: with no map it warns, then throws an
+  `Error`, both naming the id. No component looked its map up with `get`:
+  they wait for it with `whenReady` and `followMap`, so what they log is
+  unchanged.
 
 ### Fixed
 
@@ -1629,6 +1638,7 @@ First public release.
 [#101]: https://github.com/CountlinkX-Solutions/maplibrex/issues/101
 [#102]: https://github.com/CountlinkX-Solutions/maplibrex/issues/102
 [#108]: https://github.com/CountlinkX-Solutions/maplibrex/issues/108
+[#109]: https://github.com/CountlinkX-Solutions/maplibrex/issues/109
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
