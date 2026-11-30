@@ -82,6 +82,12 @@ export function whilePaused(map: Map, change: () => void): void {
   }
 }
 
+/** Whether `a` and `b` have the same listener, by identity, for the same event types. */
+export function sameListeners<L>(a: Record<string, L>, b: Record<string, L>): boolean {
+  const types = Object.keys(a);
+  return types.length === Object.keys(b).length && types.every((type) => a[type] === b[type]);
+}
+
 /**
  * Deep equality of JSON values, regardless of object key order. A key whose
  * value is `undefined` counts as absent, as it would in JSON.

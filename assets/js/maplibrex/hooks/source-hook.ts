@@ -27,11 +27,17 @@
  * - `source:data` and `source:error`, for the source's map events, from the
  *   sources that report them;
  * - `source:error`, when MapLibre throws while adding or replacing the source.
+ *
+ * The map listeners behind `source:data` (`sourcedata` and
+ * `sourcedataloading`, which MapLibre fires for every tile of every source)
+ * are on the map only while the component asks for `source:data`, and the
+ * `error` listener only while it asks for `source:error`. They follow
+ * `updated()`.
  */
 
 import type { HookContext, LiveViewHook } from '../types';
 import { type InPlaceUpdates, ManagedSource, type SourceListener, type SourceSpec } from '../core/managed-source';
-import { push } from '../core/push';
+import { type EventPusher, push, wantsEvent } from '../core/push';
 
 /** The `data-config` of a source component; keys whose assign is nil are left out. */
 export interface SourceConfig {
@@ -59,8 +65,22 @@ export const TILE_UPDATES: InPlaceUpdates = {
   tiles: { method: 'setTiles', args: (spec) => [spec.tiles] }
 };
 
+/** The event each of the source's map listeners pushes. */
+const LISTENER_EVENTS: Record<string, string> = {
+  sourcedata: 'source:data',
+  sourcedataloading: 'source:data',
+  error: 'source:error'
+};
+
+/** The listeners of `all` whose event the component on `hook.el` asks for. */
+function listenersFor(hook: EventPusher, all: Record<string, SourceListener>): Record<string, SourceListener> {
+  return Object.fromEntries(Object.entries(all).filter(([type]) => wantsEvent(hook, LISTENER_EVENTS[type])));
+}
+
 interface SourceHookContext extends HookContext {
   _maplibrex_source?: ManagedSource;
+  /** Every map listener of the source, made once; those it asks for are on the map. */
+  _maplibrex_source_listeners?: Record<string, SourceListener>;
 }
 
 export function createSourceHook(definition: SourceHookDefinition): LiveViewHook {
@@ -110,10 +130,12 @@ export function createSourceHook(definition: SourceHookDefinition): LiveViewHook
         }
 
         const id = config.id;
+        const listeners = eventListeners(this, id) ?? {};
+        this._maplibrex_source_listeners = listeners;
         this._maplibrex_source = new ManagedSource(config.mapId, id, sourceSpec(config), {
           label: `${definition.name} "${id}"`,
           inPlace: definition.inPlace,
-          listeners: eventListeners(this, id),
+          listeners: listenersFor(this, listeners),
           onFirstAdd: () => push(this, 'source:added', { source_id: id }),
           onRemoved: () => push(this, 'source:removed', { source_id: id }),
           onError: (error) =>
@@ -134,6 +156,7 @@ export function createSourceHook(definition: SourceHookDefinition): LiveViewHook
       try {
         const config = readConfig(this.el);
         if (config) source.update(sourceSpec(config));
+        source.setListeners(listenersFor(this, this._maplibrex_source_listeners ?? {}));
       } catch (error) {
         console.error(`[MaplibreX] Error updating ${definition.name}:`, error);
       }
