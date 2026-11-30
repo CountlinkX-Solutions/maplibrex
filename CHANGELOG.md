@@ -36,6 +36,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lets a misspelt `handle_event/3` clause show. Markup written by hand for a
   hook, without the component, pushes nothing unless its `data-config` has
   an `events` key: `"all"`, or a list of names.
+- `<.sky>` sets MapLibre's sky, and takes MapLibre's sky properties as its
+  attributes ([#14]). Until 0.3.0 it drew no sky on any supported
+  maplibre-gl version: its hook added a layer of type `"sky"` with Mapbox
+  GL sky paint properties, and MapLibre has no such layer type. Its sky is
+  a property of the style, which the component now sets with
+  `map.setSky()`. The attributes are the properties of MapLibre's sky
+  specification, in snake_case: `sky_color`, `horizon_color` and
+  `fog_color` take a color string, `fog_ground_blend`, `horizon_fog_blend`,
+  `sky_horizon_blend` and `atmosphere_blend` a number from 0 to 1, and each
+  takes a MapLibre expression as a list, such as
+  `["interpolate", ["linear"], ["zoom"], 0, 1, 12, 0]`. An attribute not
+  given, or `nil`, has MapLibre's default; any other value raises an
+  `ArgumentError`. The Mapbox attributes `type`, `atmosphere_sun`,
+  `atmosphere_sun_intensity`, `atmosphere_color`, `atmosphere_halo_color`,
+  `gradient_center`, `gradient_radius` and `gradient` are removed, with no
+  deprecation, as they never drew anything. The events are named as the
+  terrain component's: `sky:enabled`, once, the first time the component
+  sets its sky, and `sky:disabled`, when it is removed and takes its sky
+  off, both with no payload keys; `sky:added` and `sky:removed` are gone,
+  and an `events` list that names them raises. Like `terrain`, the sky can
+  come before or after its map, follows its attributes in place, comes back
+  after a map style change and on a map rendered again under its id, and
+  goes with the component, which leaves the map with no sky. MapLibre draws
+  the sky above the horizon only: on a flat map it shows from a pitch of
+  about 69 degrees, past MapLibre's default maximum pitch of 60, so the map
+  needs a `max_pitch` too.
+
+  **Migration from 0.3.0.** Replace the attributes with MapLibre's:
+  `<.sky map_id="map" type="atmosphere" atmosphere_color="#87ceeb" />`
+  becomes `<.sky map_id="map" sky_color="#87ceeb" />`, and
+  `handle_event/3` clauses for `sky:added` and `sky:removed` become clauses
+  for `sky:enabled` and `sky:disabled`.
 
 ### Changed
 

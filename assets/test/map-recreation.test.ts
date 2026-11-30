@@ -58,6 +58,7 @@ const DOTS = component('dots', 'GeoJSONLayerHook', {
 
 const DEM = component('dem', 'RasterDEMSourceHook', { id: 'dem', url: 'https://tiles.example.com/dem.json' });
 const TERRAIN = component('terrain', 'TerrainHook', { sourceId: 'dem', exaggeration: 1.5 });
+const sky = (color: string) => component('sky-m', 'SkyHook', { sky: { 'sky-color': color, 'atmosphere-blend': 0.5 } });
 
 /** An animated custom layer: it asks its map for continuous repaint. */
 const SWIRL = component('swirl', 'CustomLayerHook', {
@@ -206,6 +207,18 @@ describe.each(RECREATIONS)('a map rendered again under its id, by %s (#82)', (_n
     expect(registered()).not.toBe(first);
     expect(registered().getTerrain()).toMatchObject({ source: 'dem', exaggeration: 1.5 });
     expect(pushedNames(lv, 'terrain:')).toEqual(['terrain:enabled']);
+  });
+
+  it('gets the sky of the component that outlived the old one, as it is rendered now, pushing no second sky:enabled (#14)', () => {
+    const lv = renderLiveView(mapElement() + sky('#199EF3'), { realMapHook: true });
+    const first = registered();
+    expect(first.getSky()).toEqual({ 'sky-color': '#199EF3', 'atmosphere-blend': 0.5 });
+
+    recreate(lv, sky('#ff8800'));
+
+    expect(registered()).not.toBe(first);
+    expect(registered().getSky()).toEqual({ 'sky-color': '#ff8800', 'atmosphere-blend': 0.5 });
+    expect(pushedNames(lv, 'sky:')).toEqual(['sky:enabled']);
   });
 
   it('gets a terrain control switched on, which sets its terrain there, and a <.terrain> standing by for it', () => {

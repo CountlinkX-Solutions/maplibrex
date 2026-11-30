@@ -302,8 +302,7 @@ that map is on it. Warnings and errors are always logged.
 `geolocate_control`, `attribution_control`, `terrain_control`, `control`,
 `control_button`, `control_group`, `zoom_range`
 
-**3D & terrain** — `terrain`, `sky` (`sky` does not work yet:
-[#14](https://github.com/CountlinkX-Solutions/maplibrex/issues/14))
+**3D & terrain** — `terrain`, `sky`
 
 **Advanced** — `deckgl_layer`, `custom_layer`
 
@@ -312,7 +311,7 @@ Every component is documented with attributes, events and examples on
 
 Components find their map through `map_id`, so they can sit anywhere in the
 same LiveView as their `<.map>`, or be nested in it. The layer and source
-components, `geojson_layer`, `custom_layer` and `terrain` can come before or
+components, `geojson_layer`, `custom_layer`, `terrain` and `sky` can come before or
 after their map and their source: each appears as soon as the map can take
 it, follows its assigns, and comes back after a map style change. A layer or source component
 whose id is already on the map, from the map style or your own code, takes
@@ -322,8 +321,8 @@ after their map, follow their assigns and, several in one corner, keep the
 order of the template. Markers and popups too can come before or after
 their map and follow their assigns; a map style change leaves them alone.
 All of these also come back on a `<.map>` that is removed and rendered again
-under the same id (behind `:if`, say). `sky` and `deckgl_layer` still have to
-come after their map.
+under the same id (behind `:if`, say). `deckgl_layer` still has to come after
+its map.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on
