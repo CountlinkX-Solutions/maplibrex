@@ -153,8 +153,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change and on a map rendered again under its id, repaints the map
   continuously only while it draws within its zoom range, and releases its
   GPU resources and its repaint when it goes. It draws on Mercator and on
-  the globe, needs WebGL 2, and pushes `flow:error` when its field cannot be
-  loaded.
+  the globe and needs WebGL 2. When asked for, it pushes `flow:clicked`
+  with the flow at a clicked point (`u`, `v`, `speed`, and the `direction`
+  the flow goes towards, in degrees clockwise from north) and `flow:error`
+  when its field cannot be loaded.
 
 ### Changed
 

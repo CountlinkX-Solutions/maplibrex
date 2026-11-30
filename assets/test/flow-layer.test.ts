@@ -536,3 +536,119 @@ describe('flow layers in a LiveView', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 });
+
+describe('flow:clicked: the flow at a clicked point (#86)', () => {
+  // EAST_NORTH over the world, ranges [-10, 10]: its west pixel (centre
+  // 90°W) is u 10, v 0.04 (byte 128); its east pixel (centre 90°E) u 0.04, v 10.
+  const nearZero = -10 + (20 * 128) / 255;
+  const click = (map: FakeMap, lng: number, lat: number) => map.emit('click', { type: 'click', lngLat: { lng, lat } });
+
+  it('pushes u, v, speed and the direction the flow goes towards at the point clicked, when asked for', async () => {
+    const map = mapWithBasemap();
+    const m = mountHook(FlowLayerHook, configFor({ events: ['flow:clicked'] }));
+    await load('/fields/wind.png');
+
+    click(map, -90, 10);
+    click(map, 90, -10);
+
+    expect(m.hook.pushEvent).toHaveBeenNthCalledWith(1, 'flow:clicked', {
+      layer_id: ID,
+      layerId: ID,
+      lngLat: [-90, 10],
+      u: 10,
+      v: expect.closeTo(nearZero, 10),
+      speed: expect.closeTo(Math.hypot(10, nearZero), 10),
+      // East, a hair north of it.
+      direction: expect.closeTo(90 - (Math.atan(nearZero / 10) * 180) / Math.PI, 10)
+    });
+    expect(m.hook.pushEvent).toHaveBeenNthCalledWith(2, 'flow:clicked', expect.objectContaining({ lngLat: [90, -10], v: 10 }));
+    expect((m.hook.pushEvent as any).mock.calls[1][1].direction).toBeCloseTo((Math.atan(nearZero / 10) * 180) / Math.PI, 10);
+  });
+
+  it('reports the longitude of a click on another world copy wrapped, with the flow there', async () => {
+    const map = mapWithBasemap();
+    const m = mountHook(FlowLayerHook, configFor({ events: ['flow:clicked'] }));
+    await load('/fields/wind.png');
+
+    click(map, 270, 10);
+
+    expect(m.hook.pushEvent).toHaveBeenCalledWith('flow:clicked', expect.objectContaining({ lngLat: [-90, 10], u: 10 }));
+  });
+
+  it('pushes nothing for a click outside the field, or where it has no data', async () => {
+    const map = mapWithBasemap();
+    const m = mountHook(FlowLayerHook, configFor({ events: ['flow:clicked'], bounds: [-60, 0, 0, 40] }));
+    await load('/fields/wind.png', { width: 2, height: 1, pixels: new Uint8Array([255, 128, 0, 255, 0, 0, 0, 0]) });
+
+    click(map, 10, 20);
+    click(map, -30, -5);
+    click(map, -10, 20);
+    expect(m.hook.pushEvent).not.toHaveBeenCalled();
+
+    click(map, -50, 20);
+    expect(m.hook.pushEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('pushes nothing before its field has loaded, nor while it is not drawn at the zoom', async () => {
+    const map = mapWithBasemap();
+    const m = mountHook(FlowLayerHook, configFor({ events: ['flow:clicked'], maxZoom: 3 }));
+
+    click(map, -90, 10);
+    await load('/fields/wind.png');
+    click(map, -90, 10);
+    map.zoom = 2;
+    click(map, -90, 10);
+
+    expect(m.hook.pushEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the field drawn, while a new one loads', async () => {
+    const map = mapWithBasemap();
+    const m = mountHook(FlowLayerHook, configFor({ events: ['flow:clicked'] }));
+    await load('/fields/wind.png');
+    m.update(configFor({ events: ['flow:clicked'], field: '/next.png' }));
+
+    click(map, -90, 10);
+    await load('/next.png', CALM);
+    click(map, -90, 10);
+
+    const pushed = (m.hook.pushEvent as any).mock.calls.map(([, payload]: [string, { u: number }]) => payload.u);
+    expect(pushed).toEqual([10, nearZero]);
+  });
+
+  it('listens for clicks on the map only while flow:clicked is asked for, and not once it goes', async () => {
+    const map = mapWithBasemap();
+    const m = mountHook(FlowLayerHook, configFor({ events: ['flow:error'] }));
+    await load('/fields/wind.png');
+    expect(map.listenerCount('click')).toBe(0);
+
+    m.update(configFor({ events: 'all' }));
+    expect(map.listenerCount('click')).toBe(1);
+    click(map, -90, 10);
+    expect(m.hook.pushEvent).toHaveBeenCalledTimes(1);
+
+    m.update(configFor({ events: ['flow:clicked'] }));
+    expect(map.listenerCount('click')).toBe(1);
+    m.update(configFor({ events: [] }));
+    expect(map.listenerCount('click')).toBe(0);
+
+    m.update(configFor({ events: ['flow:clicked'] }));
+    m.destroy();
+    expect(map.listenerCount('click')).toBe(0);
+  });
+
+  it('on a map rendered again under its id, it listens there (#82)', async () => {
+    const first = mapWithBasemap();
+    const m = mountHook(FlowLayerHook, configFor({ events: ['flow:clicked'] }));
+    await load('/fields/wind.png');
+
+    first.remove();
+    MapManager.unregister('map');
+    const next = mapWithBasemap();
+    click(first, -90, 10);
+    click(next, -90, 10);
+
+    expect(first.listenerCount('click')).toBe(0);
+    expect(m.hook.pushEvent).toHaveBeenCalledTimes(1);
+  });
+});

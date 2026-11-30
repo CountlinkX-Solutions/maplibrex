@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { RAMP_SIZE, parseHexColor, rampOf } from '../js/maplibrex/flow/ramp';
-import { prepareField, wrapsAround } from '../js/maplibrex/flow/field';
+import { type Bounds, type FlowField, flowReading, prepareField, readField, wrapsAround } from '../js/maplibrex/flow/field';
 import { MAX_LATITUDE, mercatorY, seedRegion } from '../js/maplibrex/flow/seed';
 
 /** The RGBA of texel `i` of `pixels`. */
@@ -147,5 +147,91 @@ describe('seedRegion()', () => {
   it('is null for a view that holds no part of the field', () => {
     expect(seedRegion(view(50, 0, 60, 10), [10, 30, 40, 60])).toBeNull();
     expect(seedRegion(view(10, 0, 20, 10), [10, 30, 40, 60])).toBeNull();
+  });
+});
+
+describe('readField()', () => {
+  // 4 by 2 pixels over the world: each pixel 90° wide and 90° high, centres at
+  // 135°W, 45°W, 45°E, 135°E and 45°N, 45°S. Ranges [-10, 10]: byte 0 is -10,
+  // 255 is 10, and 51 is -6.
+  const byte = (value: number) => Math.round(((value + 10) / 20) * 255);
+  const pixel = (u: number, v: number, alpha = 255) => [byte(u), byte(v), 0, alpha];
+  const field = (bounds: Bounds = [-180, -90, 180, 90]): FlowField => ({
+    width: 4,
+    height: 2,
+    pixels: new Uint8Array([
+      ...pixel(10, 0), ...pixel(0, 10), ...pixel(-10, 0), ...pixel(0, -10),
+      ...pixel(2, 2), ...pixel(2, 2), ...pixel(6, 6, 0), ...pixel(-6, -6)
+    ]),
+    bounds,
+    uRange: [-10, 10],
+    vRange: [-10, 10]
+  });
+  const decoded = (value: number) => -10 + (20 * byte(value)) / 255;
+
+  it('is the decoded value at a pixel centre', () => {
+    expect(readField(field(), -135, 45)).toEqual({ u: 10, v: decoded(0) });
+    expect(readField(field(), -45, 45)).toEqual({ u: decoded(0), v: 10 });
+    expect(readField(field(), 135, -45)).toEqual({ u: decoded(-6), v: decoded(-6) });
+  });
+
+  it('interpolates linearly between pixel centres, as the GPU does', () => {
+    const halfway = readField(field(), -90, 45)!;
+
+    expect(halfway.u).toBeCloseTo((10 + decoded(0)) / 2, 10);
+    expect(halfway.v).toBeCloseTo((decoded(0) + 10) / 2, 10);
+  });
+
+  it('wraps around the antimeridian in a field 360 degrees wide', () => {
+    // 180°: halfway from the last column's centre (135°E) to the first's (135°W).
+    const across = readField(field(), 180, 45)!;
+
+    expect(across.u).toBeCloseTo((decoded(0) + 10) / 2, 10);
+    expect(readField(field(), -180, 45)).toEqual(across);
+    expect(readField(field(), 540, 45)).toEqual(across);
+  });
+
+  it('has no value at a pixel without data, nor where it weighs more than half, as the GPU sees it', () => {
+    expect(readField(field(), 45, -45)).toBeNull();
+    // 80°E: 61% of the pixel without data (centre 45°E), 39% of the next (135°E).
+    expect(readField(field(), 80, -45)).toBeNull();
+    expect(readField(field(), 100, -45)).not.toBeNull();
+  });
+
+  it('has no value outside the field', () => {
+    const regional = field([-20, 0, 20, 10]);
+
+    expect(readField(regional, 0, 5)).not.toBeNull();
+    expect(readField(regional, 25, 5)).toBeNull();
+    expect(readField(regional, 0, 11)).toBeNull();
+    expect(readField(regional, 0, -1)).toBeNull();
+  });
+
+  it('finds a point of a regional field across the antimeridian on either side of it', () => {
+    const pacific = field([120, -60, 300, 60]);
+
+    expect(readField(pacific, -170, 0)).toEqual(readField(pacific, 190, 0));
+    expect(readField(pacific, -170, 0)).not.toBeNull();
+    expect(readField(pacific, 0, 0)).toBeNull();
+  });
+});
+
+describe('flowReading()', () => {
+  it.each([
+    [0, 10, 0],
+    [10, 0, 90],
+    [0, -10, 180],
+    [-10, 0, 270],
+    [5, 5, 45]
+  ])('u %d, v %d goes towards %d degrees clockwise from north', (u, v, direction) => {
+    const reading = flowReading({ u, v });
+
+    expect(reading.speed).toBeCloseTo(Math.hypot(u, v), 10);
+    expect(reading.direction).toBeCloseTo(direction, 10);
+    expect(reading).toMatchObject({ u, v });
+  });
+
+  it('has no direction where the flow is still', () => {
+    expect(flowReading({ u: 0, v: 0 })).toEqual({ u: 0, v: 0, speed: 0, direction: null });
   });
 });

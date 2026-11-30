@@ -48,7 +48,7 @@ defmodule MaplibreX.EventsAttrTest do
     {C.BackgroundLayer, :background_layer, %{id: "l", map_id: "map"}, @layer},
     {C.FlowLayer, :flow_layer,
      %{id: "wind", map_id: "map", field: "/wind.png", u_range: [-1, 1], v_range: [-1, 1]},
-     ~w(flow:error)},
+     ~w(flow:clicked flow:error)},
     {C.GeoJSONLayer, :geojson_layer,
      %{
        id: "points",
