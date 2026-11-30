@@ -2,7 +2,7 @@
  * EventDispatcher - Bidirectional event plumbing between MapLibre and LiveView
  * 
  * This module handles communication in both directions:
- * 1. Map events → LiveView (via pushEvent)
+ * 1. Map events → LiveView (via `push`, core/push.ts)
  * 2. LiveView events → map (via handleEvent)
  */
 
@@ -17,7 +17,7 @@ import type {
 import { debounce } from '../utils/debounce';
 import { type Camera, CameraReports } from './camera-reports';
 import { essentialOption, given } from './options';
-import { type PushOutcome, push, settle } from './push';
+import { type PushOutcome, push, request } from './push';
 import { changeStyle } from './style-change';
 
 /** The map event names MapLibre accepts. */
@@ -234,12 +234,14 @@ export class EventDispatcher {
   }
 
   /**
-   * Push an event to LiveView, through `push` (core/push.ts): only if the
-   * map's `events` list, when it has one, names it, and dropped quietly if it
-   * cannot be delivered. With `callback` it is a request, always sent.
+   * Push an event to LiveView, dropped quietly if it cannot be delivered.
+   * Without `callback` it is one of the map's events, through `push`
+   * (core/push.ts): sent only if the map's `events` list names it, or is
+   * `:all` (#45). With `callback` it is a request of the application's own,
+   * through `request`: always sent, and `callback` gets the reply.
    */
   pushToLiveView(event: string, payload: any, callback?: () => void): PushOutcome {
-    return push(this.hook, event, payload, callback);
+    return callback ? request(this.hook, event, payload, callback) : push(this.hook, event, payload);
   }
 
   /**
@@ -255,15 +257,13 @@ export class EventDispatcher {
   }
 
   /**
-   * Push an event to a specific target selector in LiveView; dropped quietly
-   * if it cannot be delivered.
+   * Push an event of the application's own to a specific target selector in
+   * LiveView, through `request` (core/push.ts): not one of the map's events,
+   * so its `events` list does not filter it; dropped quietly if it cannot be
+   * delivered. The library itself never calls this.
    */
   pushToLiveViewTarget(selector: string, event: string, payload: any, callback?: () => void): void {
-    try {
-      settle(this.hook.pushEventTo(selector, event, payload, callback), event);
-    } catch {
-      // The view is gone: there is nobody left to tell.
-    }
+    request(this.hook, event, payload, callback, selector);
   }
 
   /**
