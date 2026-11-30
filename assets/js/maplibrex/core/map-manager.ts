@@ -125,28 +125,28 @@ class MapManagerClass {
   }
 
   /**
-   * Look up a map instance by id
+   * The map registered under `mapId` now, or `undefined`, quietly: a miss
+   * is an answer, not a fault, so code can ask whether a map exists yet
+   * without flooding the console (#109). `getOrThrow` is the lookup that
+   * complains.
    */
   get(mapId: string): Map | undefined {
-    const map = this.maps[mapId];
-    
-    if (!map) {
-      this.log('warn', `Map with id "${mapId}" not found`);
-    }
-    
-    return map;
+    return this.maps[mapId];
   }
 
   /**
-   * Look up a map instance, raising if it does not exist
+   * The map registered under `mapId`. With none, it warns in the console,
+   * then throws: the caller needs the map, so a miss is a mistake, such as
+   * a wrong id.
    */
   getOrThrow(mapId: string): Map {
     const map = this.get(mapId);
-    
+
     if (!map) {
+      this.log('warn', `Map with id "${mapId}" not found`);
       throw new Error(`Map with id "${mapId}" not found. Make sure the map is mounted before accessing it.`);
     }
-    
+
     return map;
   }
 
@@ -320,16 +320,16 @@ export function followMap(mapId: string, attach: MapAttach): () => void {
 }
 
 /**
- * Safely look up a map
- * Handy inside components
+ * The map registered under `mapId`, or `undefined`, quietly: the same as
+ * `MapManager.get`
  */
 export function useMap(mapId: string): Map | undefined {
   return MapManager.get(mapId);
 }
 
 /**
- * Look up a map or raise
- * Use when the map is required
+ * The map registered under `mapId`; with none, a warning in the console and
+ * an `Error` (see `MapManager.getOrThrow`)
  */
 export function requireMap(mapId: string): Map {
   return MapManager.getOrThrow(mapId);

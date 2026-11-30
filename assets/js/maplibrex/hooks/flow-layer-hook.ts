@@ -303,7 +303,7 @@ class FlowLayer {
 
   /** Whether `map` is still the map registered under the layer's `mapId`: its hook unregisters it once removed. */
   private isRegistered(map: Map): boolean {
-    return MapManager.has(this.config.mapId) && MapManager.get(this.config.mapId) === map;
+    return MapManager.isRegistered(this.config.mapId, map);
   }
 }
 
