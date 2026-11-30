@@ -84,6 +84,7 @@ defmodule MaplibreX.MixProject do
         mix.exs
         package.json
         README.md
+        guides
         LICENSE
         CHANGELOG.md
         CONTRIBUTING.md

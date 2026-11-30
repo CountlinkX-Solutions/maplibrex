@@ -44,6 +44,16 @@ defmodule MaplibreX.PackageTest do
     assert Enum.filter(packaged(root), &String.starts_with?(&1, "priv/")) == [@bundle]
   end
 
+  # The packaged README links to the guides, as the docs do; a guide left
+  # out of `files` is a dead link in `deps/maplibrex`.
+  test "ships every extra of the docs" do
+    packaged = packaged(File.cwd!())
+
+    for extra <- Mix.Project.config()[:docs][:extras] do
+      assert extra in packaged, "#{extra} is an extra of the docs, but not in the package"
+    end
+  end
+
   test "every entry of files matches something in the checkout" do
     for entry <- @files do
       assert Path.wildcard(entry, match_dot: true) != [], "#{entry} matches nothing"
