@@ -216,6 +216,46 @@ describe('readField()', () => {
   });
 });
 
+// A 1° global grid from a weather model, 360 by 181 points from 90°N to 90°S
+// with its first column at 180°W: its pixels are centred on the poles and on
+// 180°W, so its bounds, the outer edges of the pixels, go half a degree past
+// them (#111). Red is the column halved and green the row, with ranges of
+// [0, 255]: a byte decodes to itself.
+describe('a 1° global grid with points on the poles and at 180°W (#111)', () => {
+  const BOUNDS: Bounds = [-180.5, -90.5, 179.5, 90.5];
+  const [width, height] = [360, 181];
+  const pixels = new Uint8Array(width * height * 4);
+  for (let row = 0; row < height; row++) {
+    for (let col = 0; col < width; col++) {
+      pixels.set([Math.floor(col / 2), row, 0, 255], (row * width + col) * 4);
+    }
+  }
+  const grid: FlowField = { width, height, pixels, bounds: BOUNDS, uRange: [0, 255], vRange: [0, 255] };
+  const view = (west: number, south: number, east: number, north: number) => ({ west, south, east, north });
+
+  it('wraps around', () => {
+    expect(wrapsAround(BOUNDS)).toBe(true);
+  });
+
+  it('reads each point at its own longitude and latitude, the poles and 180°W included', () => {
+    expect(readField(grid, -180, 90)).toEqual({ u: 0, v: 0 });
+    expect(readField(grid, 180, 90)).toEqual({ u: 0, v: 0 });
+    expect(readField(grid, 0, 0)).toEqual({ u: 90, v: 90 });
+    expect(readField(grid, 179, -90)).toEqual({ u: 179, v: 180 });
+  });
+
+  it('interpolates across the antimeridian, between the last column (179°E) and the first (180°W)', () => {
+    expect(readField(grid, 179.5, 10)).toEqual({ u: 179 / 2, v: 80 });
+  });
+
+  it('starts particles within Mercator, whose y is finite, however far the bounds go past the poles', () => {
+    const seed = seedRegion(view(-200, -89.9, 200, 89.9), BOUNDS)!;
+
+    expect(seed).toEqual({ west: -180.5, width: 360, south: -MAX_LATITUDE, north: MAX_LATITUDE });
+    expect([mercatorY(seed.north), mercatorY(seed.south)].every(Number.isFinite)).toBe(true);
+  });
+});
+
 describe('flowReading()', () => {
   it.each([
     [0, 10, 0],

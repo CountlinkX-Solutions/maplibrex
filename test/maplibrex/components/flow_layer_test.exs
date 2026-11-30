@@ -108,6 +108,44 @@ defmodule MaplibreX.Components.FlowLayerTest do
       assert config(bounds: [120, -60, 300, 60])["bounds"] == [120, -60, 300, 60]
     end
 
+    # `bounds` are the outer edges of the pixels: those of a grid with points
+    # on the poles and at 180°W lie half a cell beyond them (#111).
+    test "takes the edges of a grid with points on the poles and at 180°W, up to 5 degrees out" do
+      for bounds <- [
+            # 1° (GFS): 360 by 181 points
+            [-180.5, -90.5, 179.5, 90.5],
+            # 0.25° (GFS, ERA5): 1440 by 721 points
+            [-180.125, -90.125, 179.875, 90.125],
+            # 2.5° (NCEP/NCAR reanalysis): 144 by 73 points
+            [-181.25, -91.25, 178.75, 91.25],
+            # the margin's limits
+            [-185, -95, 175, 95]
+          ] do
+        assert config(bounds: bounds)["bounds"] == bounds
+      end
+    end
+
+    test "takes every bounds its docs give" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
+        Code.fetch_docs(MaplibreX.Components.FlowLayer)
+
+      [function_doc] =
+        for {{:function, :flow_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
+
+      number = ~S"-?\d+(?:\.\d+)?"
+
+      documented =
+        ~r/\[(#{number}), (#{number}), (#{number}), (#{number})\]/
+        |> Regex.scan(moduledoc <> function_doc, capture: :all_but_first)
+        |> Enum.map(fn values -> Enum.map(values, &elem(Float.parse(&1), 0)) end)
+
+      assert [-180.5, -90.5, 179.5, 90.5] in documented
+
+      for bounds <- documented do
+        assert config(bounds: bounds)["bounds"] == bounds
+      end
+    end
+
     test "renders the class on the element" do
       assert render_flow(class: "wind-layer") =~ ~s(class="wind-layer")
     end
@@ -189,9 +227,12 @@ defmodule MaplibreX.Components.FlowLayerTest do
             [10, 0, 0, 60],
             [0, 60, 10, 0],
             [-190, 0, 10, 60],
-            [0, -91, 10, 60],
-            [0, 0, 10, 91],
-            [-180, -90, 190, 90]
+            [-185.01, 0, 10, 60],
+            [0, -95.01, 10, 60],
+            [0, 0, 10, 95.01],
+            [-180, -90, 190, 90],
+            # longitude and latitude swapped
+            [-90, -180, 90, 180]
           ] do
         assert error(bounds: bounds) =~ "bounds must be [west, south, east, north]",
                "#{inspect(bounds)} did not raise"
