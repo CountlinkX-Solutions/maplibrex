@@ -16,12 +16,18 @@ defmodule MaplibreX.Components.DeckGlLayer do
   `--external:@deck.gl/*`. With the packages installed, that profile includes
   them in `app.js`. See the installation guide in the README.
 
-  > #### Requires maplibre-gl v5 {: .warning}
+  > #### deck.gl 9.4 or later {: .info}
   >
-  > `@deck.gl/mapbox` reads MapLibre's internal `map.transform`, which
-  > maplibre-gl v6 removed, and every published version still does. Under v6
-  > this component raises with a message naming the constraint. The rest of
-  > MaplibreX works on both v5 and v6.
+  > The layer draws with `MapLibreOverlay` from `@deck.gl/maplibre`, which
+  > deck.gl 9.4 added, in interleaved mode, on maplibre-gl 5 and 6. Install
+  > `@deck.gl/core`, `@deck.gl/layers`, `@deck.gl/aggregation-layers` and
+  > `@deck.gl/maplibre`, 9.4 or later; `@deck.gl/mapbox` is no longer used.
+  > Without `@deck.gl/maplibre`, or with an older deck.gl, the layer logs an
+  > error that names the packages to install, and pushes it as
+  > `deckgl:error` when its `events` name that event. With maplibre-gl 6,
+  > use 6.9.1 or later: before it, the MapLibre layers drawn after a deck.gl
+  > layer, such as the labels above a layer given `before_id`, can change
+  > size or disappear.
 
   ## Attributes
 

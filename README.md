@@ -70,14 +70,14 @@ MaplibreX does not bundle MapLibre GL — your application owns that version.
 npm install --prefix assets maplibre-gl
 ```
 
-This installs the latest release. Install `maplibre-gl@5` instead if you need
-version 5; the table below says when.
+This installs the latest release. Install `maplibre-gl@5` instead if your
+application needs version 5; MaplibreX works with both.
 
-Only if you plan to use `<.deckgl_layer>`:
+Only if you plan to use `<.deckgl_layer>`, deck.gl 9.4 or later:
 
 ```bash
 npm install --prefix assets @deck.gl/core @deck.gl/layers \
-                            @deck.gl/aggregation-layers @deck.gl/mapbox
+                            @deck.gl/aggregation-layers @deck.gl/maplibre
 ```
 
 If you skip them, step 3 adds the esbuild flag that lets the build succeed
@@ -89,15 +89,17 @@ MaplibreX supports `>=5.0.0 <7.0.0`.
 
 | | maplibre-gl v5 | maplibre-gl v6 |
 | --- | --- | --- |
-| Every component except `deckgl_layer` | ✅ | ✅ |
-| `<.deckgl_layer>` | ✅ | ❌ |
+| Every other component | ✅ | ✅ |
+| `<.deckgl_layer>` | ✅ | ✅ 6.9.1 or later |
 | Extra install step | none | serve the worker (step 4) |
 
-deck.gl is the single exception: `@deck.gl/mapbox` reads MapLibre's internal
-`map.transform`, which v6 removed. Every published version, including the 9.4
-alphas, still does. If you use `<.deckgl_layer>`, pin `maplibre-gl` to
-`^5.0.0`; MaplibreX raises a message saying exactly this rather than letting
-deck.gl fail with an opaque error.
+`<.deckgl_layer>` draws with `MapLibreOverlay` from `@deck.gl/maplibre`, which
+deck.gl 9.4 added for maplibre-gl 5 and 6. With maplibre-gl 6, use 6.9.1 or
+later: before it, the MapLibre layers drawn after a deck.gl layer, such as the
+basemap labels above a layer given `before_id`, can change size or disappear
+([visgl/deck.gl#10700](https://github.com/visgl/deck.gl/issues/10700), fixed
+in maplibre-gl 6.9.1). Without `@deck.gl/maplibre`, or with a deck.gl older
+than 9.4, the layer reports an error that names the packages to install.
 
 maplibre-gl v6 is published as ES modules only. That does not change how
 `app.js` is loaded: esbuild bundles v6 into it like any other package, and the

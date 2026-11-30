@@ -3,9 +3,6 @@
   "version": "0.3.0",
   "description": "MapLibre GL JS components for Phoenix LiveView",
   "license": "MIT",
-  "comments": {
-    "maplibre-gl": "maplibre-gl v6 is supported for every component except <.deckgl_layer>: @deck.gl/mapbox still reads the internal map.transform that v6 removed. Pin maplibre-gl to ^5.0.0 if you use deck.gl layers."
-  },
   "author": "Yendris Rogelio Cruz Mendoza <admin@countlinkx.com>",
   "repository": {
     "type": "git",
@@ -26,10 +23,10 @@
   },
   "sideEffects": false,
   "peerDependencies": {
-    "@deck.gl/aggregation-layers": "^9.0.0",
-    "@deck.gl/core": "^9.0.0",
-    "@deck.gl/layers": "^9.0.0",
-    "@deck.gl/mapbox": "^9.0.0",
+    "@deck.gl/aggregation-layers": "^9.4.0",
+    "@deck.gl/core": "^9.4.0",
+    "@deck.gl/layers": "^9.4.0",
+    "@deck.gl/maplibre": "^9.4.0",
     "maplibre-gl": ">=5.0.0 <7.0.0"
   },
   "peerDependenciesMeta": {
@@ -42,7 +39,7 @@
     "@deck.gl/layers": {
       "optional": true
     },
-    "@deck.gl/mapbox": {
+    "@deck.gl/maplibre": {
       "optional": true
     }
   }

@@ -10,7 +10,7 @@ external_peers = ~w(
   --external:@deck.gl/core
   --external:@deck.gl/layers
   --external:@deck.gl/aggregation-layers
-  --external:@deck.gl/mapbox
+  --external:@deck.gl/maplibre
 )
 
 # esbuild builds the distributable hook bundle into priv/static.

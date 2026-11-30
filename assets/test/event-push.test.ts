@@ -17,7 +17,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { FakeOverlay } = vi.hoisted(() => {
-  /** deck.gl's MapboxOverlay: a map control that reports picks through the callbacks it was given. */
+  /** deck.gl's MapLibreOverlay: a map control that reports picks through the callbacks it was given. */
   class FakeOverlay {
     static last?: FakeOverlay;
     constructor(public props: Record<string, any>) {
@@ -38,7 +38,7 @@ const { FakeOverlay } = vi.hoisted(() => {
 // whose props ask for it fails to build.
 vi.mock('../js/maplibrex/utils/deckgl-lazy-loader', () => ({
   loadDeckGL: async () => ({}),
-  requireDeckGL: () => ({ mapbox: { MapboxOverlay: FakeOverlay } })
+  requireDeckGL: () => ({ maplibre: { MapLibreOverlay: FakeOverlay } })
 }));
 vi.mock('../js/maplibrex/utils/deckgl-layer-factory', () => ({
   createDeckLayer: (config: { id: string; props?: { fail?: boolean } }) => {

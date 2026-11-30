@@ -68,6 +68,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   becomes `<.sky map_id="map" sky_color="#87ceeb" />`, and
   `handle_event/3` clauses for `sky:added` and `sky:removed` become clauses
   for `sky:enabled` and `sky:disabled`.
+- `<.deckgl_layer>` draws with `MapLibreOverlay` from `@deck.gl/maplibre`,
+  and works on maplibre-gl 6 ([#11]). Until 0.3.0 it used `MapboxOverlay`
+  from `@deck.gl/mapbox`, which reads the internal `map.transform` that
+  maplibre-gl 6 removed, so the component refused to load on v6 and an
+  application that used it had to pin maplibre-gl to `^5.0.0`. deck.gl 9.4
+  added `@deck.gl/maplibre` for maplibre-gl 5 and 6, so the optional
+  `@deck.gl/*` peer dependencies now start at 9.4 (`^9.4.0`), and
+  `@deck.gl/maplibre` replaces `@deck.gl/mapbox` among them. The overlay is
+  interleaved as before, and the attributes, events and payloads are
+  unchanged. Without `@deck.gl/maplibre` (with only `@deck.gl/mapbox`
+  installed, say), or with an `@deck.gl/core` older than 9.4, the layer logs
+  an error that names the packages to install, and pushes it as
+  `deckgl:error`. With maplibre-gl 6, use 6.9.1 or later: before it, the
+  MapLibre layers drawn after a deck.gl layer, such as the labels above a
+  layer given `before_id`, can change size or disappear
+  ([visgl/deck.gl#10700](https://github.com/visgl/deck.gl/issues/10700),
+  fixed in maplibre-gl 6.9.1). `MapLibreOverlay` takes one interleaved
+  overlay per map, and each `<.deckgl_layer>` creates its own: a second one
+  on the same map fails with deck.gl's "MapLibreOverlay supports one
+  interleaved overlay per map", logged and pushed as `deckgl:error`. Until
+  0.3.0 a second one took over the first one's deck.gl instance and
+  replaced its layers.
+
+  **Migration from 0.3.0.** Replace `@deck.gl/mapbox` with
+  `@deck.gl/maplibre`, and bring the other deck.gl packages to 9.4:
+
+  ```bash
+  npm uninstall --prefix assets @deck.gl/mapbox
+  npm install --prefix assets @deck.gl/core@^9.4.0 @deck.gl/layers@^9.4.0 \
+                              @deck.gl/aggregation-layers@^9.4.0 @deck.gl/maplibre@^9.4.0
+  ```
+
+  Before that, an esbuild profile that bundles deck.gl stops with
+  `Could not resolve "@deck.gl/maplibre"`. A profile that marks deck.gl
+  external (`--external:@deck.gl/*`), for an application without it, needs
+  no change. A maplibre-gl pinned to `^5.0.0` for deck.gl's sake can now be
+  upgraded to 6.9.1 or later, with the worker step of the README.
 
 ### Changed
 
@@ -1373,6 +1410,7 @@ First public release.
 [#8]: https://github.com/CountlinkX-Solutions/maplibrex/issues/8
 [#9]: https://github.com/CountlinkX-Solutions/maplibrex/issues/9
 [#10]: https://github.com/CountlinkX-Solutions/maplibrex/issues/10
+[#11]: https://github.com/CountlinkX-Solutions/maplibrex/issues/11
 [#12]: https://github.com/CountlinkX-Solutions/maplibrex/issues/12
 [#14]: https://github.com/CountlinkX-Solutions/maplibrex/issues/14
 [#15]: https://github.com/CountlinkX-Solutions/maplibrex/issues/15
