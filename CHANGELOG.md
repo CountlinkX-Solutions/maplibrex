@@ -271,6 +271,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   extra frame. If that frame throws, the error is logged and the style
   change goes on, diffed in as before.
 
+### Documentation
+
+- A JavaScript API guide, in the HexDocs extras and linked from the README
+  ([#101]). It says what of the `maplibrex` package is public and covered
+  by the version number (`MapHooks`, `MapManager` with `whenReady`,
+  `whenNextRegistered`, `get` and `isRegistered`, `useMap`, `requireMap`,
+  `followMap` and the types of their callbacks), with the signature and
+  behaviour of each, and which exports are internal. It gives the ids of
+  the sources and layers each component keeps on the map, and the rules
+  for application code that touches them: a component re-applies a paint,
+  layout or filter property, or its data, when the rendered value changes,
+  and puts its layer and source back after a style change; feature state is
+  the application's, and is gone whenever a component's source is added
+  again, which every style change does, diffed in or rebuilt; and sources
+  and layers the application adds go with a style change. Its code samples
+  run in the test suite, and its signatures are checked against the API.
+
 ## [0.3.0] - 2026-11-29
 
 Markers, popups, the control components, `custom_layer` and the map's own

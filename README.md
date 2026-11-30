@@ -404,6 +404,15 @@ push_event(socket, "map:fly_to", %{id: "detail", center: [-3.7, 40.4], zoom: 12}
 
 `id` is optional, so payloads without it behave exactly as before.
 
+## JavaScript API
+
+Your own JavaScript can work with the maps MaplibreX creates: listen to
+MapLibre events, set feature state, drive a map from a client-side store.
+The [JavaScript API](guides/javascript-api.md) guide documents what the
+`maplibrex` package exports for that (`MapManager`, `useMap`, `requireMap`
+and `followMap`), the ids of the sources and layers each component keeps on
+the map, and what your code may change of them.
+
 ## Demo
 
 A Phoenix application with example pages built on MaplibreX:

@@ -16,37 +16,49 @@ import {
   useMap
 } from '../js/maplibrex';
 
+/**
+ * The signatures as the guide gives them: each line of its `typescript`
+ * blocks is a line of this declaration, as it is here
+ * (javascript-api-guide.test.ts checks that), and the tests below check
+ * each one against the API.
+ */
+declare const documented: {
+  whenReady(mapId: string, callback: (map: Map) => void): () => void;
+  whenNextRegistered(mapId: string, callback: (map: Map) => void): () => void;
+  get(mapId: string): Map | undefined;
+  isRegistered(mapId: string, map: Map): boolean;
+  useMap(mapId: string): Map | undefined;
+  requireMap(mapId: string): Map;
+  followMap(mapId: string, attach: (map: Map) => (mapRemoved: boolean) => void): () => void;
+};
+
 describe('the public JavaScript API', () => {
   it('MapManager.whenReady(mapId, callback) returns a function that cancels the wait', () => {
-    expectTypeOf(MapManager.whenReady).toEqualTypeOf<(mapId: string, callback: (map: Map) => void) => () => void>();
+    expectTypeOf(MapManager.whenReady).toEqualTypeOf(documented.whenReady);
   });
 
   it('MapManager.whenNextRegistered(mapId, callback) returns a function that cancels the wait', () => {
-    expectTypeOf(MapManager.whenNextRegistered).toEqualTypeOf<
-      (mapId: string, callback: (map: Map) => void) => () => void
-    >();
+    expectTypeOf(MapManager.whenNextRegistered).toEqualTypeOf(documented.whenNextRegistered);
   });
 
   it('MapManager.get(mapId) returns the map or undefined', () => {
-    expectTypeOf(MapManager.get).toEqualTypeOf<(mapId: string) => Map | undefined>();
+    expectTypeOf(MapManager.get).toEqualTypeOf(documented.get);
   });
 
   it('MapManager.isRegistered(mapId, map) returns a boolean', () => {
-    expectTypeOf(MapManager.isRegistered).toEqualTypeOf<(mapId: string, map: Map) => boolean>();
+    expectTypeOf(MapManager.isRegistered).toEqualTypeOf(documented.isRegistered);
   });
 
   it('useMap(mapId) returns the map or undefined', () => {
-    expectTypeOf(useMap).toEqualTypeOf<(mapId: string) => Map | undefined>();
+    expectTypeOf(useMap).toEqualTypeOf(documented.useMap);
   });
 
   it('requireMap(mapId) returns the map', () => {
-    expectTypeOf(requireMap).toEqualTypeOf<(mapId: string) => Map>();
+    expectTypeOf(requireMap).toEqualTypeOf(documented.requireMap);
   });
 
   it('followMap(mapId, attach) returns a function that stops following', () => {
-    expectTypeOf(followMap).toEqualTypeOf<
-      (mapId: string, attach: (map: Map) => (mapRemoved: boolean) => void) => () => void
-    >();
+    expectTypeOf(followMap).toEqualTypeOf(documented.followMap);
   });
 
   it('names the callback types', () => {
