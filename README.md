@@ -31,10 +31,10 @@ end
 
 - **Declarative** — components and assigns, not imperative JS glue.
 - **Reactive** — the map follows your assigns; events flow back into `handle_event/3`.
-- **Small** — the published bundle is about 88 KB (27 KB gzipped). MapLibre GL is a
+- **Small** — the published bundle is about 108 KB (33 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
-- **Complete** — 32 components covering layers, sources, controls, 3D terrain,
-  deck.gl and custom WebGL layers. A map can also open with a camera flight
+- **Complete** — 33 components covering layers, sources, controls, 3D terrain,
+  deck.gl, custom WebGL layers and flows (wind, ocean currents). A map can also open with a camera flight
   (`fly`), stay behind a loading curtain (`curtain`) until its first render
   is complete, and be drawn as a globe (`projection`).
 - **Typed** — the hook layer is written in TypeScript, type-checked in CI.
@@ -306,14 +306,14 @@ that map is on it. Warnings and errors are always logged.
 
 **3D & terrain** — `terrain`, `sky`
 
-**Advanced** — `deckgl_layer`, `custom_layer`
+**Advanced** — `deckgl_layer`, `custom_layer`, `flow_layer`
 
 Every component is documented with attributes, events and examples on
 [HexDocs](https://hexdocs.pm/maplibrex).
 
 Components find their map through `map_id`, so they can sit anywhere in the
 same LiveView as their `<.map>`, or be nested in it. The layer and source
-components, `geojson_layer`, `custom_layer`, `terrain` and `sky` can come before or
+components, `geojson_layer`, `custom_layer`, `flow_layer`, `terrain` and `sky` can come before or
 after their map and their source: each appears as soon as the map can take
 it, follows its assigns, and comes back after a map style change. A layer or source component
 whose id is already on the map, from the map style or your own code, takes
