@@ -66,7 +66,8 @@ jobs:
       fail-fast: false
       matrix:
         # MaplibreX declares maplibre-gl as a peer dependency across both
-        # majors, so both have to type-check.
+        # majors, so both have to type-check, the deck.gl code included:
+        # @deck.gl/maplibre supports both.
         maplibre: ['5', '6']
     steps:
       - uses: actions/checkout@v4
@@ -91,6 +92,26 @@ jobs:
 
       - name: Pin maplibre-gl to the version under test
         run: npm install --no-save maplibre-gl@${{ matrix.maplibre }}
+        working-directory: assets
+
+      # The type check covers the deck.gl code only with the deck.gl packages
+      # installed (they are devDependencies), and the major under test only if
+      # the pin took. Show what is installed, and fail on a missing package or
+      # another maplibre-gl major.
+      - name: Check the packages under type check
+        run: |
+          node -e '
+            const { readFileSync } = require("node:fs");
+            const major = process.argv[1];
+            const version = (name) => JSON.parse(readFileSync(`node_modules/${name}/package.json`, "utf8")).version;
+            for (const name of ["maplibre-gl", "@deck.gl/core", "@deck.gl/layers", "@deck.gl/aggregation-layers", "@deck.gl/maplibre"]) {
+              console.log(`${name} ${version(name)}`);
+            }
+            if (!version("maplibre-gl").startsWith(`${major}.`)) {
+              console.log(`::error::maplibre-gl ${version("maplibre-gl")} is installed, not ${major}.x`);
+              process.exit(1);
+            }
+          ' "${{ matrix.maplibre }}"
         working-directory: assets
 
       - name: Type check
