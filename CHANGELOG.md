@@ -101,6 +101,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no change. A maplibre-gl pinned to `^5.0.0` for deck.gl's sake can now be
   upgraded to 6.9.1 or later, with the worker step of the README.
 
+### Added
+
+- `<.flow_layer>`: particles that travel along a vector field, such as wind
+  or ocean currents, leave trails and are coloured by speed ([#86]). The
+  field is an image whose red and green channels hold the eastward and
+  northward components of the flow, scaled between `u_range` and
+  `v_range`, over geographic `bounds`; the component's docs describe the
+  format precisely enough to produce one. `particles`, `speed_factor`,
+  `trail`, `particle_size`, `opacity` and `color_ramp` set how it is drawn,
+  and the `wind_flow` and `ocean_currents` presets set them for a kind of
+  flow. Every attribute follows the assigns without rebuilding the layer: a
+  new `field` (a new forecast hour, another variable) replaces the old one
+  once it has loaded, and the particles carry on from where they are. It
+  has `before_id`, `min_zoom` and `max_zoom`, comes back after a style
+  change and on a map rendered again under its id, repaints the map
+  continuously only while it draws within its zoom range, and releases its
+  GPU resources and its repaint when it goes. It draws on Mercator and on
+  the globe, needs WebGL 2, and pushes `flow:error` when its field cannot be
+  loaded.
+
 ### Changed
 
 - `<.geojson_layer>` renders its data in an attribute of its own,
@@ -1515,6 +1535,7 @@ First public release.
 [#80]: https://github.com/CountlinkX-Solutions/maplibrex/issues/80
 [#81]: https://github.com/CountlinkX-Solutions/maplibrex/issues/81
 [#82]: https://github.com/CountlinkX-Solutions/maplibrex/issues/82
+[#86]: https://github.com/CountlinkX-Solutions/maplibrex/issues/86
 [#91]: https://github.com/CountlinkX-Solutions/maplibrex/issues/91
 [#94]: https://github.com/CountlinkX-Solutions/maplibrex/issues/94
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD

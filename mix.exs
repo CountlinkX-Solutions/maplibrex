@@ -153,7 +153,8 @@ defmodule MaplibreX.MixProject do
         ],
         "Advanced Integrations": [
           MaplibreX.Components.DeckGlLayer,
-          MaplibreX.Components.CustomLayer
+          MaplibreX.Components.CustomLayer,
+          MaplibreX.Components.FlowLayer
         ]
       ]
     ]
