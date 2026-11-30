@@ -213,6 +213,58 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
     end
   end
 
+  describe "promote_id (#108)" do
+    # The source part of the element's data-config, decoded.
+    defp source_config(attrs) do
+      assigns =
+        %{id: "parcels", map_id: "map", data: @sample_geojson, type: "fill"}
+        |> Map.merge(Map.new(attrs))
+        |> Map.put(:__changed__, nil)
+
+      html = rendered_to_string(geojson_layer(assigns))
+      [_, attribute] = Regex.run(~r/data-config="([^"]*)"/, html)
+
+      attribute
+      |> String.replace("&quot;", "\"")
+      |> String.replace("&amp;", "&")
+      |> Jason.decode!()
+      |> Map.fetch!("source")
+    end
+
+    test "is passed to the source as promoteId" do
+      assert source_config(promote_id: "uuid") == %{
+               "type" => "geojson",
+               "generateId" => false,
+               "promoteId" => "uuid"
+             }
+    end
+
+    test "is left out of the source when not given" do
+      refute Map.has_key?(source_config(%{}), "promoteId")
+      refute Map.has_key?(source_config(promote_id: nil), "promoteId")
+    end
+
+    test "cannot be given with generate_id" do
+      message =
+        assert_raise(ArgumentError, fn ->
+          source_config(promote_id: "uuid", generate_id: true)
+        end).message
+
+      assert message =~ ~s(<.geojson_layer id="parcels">)
+      assert message =~ "promote_id and generate_id exclude each other"
+      assert message =~ ~s(promote_id="uuid")
+    end
+
+    test "must be the name of a property: a non-empty string" do
+      for value <- ["", :uuid, 1, ["uuid"]] do
+        message = assert_raise(ArgumentError, fn -> source_config(promote_id: value) end).message
+
+        assert message =~ "promote_id must be the name of a feature property, a non-empty string",
+               "#{inspect(value)} did not raise"
+      end
+    end
+  end
+
   describe "JS commands act in the browser (#22)" do
     # Each one dispatches a DOM event to the layer's element, which its hook
     # handles, with the payload of the server event of the same name as its

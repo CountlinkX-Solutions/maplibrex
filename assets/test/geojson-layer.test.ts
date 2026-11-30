@@ -36,7 +36,8 @@ interface Options {
   minzoom?: number;
   maxzoom?: number;
   beforeId?: string | null;
-  cluster?: Record<string, unknown>;
+  /** Source options over the rendered `type` and `generateId`: clustering, `promoteId`, ... */
+  source?: Record<string, unknown>;
 }
 
 /**
@@ -57,7 +58,7 @@ function configWith(options: Options = {}): Record<string, unknown> {
   return {
     id: ID,
     mapId: 'map',
-    source: { type: 'geojson', generateId: false, ...options.cluster },
+    source: { type: 'geojson', generateId: false, ...options.source },
     layer,
     beforeId: options.beforeId ?? null
   };
@@ -266,12 +267,24 @@ describe('updated() applies the new config (#3)', () => {
     expect(map.listenerCount('click', ID)).toBe(1);
   });
 
+  it('gives the source the promoteId it was rendered with, and keeps it through new data (#108)', () => {
+    const map = register();
+    const m = mountLayer({ source: { promoteId: 'uuid' } });
+    const source = map.getSource(SOURCE_ID);
+    expect(source.serialize()).toEqual({ type: 'geojson', data: EMPTY, generateId: false, promoteId: 'uuid' });
+
+    rerender(m, { source: { promoteId: 'uuid' }, data: DATA });
+
+    expect(source.setData).toHaveBeenCalledWith(DATA);
+    expect(map.getSource(SOURCE_ID)).toBe(source);
+  });
+
   it('changes the cluster radius and max zoom in place', () => {
     const map = register();
-    const m = mountLayer({ cluster: CLUSTERED });
+    const m = mountLayer({ source: CLUSTERED });
     const source = map.getSource(SOURCE_ID);
 
-    rerender(m, { cluster: { ...CLUSTERED, clusterMaxZoom: 12, clusterRadius: 80 } });
+    rerender(m, { source: { ...CLUSTERED, clusterMaxZoom: 12, clusterRadius: 80 } });
 
     expect(source.setClusterOptions).toHaveBeenCalledTimes(1);
     expect(source.setClusterOptions).toHaveBeenCalledWith({ cluster: true, clusterMaxZoom: 12, clusterRadius: 80 });
@@ -280,13 +293,20 @@ describe('updated() applies the new config (#3)', () => {
 
   it.each([
     ['clustering is turned off', CLUSTERED, {}],
-    ['cluster properties change', CLUSTERED, { ...CLUSTERED, clusterProperties: { sum: ['+', ['get', 'n']] } }]
+    ['cluster properties change', CLUSTERED, { ...CLUSTERED, clusterProperties: { sum: ['+', ['get', 'n']] } }],
+    ['generate_id is turned on', {}, { generateId: true }],
+    // MapLibre has no setter for promoteId: it is replaced as generateId is (#108).
+    ['promote_id is set', {}, { promoteId: 'uuid' }],
+    ['promote_id changes', { promoteId: 'uuid' }, { promoteId: 'code' }],
+    ['promote_id is taken off', { promoteId: 'uuid' }, {}]
   ])('replaces the source under its layer when %s', (_what, from, to) => {
     const map = register();
-    const m = mountLayer({ cluster: from });
+    const m = mountLayer({ source: from });
+    const source = map.getSource(SOURCE_ID);
 
-    rerender(m, { cluster: to });
+    rerender(m, { source: to });
 
+    expect(map.getSource(SOURCE_ID)).not.toBe(source);
     expect(map.getSource(SOURCE_ID).serialize()).toEqual({ type: 'geojson', data: EMPTY, generateId: false, ...to });
     expect(map.getLayer(ID)).toMatchObject({ type: 'circle', source: SOURCE_ID });
     expect(map.listenerCount('click', ID)).toBe(1);
@@ -667,7 +687,7 @@ describe('click and hover events', () => {
 
     map.setStyle({ version: 8, sources: {}, layers: [] });
     rerender(m, { type: 'heatmap', paint: {} });
-    rerender(m, { cluster: CLUSTERED });
+    rerender(m, { source: CLUSTERED });
     rerender(m);
 
     for (const type of ['click', 'mouseenter', 'mouseleave']) {

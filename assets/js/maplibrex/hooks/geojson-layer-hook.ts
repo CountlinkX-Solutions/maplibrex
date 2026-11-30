@@ -11,7 +11,8 @@
  *
  * New data goes to the source with `setData` and new cluster radius or max
  * zoom with `setClusterOptions`; any other source change (turning clustering
- * off, cluster properties, `generateId`) replaces the source under the layer.
+ * off, cluster properties, `generateId`, `promoteId`, #108) replaces the
+ * source under the layer.
  *
  * The data is in its own attribute, `data-geojson`, apart from the rest of the
  * config in `data-config` (#47), so that LiveView sends it again only when it
@@ -67,6 +68,8 @@ interface GeoJSONLayerConfig {
     /** Only in markup written for 0.3.0: the component renders the data in `data-geojson` (#47). */
     data?: unknown;
     generateId?: boolean;
+    /** The feature property MapLibre takes each feature's id from; excludes `generateId` (#108). */
+    promoteId?: string;
     cluster?: boolean;
     clusterMaxZoom?: number;
     clusterRadius?: number;

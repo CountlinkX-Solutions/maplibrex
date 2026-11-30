@@ -172,6 +172,12 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   * `cluster_radius` - Cluster radius in pixels. Defaults to `50`
   * `cluster_properties` - Aggregate properties for clusters
   * `generate_id` - Generate unique IDs for features. Defaults to `false`
+  * `promote_id` - The name of a feature property that MapLibre takes each
+    feature's id from, such as `"uuid"`; passed to the source as
+    `promoteId`. Feature state then addresses a feature by that property:
+    `map.setFeatureState({source: "<id>-source", id: feature.properties.uuid}, ...)`.
+    It excludes `generate_id`, which numbers the features in order, so that
+    their ids change with the data: giving both raises an `ArgumentError`.
   * `events` - #{Events.doc(@events)}
 
   ## Slots
@@ -198,7 +204,8 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   The component owns a GeoJSON source, `"<id>-source"`, and the layer drawing
   it. Both follow every attribute. New `data`, turning `cluster` on, and new
   `cluster_radius` or `cluster_max_zoom` values are applied to the source in
-  place; any other source change replaces the source under the layer. A
+  place; any other source change, a new `generate_id` or `promote_id` among
+  them, replaces the source under the layer. A
   paint or layout property, or the filter, removed from the attributes goes
   back to its default. The source and the layer come back after a map style
   change.
@@ -264,6 +271,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   attr :cluster_radius, :integer, default: 50
   attr :cluster_properties, :map, default: nil
   attr :generate_id, :boolean, default: false
+  attr :promote_id, :string, default: nil
   attr :rest, :global
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
@@ -280,6 +288,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         type: "geojson",
         generateId: assigns.generate_id
       }
+      |> maybe_put(:promoteId, promote_id!(assigns))
       |> maybe_put(:cluster, assigns.cluster)
       |> maybe_put(:clusterMaxZoom, assigns.cluster && assigns.cluster_max_zoom)
       |> maybe_put(:clusterRadius, assigns.cluster && assigns.cluster_radius)
@@ -369,6 +378,27 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     raise ArgumentError,
           "data must be a GeoJSON map or JSON string, or a URL: an http:// or https:// URL, " <>
             "or a path that starts with /, got: #{inspect(data, limit: 5, printable_limit: 100)}"
+  end
+
+  # The property MapLibre takes each feature's id from (#108): a property
+  # name, or nil. `generate_id` gives the features ids of its own, so the
+  # two exclude each other.
+  defp promote_id!(%{promote_id: nil}), do: nil
+
+  defp promote_id!(%{promote_id: name, generate_id: true} = assigns) when is_binary(name) do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: promote_id and generate_id exclude each other: ) <>
+            "promote_id takes each feature's id from a property, generate_id numbers the " <>
+            "features in order; give one of them, got: promote_id=#{inspect(name)} " <>
+            "and generate_id={true}"
+  end
+
+  defp promote_id!(%{promote_id: name}) when is_binary(name) and name != "", do: name
+
+  defp promote_id!(%{promote_id: other} = assigns) do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: promote_id must be the name of a feature ) <>
+            "property, a non-empty string, got: #{inspect(other)}"
   end
 
   # Private helper to conditionally add keys to a map
