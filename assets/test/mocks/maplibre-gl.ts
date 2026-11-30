@@ -379,16 +379,17 @@ export class FakeMap extends Emitter {
   /**
    * Test-only: the style calls made on the map, in order: each `setStyle`,
    * `ready` once the style it asked for is in place (diffed in, fetched and
-   * diffed in, or rebuilt and loaded), and every layer, source and terrain
-   * call, with its id (`addSource dem`, `setPaintProperty shade`,
-   * `setTerrain dem`, `setTerrain null`, ...), refused or not. In MapLibre, a
-   * call between a `setStyle` and its `ready` lands on the outgoing style or
-   * throws; with terrain on, MapLibre then throws from its render loop (#51).
+   * diffed in, or rebuilt and loaded), and every layer, source, terrain and
+   * sky call, with its id (`addSource dem`, `setPaintProperty shade`,
+   * `setTerrain dem`, `setTerrain null`, `setSky`, `setSky null`, ...),
+   * refused or not. In MapLibre, a call between a `setStyle` and its `ready`
+   * lands on the outgoing style or throws; with terrain on, MapLibre then
+   * throws from its render loop (#51).
    * The style's own operations are not listed, nor calls on source objects
    * (`setTiles`, `setData`, ...), which are spies of their own.
    */
   styleLog: string[] = [];
-  /** Top-level style fields other than sources, layers and terrain, the projection among them. */
+  /** Top-level style fields other than sources, layers and terrain, the projection and the sky among them. */
   private stylesheet: Record<string, unknown> = { version: 8 };
   private layerOrder: string[] = [];
   private terrain: any = null;
@@ -1115,6 +1116,32 @@ export class FakeMap extends Emitter {
   getProjection = vi.fn((): ProjectionSpec | undefined =>
     this.styleDocumentLoaded ? (this.stylesheet.projection as ProjectionSpec | undefined) : undefined
   );
+
+  /**
+   * MapLibre's `Style.setSky` (5.24.1 and 6.5.0): the sky goes into the
+   * style's stylesheet, the very object given (`undefined` takes it out),
+   * unless each property it gives already has that value: then the sky stays
+   * as it is, its object included. Refused while the style document loads.
+   * The next style load or diff replaces it with the next style's sky (see
+   * `finishStyleLoad` and `diffStyle`). It fires no event: MapLibre's
+   * `styledata` for it comes on the next frame.
+   */
+  setSky = vi.fn((sky?: Record<string, unknown>) => {
+    this.logStyleCall(sky ? 'setSky' : 'setSky null');
+    this.checkLoaded();
+    const current = this.stylesheet.sky as Record<string, unknown> | undefined;
+    if (sky && current && Object.keys(sky).every((key) => deepEqual(sky[key], current[key]))) return this;
+    if (sky) {
+      this.stylesheet.sky = sky;
+    } else {
+      delete this.stylesheet.sky;
+    }
+    return this;
+  });
+
+  /** The sky of the style's stylesheet; `undefined` while a style document loads, as MapLibre's new Style has none yet. */
+  getSky = (): Record<string, unknown> | undefined =>
+    this.styleDocumentLoaded ? (this.stylesheet.sky as Record<string, unknown> | undefined) : undefined;
 
   /** Test-only: the name of the projection MapLibre draws, `mercator` for a style that declares none. */
   get drawnProjection(): string {

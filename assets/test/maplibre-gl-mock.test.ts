@@ -808,6 +808,114 @@ describe('FakeMap projection', () => {
   });
 });
 
+// maplibre-gl 6.5.0 and 5.24.1 alike: `Map.setSky` and `Map.getSky` go to
+// `Style.setSky` and `Style.getSky`, which keep the sky in the style's
+// stylesheet; `Style._load` and the diff of `Style.setState` replace it with
+// the next style's (#14).
+describe('FakeMap sky', () => {
+  afterEach(resetEnvironment);
+
+  const BLUE = { 'sky-color': '#199EF3', 'atmosphere-blend': 0.5 };
+  const plain = { version: 8, sources: {}, layers: [] };
+  const skyStyle = { ...plain, sky: { 'sky-color': '#ff0000' } };
+
+  it('setSky keeps the very object it is given, undefined takes it out, and neither fires an event', () => {
+    const map = new FakeMap();
+    const fired = recordEvents(map, ['styledata', 'style.load', 'data']);
+
+    expect(map.getSky()).toBeUndefined();
+    map.setSky(BLUE);
+    expect(map.getSky()).toBe(BLUE);
+    map.setSky(undefined);
+    expect(map.getSky()).toBeUndefined();
+
+    expect(fired).toEqual([]);
+  });
+
+  it('leaves the sky, and its object, as they are when each property given already has that value, as Style.setSky does', () => {
+    const map = new FakeMap();
+    map.setSky(BLUE);
+
+    map.setSky({ 'sky-color': '#199EF3', 'atmosphere-blend': 0.5 });
+    expect(map.getSky()).toBe(BLUE);
+    // Only the properties given are compared.
+    map.setSky({ 'sky-color': '#199EF3' });
+    expect(map.getSky()).toBe(BLUE);
+
+    const red = { ...BLUE, 'sky-color': '#ff0000' };
+    map.setSky(red);
+    expect(map.getSky()).toBe(red);
+  });
+
+  it('refuses setSky, and reports no sky, while the style document loads', () => {
+    const map = new FakeMap(undefined, { loaded: false });
+
+    expect(() => map.setSky(BLUE)).toThrow(NOT_LOADED);
+    expect(map.getSky()).toBeUndefined();
+  });
+
+  it('a style rebuilt from scratch has no sky until it loads, and then the sky it declares, or none', () => {
+    const map = new FakeMap();
+    map.setSky(BLUE);
+
+    map.setStyle(skyStyle, { diff: false });
+    expect(map.getSky()).toBeUndefined();
+    map.finishStyleLoad();
+    expect(map.getSky()).toEqual({ 'sky-color': '#ff0000' });
+
+    map.setStyle(plain, { diff: false });
+    map.finishStyleLoad();
+    expect(map.getSky()).toBeUndefined();
+  });
+
+  it('a diff puts the next style’s sky in place, as a copy of it, and drops one set before', () => {
+    const map = new FakeMap();
+    map.setSky(BLUE);
+    const fired = recordEvents(map, ['styledata']);
+
+    map.setStyle(skyStyle);
+    expect(map.getSky()).toEqual({ 'sky-color': '#ff0000' });
+    expect(map.getSky()).not.toBe(skyStyle.sky);
+    expect(fired).toEqual(['styledata']);
+
+    map.setStyle(plain);
+    expect(map.getSky()).toBeUndefined();
+    expect(fired).toEqual(['styledata', 'styledata']);
+  });
+
+  it('a diff that changes something else replaces the sky with a copy, as Style.setState replaces the whole stylesheet', () => {
+    const map = new FakeMap();
+    map.setSky(BLUE);
+
+    map.setStyle({ ...plain, sky: BLUE, layers: [{ id: 'bg', type: 'background' }] });
+
+    expect(map.getSky()).toEqual(BLUE);
+    expect(map.getSky()).not.toBe(BLUE);
+  });
+
+  it('serializes the sky in getStyle(), and a diff to an equal style keeps the sky object', () => {
+    const map = new FakeMap();
+    map.setSky(BLUE);
+    const style = map.getStyle()!;
+    expect(style.sky).toEqual(BLUE);
+
+    map.setStyle(style);
+
+    expect(map.getSky()).toBe(BLUE);
+  });
+
+  it('lists setSky in styleLog, refused or not', () => {
+    const map = new FakeMap();
+
+    map.setSky(BLUE);
+    map.setSky(undefined);
+    map.setStyle(plain, { diff: false });
+    expect(() => map.setSky(BLUE)).toThrow(NOT_LOADED);
+
+    expect(map.styleLog).toEqual(['setSky', 'setSky null', 'setStyle', 'setSky']);
+  });
+});
+
 describe('FakeMap setStyle', () => {
   afterEach(resetEnvironment);
 
