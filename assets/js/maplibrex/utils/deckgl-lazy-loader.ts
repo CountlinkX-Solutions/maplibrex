@@ -12,7 +12,6 @@
  */
 
 import type { Deck } from '@deck.gl/core';
-import { getVersion } from 'maplibre-gl';
 
 import { logger } from '../core/logger';
 
@@ -20,13 +19,13 @@ import { logger } from '../core/logger';
 type DeckGLCore = typeof import('@deck.gl/core');
 type DeckGLLayers = typeof import('@deck.gl/layers');
 type DeckGLAggregation = typeof import('@deck.gl/aggregation-layers');
-type DeckGLMapbox = typeof import('@deck.gl/mapbox');
+type DeckGLMapLibre = typeof import('@deck.gl/maplibre');
 
 export interface DeckGLModules {
   core: DeckGLCore;
   layers: DeckGLLayers;
   aggregation: DeckGLAggregation;
-  mapbox: DeckGLMapbox;
+  maplibre: DeckGLMapLibre;
   Deck: typeof Deck;
 }
 
@@ -35,38 +34,43 @@ let deckGLModules: DeckGLModules | null = null;
 let loadingPromise: Promise<DeckGLModules> | null = null;
 
 /**
- * deck.gl's MapboxOverlay reads MapLibre's internal `map.transform`, which
- * maplibre-gl v6 removed. Every published @deck.gl/mapbox — 9.3.10 and the
- * 9.4 alphas included — still depends on it, so a deck.gl layer under v6
- * dies with an opaque `Cannot read properties of undefined (reading '_nearZ')`.
- *
- * Fail early with an explanation instead. Remove this check once deck.gl
- * supports maplibre-gl v6.
+ * The oldest deck.gl MaplibreX draws with, as [major, minor]. deck.gl 9.4
+ * added @deck.gl/maplibre, whose MapLibreOverlay works on maplibre-gl 5 and
+ * 6; @deck.gl/mapbox reads the internal `map.transform` that v6 removed.
  */
-function assertDeckGLSupported(): void {
-  const version = getVersion();
-  const major = Number.parseInt(version, 10);
+const MIN_DECKGL_VERSION = [9, 4] as const;
 
-  if (Number.isFinite(major) && major >= 6) {
-    throw new Error(
-      `deck.gl layers require maplibre-gl v5 — you are running v${version}. ` +
-        '@deck.gl/mapbox reads the internal map.transform that maplibre-gl v6 removed. ' +
-        'Either pin maplibre-gl to ^5.0.0, or drop <.deckgl_layer> from this page. ' +
-        'Every other MaplibreX component works on v6.'
-    );
-  }
+const INSTALL_DECKGL =
+  '<.deckgl_layer> needs deck.gl 9.4 or later, @deck.gl/maplibre included. Install it with: ' +
+  'npm install @deck.gl/core@^9.4.0 @deck.gl/layers@^9.4.0 @deck.gl/aggregation-layers@^9.4.0 @deck.gl/maplibre@^9.4.0 ' +
+  '(@deck.gl/maplibre replaces @deck.gl/mapbox, which MaplibreX no longer uses).';
+
+/**
+ * Whether `version`, the `VERSION` that @deck.gl/core exports, is older than
+ * MIN_DECKGL_VERSION. A value that is no version number, such as the
+ * "untranspiled source" deck.gl reports when it runs from its sources, is not.
+ */
+function isTooOld(version: unknown): boolean {
+  const match = /^(\d+)\.(\d+)/.exec(String(version));
+  if (!match) return false;
+
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  const [minMajor, minMinor] = MIN_DECKGL_VERSION;
+  return major < minMajor || (major === minMajor && minor < minMinor);
 }
 
 /**
  * Load the deck.gl modules, importing them on first call and returning the
  * cached set afterwards.
+ *
+ * Rejects, with an error that says what to install, when they cannot be
+ * imported (an application with only @deck.gl/mapbox, from before 0.4, has
+ * no @deck.gl/maplibre) or when @deck.gl/core is older than 9.4.
  */
 export async function loadDeckGL(): Promise<DeckGLModules> {
   if (deckGLModules) {
     return deckGLModules;
   }
-
-  assertDeckGLSupported();
 
   if (loadingPromise) {
     return loadingPromise;
@@ -78,14 +82,21 @@ export async function loadDeckGL(): Promise<DeckGLModules> {
     import('@deck.gl/core'),
     import('@deck.gl/layers'),
     import('@deck.gl/aggregation-layers'),
-    import('@deck.gl/mapbox')
+    import('@deck.gl/maplibre')
   ])
-    .then(([core, layers, aggregation, mapbox]) => {
+    .catch((error: unknown) => {
+      throw new Error(`deck.gl could not be loaded. ${INSTALL_DECKGL}`, { cause: error });
+    })
+    .then(([core, layers, aggregation, maplibre]) => {
+      if (isTooOld(core.VERSION)) {
+        throw new Error(`deck.gl ${core.VERSION} is installed. ${INSTALL_DECKGL}`);
+      }
+
       const modules: DeckGLModules = {
         core,
         layers,
         aggregation,
-        mapbox,
+        maplibre,
         Deck: core.Deck
       };
 
@@ -97,11 +108,7 @@ export async function loadDeckGL(): Promise<DeckGLModules> {
     })
     .catch((error) => {
       loadingPromise = null;
-      console.error(
-        '[MaplibreX] Failed to load deck.gl. Install the optional peer dependencies: ' +
-          'npm install @deck.gl/core @deck.gl/layers @deck.gl/aggregation-layers @deck.gl/mapbox',
-        error
-      );
+      console.error('[MaplibreX] Failed to load deck.gl:', error);
       throw error;
     });
 

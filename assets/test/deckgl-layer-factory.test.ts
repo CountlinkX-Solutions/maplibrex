@@ -4,7 +4,7 @@
  * layer class that keeps the props it is given, which is what the overlay
  * reads.
  *
- * In interleaved mode, the overlay MaplibreX creates, @deck.gl/mapbox draws
+ * In interleaved mode, the overlay MaplibreX creates, @deck.gl/maplibre draws
  * each layer under the MapLibre layer named by its own `beforeId` prop
  * (`resolve-layer-groups`); without one, on top. So `before_id` reaches the
  * map only as that prop (#10).

@@ -5,7 +5,7 @@
  * handling the overlay, its layers and their events.
  */
 
-import type { MapboxOverlay } from '@deck.gl/mapbox';
+import type { MapLibreOverlay } from '@deck.gl/maplibre';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { createDeckLayer } from './deckgl-layer-factory';
@@ -18,7 +18,7 @@ import { push } from '../core/push';
 export class DeckGLLayerManager {
   private map: MapLibreMap;
   private hook: any;
-  private overlay: MapboxOverlay | null = null;
+  private overlay: MapLibreOverlay | null = null;
   private layers: Map<string, Layer> = new Map<string, Layer>();
   
   constructor(map: MapLibreMap, hook: any) {
@@ -33,10 +33,10 @@ export class DeckGLLayerManager {
   private initializeOverlay(): void {
     logger.debug('[MaplibreX] Initializing DeckGL overlay');
     
-    // Resolved at runtime so @deck.gl/mapbox stays out of the main bundle.
-    const { MapboxOverlay } = requireDeckGL().mapbox;
+    // Resolved at runtime so @deck.gl/maplibre stays out of the main bundle.
+    const { MapLibreOverlay } = requireDeckGL().maplibre;
 
-    this.overlay = new MapboxOverlay({
+    this.overlay = new MapLibreOverlay({
       interleaved: true,
       onClick: this.handleClick.bind(this),
       onHover: this.handleHover.bind(this),
@@ -45,7 +45,7 @@ export class DeckGLLayerManager {
       onDragEnd: this.handleDragEnd.bind(this)
     });
     
-    this.map.addControl(this.overlay as any);
+    this.map.addControl(this.overlay);
   }
   
   /**
@@ -170,7 +170,7 @@ export class DeckGLLayerManager {
     logger.debug('[MaplibreX] Destroying DeckGL manager');
     
     if (this.overlay) {
-      this.map.removeControl(this.overlay as any);
+      this.map.removeControl(this.overlay);
       this.overlay = null;
     }
     this.layers.clear();
