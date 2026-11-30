@@ -25,9 +25,6 @@ export interface CustomLayerConfig {
   vertexShader?: string;
   fragmentShader?: string;
 
-  // Optional preset name (e.g., 'ocean_currents', 'wind_flow')
-  preset?: string;
-
   // Data configuration
   data?: any;
   dataFormat?: DataFormat;

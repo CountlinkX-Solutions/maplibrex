@@ -100,6 +100,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   external (`--external:@deck.gl/*`), for an application without it, needs
   no change. A maplibre-gl pinned to `^5.0.0` for deck.gl's sake can now be
   upgraded to 6.9.1 or later, with the worker step of the README.
+- `<.custom_layer>` has no presets ([#87]). Its `ocean_currents` and
+  `wind_flow` presets promised a flow but drew round points of one colour at
+  fixed places, which read no data and never moved. They are presets of the
+  new `<.flow_layer>` now (see Added), which moves particles along a vector
+  field. `<.custom_layer>` takes no `preset` attribute, and needs both
+  `vertex_shader` and `fragment_shader`: a `preset`, or a missing shader,
+  raises an `ArgumentError` when the component renders, saying where the
+  presets went.
+
+  **Migration from 0.3.0.** A layer drawn with a preset becomes a
+  `<.flow_layer>` with that preset, given the field the flow follows: a
+  u/v image, its bounds and the ranges of its channels (see the
+  `<.flow_layer>` docs for the image format).
+
+  ```heex
+  <%!-- 0.3.0 --%>
+  <.custom_layer id="currents" map_id="ocean" preset="ocean_currents" />
+
+  <%!-- 0.4.0 --%>
+  <.flow_layer
+    id="currents"
+    map_id="ocean"
+    preset="ocean_currents"
+    field="/fields/currents.png"
+    bounds={[-180.0, -80.0, 180.0, 80.0]}
+    u_range={[-2.0, 2.0]}
+    v_range={[-2.0, 2.0]}
+  />
+  ```
+
+  A layer that gave its own shaders and a preset for the uniforms it did not
+  set gives those uniforms in `uniforms` instead: the presets' were
+  `u_color: [0.2, 0.6, 0.9]`, `u_opacity: 0.8`, `u_point_size: 3.0`
+  (`ocean_currents`) and `u_color: [0.9, 0.9, 0.9]`, `u_opacity: 0.6`,
+  `u_point_size: 2.0` (`wind_flow`).
 
 ### Added
 
@@ -1536,6 +1571,7 @@ First public release.
 [#81]: https://github.com/CountlinkX-Solutions/maplibrex/issues/81
 [#82]: https://github.com/CountlinkX-Solutions/maplibrex/issues/82
 [#86]: https://github.com/CountlinkX-Solutions/maplibrex/issues/86
+[#87]: https://github.com/CountlinkX-Solutions/maplibrex/issues/87
 [#91]: https://github.com/CountlinkX-Solutions/maplibrex/issues/91
 [#94]: https://github.com/CountlinkX-Solutions/maplibrex/issues/94
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD

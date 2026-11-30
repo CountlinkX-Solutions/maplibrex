@@ -64,7 +64,8 @@ const sky = (color: string) => component('sky-m', 'SkyHook', { sky: { 'sky-color
 const SWIRL = component('swirl', 'CustomLayerHook', {
   id: 'swirl',
   type: 'particle_system',
-  preset: 'ocean_currents',
+  vertexShader: 'attribute vec2 a_position; uniform mat4 u_matrix; uniform float u_time; void main() {}',
+  fragmentShader: 'precision mediump float; void main() {}',
   uniforms: { u_time: 0 }
 });
 

@@ -2,35 +2,9 @@ defmodule MaplibreX.Components.CustomLayer do
   @moduledoc """
   Custom WebGL layer component for advanced visualizations.
 
-  Enables custom WebGL rendering with GLSL shaders for particle systems,
-  vector fields, and other custom effects.
+  Draws points with your own GLSL shaders and uniforms.
 
   ## Usage
-
-      <.custom_layer
-        id="ocean-currents"
-        map_id="my-map"
-        preset="ocean_currents"
-        uniforms={%{
-          u_color: [0.2, 0.6, 0.9],
-          u_opacity: 0.8,
-          u_point_size: 3.0
-        }}
-      />
-
-  ## Presets
-
-  - `ocean_currents` - Ocean current visualization: ocean blue points,
-    `u_color: [0.2, 0.6, 0.9]`, `u_opacity: 0.8`, `u_point_size: 3.0`
-  - `wind_flow` - Wind flow visualization: light grey points,
-    `u_color: [0.9, 0.9, 0.9]`, `u_opacity: 0.6`, `u_point_size: 2.0`
-
-  Both draw with the uniforms `u_color` (three numbers), `u_opacity` and
-  `u_point_size`, with the defaults above. A preset needs no `uniforms`;
-  each uniform given in `uniforms`, or pushed (see Uniforms below),
-  replaces its default, and the others keep theirs.
-
-  ## Custom Shaders
 
       <.custom_layer
         id="custom"
@@ -43,8 +17,12 @@ defmodule MaplibreX.Components.CustomLayer do
   The layer draws 1000 points at random positions. The vertex shader gets
   each one's position as the attribute `a_position` (a `vec2` in MapLibre's
   mercator coordinates, 0 to 1 on both axes) and MapLibre's projection
-  matrix as the uniform `u_matrix` (a `mat4`). A shader that is not given
-  comes from `preset`.
+  matrix as the uniform `u_matrix` (a `mat4`). Both shaders are needed.
+
+  For particles that follow a vector field, such as wind or ocean currents,
+  use `MaplibreX.Components.FlowLayer`: the `ocean_currents` and `wind_flow`
+  presets this component had until 0.3.0 are presets of `<.flow_layer>`
+  since 0.4.0.
 
   ## Uniforms
 
@@ -58,7 +36,7 @@ defmodule MaplibreX.Components.CustomLayer do
   A new `uniforms` is drawn from the next frame. To change uniforms often,
   without a re-render, push them to the layer, by its id:
 
-      push_event(socket, "update_uniforms_ocean-currents", %{uniforms: %{u_opacity: 0.4}})
+      push_event(socket, "update_uniforms_custom", %{uniforms: %{u_opacity: 0.4}})
 
   The uniforms pushed are merged over the current ones, and kept until the
   `uniforms` attribute changes.
@@ -87,13 +65,11 @@ defmodule MaplibreX.Components.CustomLayer do
 
   * `id` (required) - Unique identifier for the layer. Read at mount.
   * `map_id` (required) - ID of the map to attach to. Read at mount.
-  * `preset` - `"ocean_currents"` or `"wind_flow"`: the shaders not given
-    as `vertex_shader` or `fragment_shader`.
-  * `vertex_shader`, `fragment_shader` - GLSL source. A new `preset`,
-    `vertex_shader` or `fragment_shader` after mount replaces the layer, in
-    the same place, with one drawn with the new shaders (its particles
-    start anew). Shaders that cannot be used (neither given nor in a known
-    preset) are logged in the browser console, and the layer stays as it is.
+  * `vertex_shader` (required), `fragment_shader` (required) - GLSL
+    source. A new `vertex_shader` or `fragment_shader` after mount replaces
+    the layer, in the same place, with one drawn with the new shaders (its
+    points start anew). Without either, the component raises an
+    `ArgumentError`.
   * `uniforms` - The shaders' uniforms; see Uniforms above. A new value
     after mount is drawn from the next frame.
   * `before_id` - ID of the layer to draw this one under; on top when not
@@ -105,9 +81,8 @@ defmodule MaplibreX.Components.CustomLayer do
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
-  attr :preset, :string, default: nil
-  attr :vertex_shader, :string, default: nil
-  attr :fragment_shader, :string, default: nil
+  attr :vertex_shader, :string, required: true
+  attr :fragment_shader, :string, required: true
   attr :uniforms, :map, default: %{}
   attr :before_id, :string, default: nil
   attr :min_zoom, :integer, default: nil
@@ -115,12 +90,13 @@ defmodule MaplibreX.Components.CustomLayer do
   attr :class, :string, default: ""
 
   def custom_layer(assigns) do
+    shaders!(assigns)
+
     config =
       %{
         "id" => assigns.id,
         "mapId" => assigns.map_id,
         "type" => "particle_system",
-        "preset" => assigns.preset,
         "vertexShader" => assigns.vertex_shader,
         "fragmentShader" => assigns.fragment_shader,
         "uniforms" => format_uniforms(assigns.uniforms),
@@ -145,6 +121,27 @@ defmodule MaplibreX.Components.CustomLayer do
     />
     """
   end
+
+  # The presets went to <.flow_layer> in 0.4.0 (#87): a template that still
+  # gives one, or no shaders, learns where they are.
+  defp shaders!(%{preset: preset} = assigns) when not is_nil(preset) do
+    raise ArgumentError,
+          "#{tag(assigns)}: preset was removed in 0.4.0, got: #{inspect(preset)}. " <>
+            ~s("ocean_currents" and "wind_flow" are presets of <.flow_layer> now, which moves ) <>
+            "particles along a vector field; a custom layer needs its own vertex_shader and " <>
+            "fragment_shader"
+  end
+
+  defp shaders!(assigns) do
+    unless is_binary(assigns[:vertex_shader]) and is_binary(assigns[:fragment_shader]) do
+      raise ArgumentError,
+            "#{tag(assigns)}: vertex_shader and fragment_shader are both required. The " <>
+              ~s("ocean_currents" and "wind_flow" presets, which drew without them until ) <>
+              "0.3.0, are presets of <.flow_layer> since 0.4.0"
+    end
+  end
+
+  defp tag(assigns), do: ~s(<.custom_layer id="#{assigns[:id]}">)
 
   defp format_uniforms(uniforms) when is_map(uniforms) do
     Enum.into(uniforms, %{}, fn {k, v} -> {to_string(k), v} end)

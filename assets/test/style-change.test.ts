@@ -513,7 +513,14 @@ describe('a style change with terrain on (#78)', () => {
 
   /** An animated custom layer on the map: it asks for continuous repaint. */
   const animatedLayer = () =>
-    mountHook(CustomLayerHook, { id: 'flow', mapId: 'map', type: 'particle_system', preset: 'wind_flow', uniforms: { u_time: 0 } });
+    mountHook(CustomLayerHook, {
+      id: 'flow',
+      mapId: 'map',
+      type: 'particle_system',
+      vertexShader: 'attribute vec2 a_position; uniform mat4 u_matrix; uniform float u_time; void main() {}',
+      fragmentShader: 'precision mediump float; void main() {}',
+      uniforms: { u_time: 0 }
+    });
 
   it('a new style URL is diffed in, with no MapLibre warning, and the terrain is back once it is in place', () => {
     const s = scene(LIGHT);
