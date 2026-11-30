@@ -30,13 +30,15 @@ end
 ## Why
 
 - **Declarative** — components and assigns, not imperative JS glue.
-- **Reactive** — the map follows your assigns; events flow back into `handle_event/3`.
-- **Small** — the published bundle is about 109 KB (34 KB gzipped). MapLibre GL is a
+- **Reactive** — the map follows your assigns; the events you ask for flow back
+  into `handle_event/3`.
+- **Small** — the published bundle is about 112 KB (34 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
-- **Complete** — 33 components covering layers, sources, controls, 3D terrain,
-  deck.gl, custom WebGL layers and flows (wind, ocean currents). A map can also open with a camera flight
-  (`fly`), stay behind a loading curtain (`curtain`) until its first render
-  is complete, and be drawn as a globe (`projection`).
+- **Complete** — 33 components covering layers, sources, controls, 3D terrain
+  and sky, deck.gl, custom WebGL layers and flows (wind, ocean currents). A map
+  can also open with a camera flight (`fly`), stay behind a loading curtain
+  (`curtain`) until its first render is complete, and be drawn as a globe
+  (`projection`).
 - **Typed** — the hook layer is written in TypeScript, type-checked in CI.
 - **Tested** — Elixir tests against the rendered component output, and
   vitest tests for the hooks against a MapLibre GL mock.
@@ -336,19 +338,20 @@ Every component is documented with attributes, events and examples on
 
 Components find their map through `map_id`, so they can sit anywhere in the
 same LiveView as their `<.map>`, or be nested in it. The layer and source
-components, `geojson_layer`, `custom_layer`, `flow_layer`, `terrain` and `sky` can come before or
-after their map and their source: each appears as soon as the map can take
-it, follows its assigns, and comes back after a map style change. A layer or source component
-whose id is already on the map, from the map style or your own code, takes
-that layer or source over for its updates and leaves it on the map when it is
-removed. The control components and `zoom_range` can also come before or
-after their map, follow their assigns and, several in one corner, keep the
-order of the template. Markers and popups too can come before or after
-their map and follow their assigns; a map style change leaves them alone.
-All of these also come back on a `<.map>` that is removed and rendered again
-under the same id (behind `:if`, say). `deckgl_layer` too can come before or
-after its map, follows its assigns and comes back on a map rendered again
-under its id; several on one map draw in the order of the template.
+components, `geojson_layer`, `custom_layer`, `flow_layer`, `terrain` and `sky`
+can come before or after their map and their source: each appears as soon as
+the map can take it, follows its assigns, and comes back after a map style
+change. A layer or source component whose id is already on the map, from the
+map style or your own code, takes that layer or source over for its updates and
+leaves it on the map when it is removed. The control components and
+`zoom_range` can also come before or after their map, follow their assigns and,
+several in one corner, keep the order of the template. Markers and popups too
+can come before or after their map and follow their assigns; a map style change
+leaves them alone. All of these also come back on a `<.map>` that is removed
+and rendered again under the same id (behind `:if`, say). `deckgl_layer` too
+can come before or after its map, follows its assigns and comes back on a map
+rendered again under its id; several on one map draw in the order of the
+template.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on
@@ -356,7 +359,8 @@ the map.
 
 ## Events
 
-Map events arrive in your LiveView as ordinary `handle_event/3` calls:
+The events a component is asked for (see below) arrive in your LiveView as
+ordinary `handle_event/3` calls. The map, markers and layers push these:
 
 | Event | Payload |
 | --- | --- |
@@ -367,7 +371,7 @@ Map events arrive in your LiveView as ordinary `handle_event/3` calls:
 | `map:error` | `%{"error" => message}` |
 | `marker:clicked` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
 | `marker:drag_start` / `marker:dragging` / `marker:drag_end` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
-| `layer:feature_clicked` / `layer:feature_mouseenter` / `layer:feature_mouseleave` | `%{"layer_id" => id, "feature" => feature}` (no `feature` on `mouseleave`) |
+| `layer:feature_clicked` / `layer:feature_mouseenter` / `layer:feature_mouseleave` | `%{"layer_id" => id, "feature" => feature}` (no `feature` on `mouseleave`; `"features"` and `"lngLat"` instead of `"feature"` for `fill_extrusion_layer`) |
 
 `map:moved` is debounced by 150 ms so continuous panning does not flood the
 socket.
