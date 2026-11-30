@@ -1,4 +1,9 @@
 defmodule MaplibreX.Components.DeckGlLayer do
+  alias MaplibreX.Components.Events
+
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(deckgl:layer_loaded deckgl:click deckgl:hover deckgl:drag_start deckgl:drag deckgl:drag_end deckgl:error)
+
   @moduledoc """
   Renders a deck.gl layer on top of a MapLibre map.
 
@@ -35,9 +40,7 @@ defmodule MaplibreX.Components.DeckGlLayer do
     * `pickable` - Whether the layer responds to pointer events (default: `false`)
     * `auto_highlight` - Highlight objects on hover (default: `false`)
     * `update_triggers` - deck.gl update triggers (default: `%{}`)
-    * `events` - List of the events to push to the LiveView, e.g.
-      `["deckgl:click"]`. Optional: without it, every event listed under Events
-      is pushed
+    * `events` - #{Events.doc(@events)}
 
   ## Supported layer types
 
@@ -130,6 +133,10 @@ defmodule MaplibreX.Components.DeckGlLayer do
 
   ## Handling events
 
+  The layer pushes only the events its `events` attribute names, none
+  without it. With `events={["deckgl:click", "deckgl:hover"]}`, the LiveView
+  handles them like this:
+
       def handle_event("deckgl:click", %{"object" => object, "coordinate" => coord}, socket) do
         # `object` holds the clicked feature's data, `coord` is [lng, lat]
         {:noreply, socket}
@@ -168,13 +175,15 @@ defmodule MaplibreX.Components.DeckGlLayer do
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.Events
 
   @valid_layer_types ~w(
     ScatterplotLayer ArcLayer LineLayer HexagonLayer GridLayer
     ColumnLayer PathLayer PolygonLayer GeoJsonLayer ScreenGridLayer
     HeatmapLayer ContourLayer TextLayer IconLayer
   )
+
+  @doc false
+  def __events__, do: @events
 
   @doc """
   Renders a deck.gl layer.
@@ -201,9 +210,7 @@ defmodule MaplibreX.Components.DeckGlLayer do
   attr :auto_highlight, :boolean, default: false, doc: "Highlight objects on hover"
   attr :update_triggers, :map, default: %{}, doc: "deck.gl update triggers"
 
-  attr :events, :list,
-    default: nil,
-    doc: "The events to push to the LiveView; without it, every event is pushed"
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def deckgl_layer(assigns) do
     validate_layer_type!(assigns.layer_type)
@@ -213,7 +220,7 @@ defmodule MaplibreX.Components.DeckGlLayer do
     # Build configuration
     config =
       build_layer_config(assigns)
-      |> Events.put(assigns.events)
+      |> Events.put(assigns, @events)
       |> Jason.encode!()
 
     assigns = assign(assigns, :config, config)

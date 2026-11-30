@@ -5,10 +5,13 @@
  * calling `hook.pushEvent` itself, so that all of them:
  *
  * - push only the events their component asked for (#45). A component
- *   rendered with an `events` list (an `events` key in its `data-config`)
- *   pushes only the events named in it; without one, it pushes every event,
- *   as before. The list is read from the element's current config, so a
- *   re-render that changes it applies to the next push.
+ *   renders its `events` attribute into its `data-config`: a list of event
+ *   names, `[]` unless given one, or `"all"` for `events={:all}`. Its hook
+ *   pushes the events named in the list, or every event with `"all"`, and
+ *   nothing otherwise: not for an empty list, nor for an element whose config
+ *   has no `events` key, or one that is not JSON. The list is read from the
+ *   element's current config, so a re-render that changes it applies to the
+ *   next push.
  * - drop an event that cannot be delivered (#23). The events the hooks push
  *   are notifications: no hook waits for a reply. LiveView 1.1+ returns a
  *   promise from `pushEvent` that rejects when the view is disconnected, the
@@ -30,38 +33,44 @@
 import type { HookContext } from '../types';
 import { logger } from './logger';
 
-/** What `push` needs of a hook: its element, whose `data-config` may list the events to push, and `pushEvent`. */
+/** What `push` needs of a hook: its element, whose `data-config` lists the events to push, and `pushEvent`. */
 export interface EventPusher {
   el?: HTMLElement;
   pushEvent: HookContext['pushEvent'];
 }
 
-/** The `events` list last read from each element's config, kept with the config it came from. */
-const filters = new WeakMap<HTMLElement, { config: string; events: Set<string> | null }>();
+/** The events a component asked for: every one it emits, or those in the set. */
+type Requested = 'all' | ReadonlySet<string>;
 
-/** The events the component on `el` asked for, or `null` when it did not give a list. */
-function requestedEvents(el: HTMLElement | undefined): Set<string> | null {
+const NONE: ReadonlySet<string> = new Set();
+
+/** The `events` list last read from each element's config, kept with the config it came from. */
+const filters = new WeakMap<HTMLElement, { config: string; events: Requested }>();
+
+/** The events the component on `el` asked for; none when its config lists none. */
+function requestedEvents(el: HTMLElement | undefined): Requested {
   const config = el?.dataset?.config;
-  if (!el || config === undefined) return null;
+  if (!el || config === undefined) return NONE;
 
   const cached = filters.get(el);
   if (cached?.config === config) return cached.events;
 
-  let events: Set<string> | null = null;
+  let events: Requested = NONE;
   try {
     const list: unknown = JSON.parse(config)?.events;
-    if (Array.isArray(list)) events = new Set(list.map(String));
+    if (list === 'all') events = 'all';
+    else if (Array.isArray(list)) events = new Set(list.map(String));
   } catch {
-    // A config that is not JSON lists no events: push everything.
+    // A config that is not JSON lists no events.
   }
   filters.set(el, { config, events });
   return events;
 }
 
-/** Whether the component on `hook.el` pushes `event`: it gave no `events` list, or one naming it. */
+/** Whether the component on `hook.el` pushes `event`: its `events` list names it, or is `"all"`. */
 export function wantsEvent(hook: EventPusher, event: string): boolean {
   const events = requestedEvents(hook.el);
-  return events === null || events.has(event);
+  return events === 'all' || events.has(event);
 }
 
 /**

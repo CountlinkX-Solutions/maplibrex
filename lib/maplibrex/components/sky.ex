@@ -59,7 +59,9 @@ defmodule MaplibreX.Components.Sky do
 
   ## Events
 
-  The sky component can emit the following events to LiveView:
+  The sky component pushes only the events its `events` attribute names, none
+  without it. With `events={["sky:added", "sky:removed"]}`,
+  the LiveView handles them like this:
 
       def handle_event("sky:added", _params, socket) do
         IO.puts("Sky layer added")
@@ -83,6 +85,12 @@ defmodule MaplibreX.Components.Sky do
   use Phoenix.Component
   alias MaplibreX.Components.Events
 
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(sky:added sky:removed)
+
+  @doc false
+  def __events__, do: @events
+
   @doc """
   Renders a sky layer component.
 
@@ -101,9 +109,7 @@ defmodule MaplibreX.Components.Sky do
   * `gradient_center` - Gradient center [azimuth, polar] (default: [0, 0])
   * `gradient_radius` - Gradient radius in degrees (default: 90)
   * `gradient` - Array of gradient colors (default: ["#87CEEB", "#E0F6FF", "#98D3E8"])
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["sky:added"]`. Optional: without it, every event listed under Events
-    is pushed
+  * `events` - #{Events.doc(@events)}
 
   ## Events
 
@@ -144,7 +150,7 @@ defmodule MaplibreX.Components.Sky do
   attr :gradient_center, :list, default: [0, 0]
   attr :gradient_radius, :integer, default: 90
   attr :gradient, :list, default: ["#87CEEB", "#E0F6FF", "#98D3E8"]
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def sky(assigns) do
     # Validate sky type
@@ -181,7 +187,7 @@ defmodule MaplibreX.Components.Sky do
       paint: paint
     }
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
+    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
 
     ~H"""
     <div

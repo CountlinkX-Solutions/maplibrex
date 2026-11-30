@@ -22,7 +22,7 @@ import {
   SymbolLayerHook
 } from '../js/maplibrex/hooks';
 import { FakeMap, type FakeMapOptions, type StyleSpec } from './mocks/maplibre-gl';
-import { type MountedHook, mountHook, renderLiveView, resetEnvironment } from './helpers';
+import { type MountedHook, mountHook, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
 interface LayerCase {
   hook: unknown;
@@ -855,7 +855,8 @@ describe('destroyed()', () => {
 });
 
 describe('layers in a LiveView', () => {
-  const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  // A data-config, as its component renders it with `events={:all}` (see withEvents).
+  const attr = (config: Record<string, unknown>) => JSON.stringify(withEvents(config)).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const MAP = '<div id="m" phx-hook="MapHook" phx-update="ignore"></div>';
   const SOURCE =
     `<div id="places" phx-hook="VectorTileSourceHook" ` +

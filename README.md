@@ -13,7 +13,7 @@ Inspired by [svelte-maplibre](https://github.com/dimfeld/svelte-maplibre).
 ```elixir
 def render(assigns) do
   ~H"""
-  <.map id="map" center={@center} zoom={@zoom} class="h-96 w-full" />
+  <.map id="map" center={@center} zoom={@zoom} class="h-96 w-full" events={["map:moved"]} />
   <.navigation_control id="nav" map_id="map" position="top-left" />
 
   <.marker :for={city <- @cities} id={city.id} map_id="map"
@@ -21,13 +21,10 @@ def render(assigns) do
   """
 end
 
+# The map pushes only the events its `events` attribute names.
 def handle_event("map:moved", %{"center" => center, "zoom" => zoom}, socket) do
   {:noreply, assign(socket, center: center, zoom: zoom)}
 end
-
-# Components given no `events` list push every event they emit, and the
-# LiveView crashes on one it has no clause for: keep this catch-all last.
-def handle_event(_event, _params, socket), do: {:noreply, socket}
 ```
 
 ## Why
@@ -245,26 +242,13 @@ defmodule MyAppWeb.MapLive do
   import MaplibreX.Components
 
   # ...
-
-  # Catch-all: components push every event they emit unless given `events`.
-  def handle_event(_event, _params, socket), do: {:noreply, socket}
 end
 ```
 
-Unless told otherwise, a component that emits events pushes every one of
-them (see [Events](#events)) to the LiveView it is rendered in, also from
-inside a LiveComponent, whether or not the LiveView handles them. A LiveView
-with no `handle_event/3` clause that matches one of them crashes on the first
-one: Phoenix raises `FunctionClauseError` (`UndefinedFunctionError` when the
-LiveView defines no `handle_event/3` at all), the LiveView process exits, and
-the browser reconnects to a new one, mounted from scratch, so the assigns are
-lost. A plain `<.map>` pushes `map:loaded` as soon as it has loaded. This is a
-known issue, tracked in
-[#45](https://github.com/CountlinkX-Solutions/maplibrex/issues/45).
-
-Either keep a catch-all clause like the one above as the last
-`handle_event/3` clause, or give each component that emits events the list of
-events you handle; it then pushes only those:
+A component pushes an event to the LiveView it is rendered in (also from
+inside a LiveComponent) only when its `events` attribute names it, so a
+plain `<.map>` pushes none. Give each component the events you handle, and
+write a `handle_event/3` clause for each (see [Events](#events)):
 
 ```heex
 <.map id="map" center={@center} zoom={@zoom} class="h-96 w-full" events={["map:moved"]} />
@@ -276,8 +260,12 @@ def handle_event("map:moved", %{"center" => center, "zoom" => zoom}, socket) do
 end
 ```
 
-A component without `events` still pushes everything, so a LiveView that
-renders one keeps the catch-all clause.
+A LiveView with no clause that matches an event it receives crashes on it:
+Phoenix raises `FunctionClauseError` (`UndefinedFunctionError` when the
+LiveView defines no `handle_event/3` at all), the LiveView process exits,
+and the browser reconnects to a new one, mounted from scratch, so the
+assigns are lost. `events` keeps that from happening: list only the events
+you have clauses for.
 
 ## Configuration
 
@@ -359,13 +347,15 @@ Map events arrive in your LiveView as ordinary `handle_event/3` calls:
 `map:moved` is debounced by 150 ms so continuous panning does not flood the
 socket.
 
-Every component that emits events takes an optional `events` list. Given one,
-it pushes only the events named in it, and the others cost no round trip:
-`<.map id="map" events={["map:moved", "map:clicked"]} />` pushes those two,
-and `events={[]}` pushes none. Without it, the component pushes every event it
-emits, so keep a catch-all `handle_event/3` clause (see
-[Import the components](#6-import-the-components)). Each component's docs list
-the events it emits.
+A component pushes only the events its `events` attribute names, and none
+without it ([#45](https://github.com/CountlinkX-Solutions/maplibrex/issues/45)),
+so the others cost no round trip and need no `handle_event/3` clause:
+`<.map id="map" events={["map:moved", "map:clicked"]} />` pushes those two.
+`events={:all}` pushes every event the component emits; a LiveView that uses
+it needs a clause for each of them. Each component's docs list the events it
+can push, and a name it does not push raises an `ArgumentError` when it
+renders. A new `events` value applies from the next event on, without
+recreating the map or the component.
 
 Every `layer:*` event identifies its layer with `"layer_id"`. The same value is
 also sent as `"layerId"`, kept for compatibility with code written against

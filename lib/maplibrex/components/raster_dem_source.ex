@@ -42,7 +42,9 @@ defmodule MaplibreX.Components.RasterDEMSource do
 
   ## Events
 
-  The raster DEM source can emit the following events to LiveView:
+  The raster DEM source pushes only the events its `events` attribute names, none
+  without it. With `events={["source:data", "source:error"]}`,
+  the LiveView handles them like this:
 
       def handle_event("source:data", %{"source_id" => source_id} = params, socket) do
         IO.inspect({source_id, params["source_data_type"]}, label: "DEM data")
@@ -57,6 +59,12 @@ defmodule MaplibreX.Components.RasterDEMSource do
 
   use Phoenix.Component
   alias MaplibreX.Components.Events
+
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(source:added source:removed source:data source:error)
+
+  @doc false
+  def __events__, do: @events
 
   @doc """
   Renders a raster DEM source component.
@@ -74,9 +82,7 @@ defmodule MaplibreX.Components.RasterDEMSource do
   * `bounds` - Geographic bounds [west, south, east, north]
   * `encoding` - Encoding format: "mapbox" (default) or "terrarium"
   * `volatile` - Whether data should be cached (default: false)
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["source:error"]`. Optional: without it, every event listed under Events
-    is pushed
+  * `events` - #{Events.doc(@events)}
 
   ## Encoding
 
@@ -130,7 +136,7 @@ defmodule MaplibreX.Components.RasterDEMSource do
   attr :bounds, :list, default: nil
   attr :encoding, :string, default: nil
   attr :volatile, :boolean, default: false
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def raster_dem_source(assigns) do
     # Build configuration
@@ -156,7 +162,7 @@ defmodule MaplibreX.Components.RasterDEMSource do
       raise ArgumentError, "RasterDEMSource requires either 'url' or 'tiles' attribute"
     end
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
+    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
 
     ~H"""
     <div

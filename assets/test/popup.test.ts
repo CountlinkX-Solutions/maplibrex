@@ -10,7 +10,7 @@ import { MapManager } from '../js/maplibrex/core/map-manager';
 import { changeStyle } from '../js/maplibrex/core/style-change';
 import { PopupHook } from '../js/maplibrex/hooks';
 import { type FakeMap, Popup } from './mocks/maplibre-gl';
-import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
+import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
 /** The config `<.popup id="tip" map_id="map" lng_lat={[1, 2]}>` renders: every attribute at its default. */
 const base = {
@@ -304,7 +304,7 @@ describe('the map', () => {
   });
 
   it('works when rendered before its map in the template, and follows the slot through LiveView patches', () => {
-    const config = (lngLat: number[]) => JSON.stringify({ ...base, mapId: 'tpl', lngLat });
+    const config = (lngLat: number[]) => JSON.stringify(withEvents({ ...base, mapId: 'tpl', lngLat }));
     const html = (lngLat: number[], content: string) =>
       `<div id="tip" phx-hook="PopupHook" data-config='${config(lngLat)}'>${slot(content)}</div>` +
       // As `<.map>` renders it: LiveView leaves MapLibre's DOM, popups included, alone.
@@ -539,7 +539,7 @@ describe('a popup without a position (#65)', () => {
   it('the toggle helper, run through LiveView, leaves a popup without a position closed', () => {
     const view = renderLiveView(
       `<div id="map" phx-hook="MapHook"></div>` +
-        `<div id="tip" phx-hook="PopupHook" data-config='${JSON.stringify(unplaced)}'>${slot('Hello')}</div>` +
+        `<div id="tip" phx-hook="PopupHook" data-config='${JSON.stringify(withEvents(unplaced))}'>${slot('Hello')}</div>` +
         '<button id="toggle">Toggle</button>'
     );
     const toggle = JSON.stringify([['dispatch', { event: 'maplibrex:popup_toggle', to: '#tip', detail: { popup_id: 'tip' } }]]);
@@ -612,7 +612,7 @@ describe('JS commands, in the browser (#22)', () => {
   it('run from the ops the helpers render, through LiveView', () => {
     const view = renderLiveView(
       `<div id="map" phx-hook="MapHook"></div>` +
-        `<div id="tip" phx-hook="PopupHook" data-config='${JSON.stringify({ ...base, open: false })}'>${slot('Hello')}</div>` +
+        `<div id="tip" phx-hook="PopupHook" data-config='${JSON.stringify(withEvents({ ...base, open: false }))}'>${slot('Hello')}</div>` +
         '<button id="show">Show</button>'
     );
 

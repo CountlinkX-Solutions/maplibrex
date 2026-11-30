@@ -18,7 +18,7 @@
  *
  * Events pushed to the server, all with `source_id`
  * (through `push`, core/push.ts: only those the component's `events` list
- * names, when it has one):
+ * names, or all with `"all"`):
  * - `source:added`, once, the first time the source is on the map (not again
  *   when a style change or an update puts it back);
  * - `source:removed`, once the source is really gone after `destroyed()`, if

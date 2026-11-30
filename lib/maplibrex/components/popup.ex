@@ -42,6 +42,7 @@ defmodule MaplibreX.Components.Popup do
 
       def render(assigns) do
         ~H\"\"\"
+        <.map id="my-map" events={["map:clicked"]} class="h-96" />
         <.popup
           id="dynamic-popup"
           map_id="my-map"
@@ -66,6 +67,12 @@ defmodule MaplibreX.Components.Popup do
   use Phoenix.Component
   alias MaplibreX.Components.Events
   alias Phoenix.LiveView.JS
+
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(popup:opened popup:closed)
+
+  @doc false
+  def __events__, do: @events
 
   @doc """
   Renders a popup on the map.
@@ -92,9 +99,7 @@ defmodule MaplibreX.Components.Popup do
   * `open` - Whether the popup should be open. Defaults to `true` when `lng_lat` is provided.
     A popup without a position stays closed even with `open={true}`, and the
     browser console warns; it opens once it gets a position
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["popup:closed"]`. Optional: without it, every event listed under Events
-    is pushed
+  * `events` - #{Events.doc(@events)}
 
   ## Slots
 
@@ -221,7 +226,7 @@ defmodule MaplibreX.Components.Popup do
   attr :focus_after_open, :boolean, default: true
   attr :open, :boolean, default: nil
   attr :rest, :global
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   slot :inner_block, required: true
 
@@ -253,7 +258,7 @@ defmodule MaplibreX.Components.Popup do
 
     assigns =
       assigns
-      |> assign(:config, Jason.encode!(Events.put(config, assigns.events)))
+      |> assign(:config, Jason.encode!(Events.put(config, assigns, @events)))
       |> assign(:open, open)
 
     ~H"""

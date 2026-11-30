@@ -27,7 +27,7 @@ import {
 } from '../js/maplibrex/hooks';
 import type { FakeMap, StyleSpec } from './mocks/maplibre-gl';
 import { afterStyleChange, beforeStyleChanges, changeStyle, followStyleChanges } from '../js/maplibrex/core/style-change';
-import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
+import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
 const LIGHT_URL = 'https://tiles.example.com/light.json';
 const DARK_URL = 'https://tiles.example.com/dark.json';
@@ -94,7 +94,7 @@ const ORDERS: Order[] = ['the map hook first', 'the component hooks first'];
  */
 function updateTogether(order: Order, s: Scene, style: StyleSpec | string, items: [MountedHook, Record<string, unknown>][]): void {
   s.mapHook.el.dataset.config = JSON.stringify(mapConfig(style));
-  for (const [m, config] of items) m.el.dataset.config = JSON.stringify(config);
+  for (const [m, config] of items) m.el.dataset.config = JSON.stringify(withEvents(config));
   const updateItems = () => items.forEach(([m]) => m.hook.updated());
   if (order === 'the map hook first') {
     s.mapHook.hook.updated();
@@ -442,7 +442,8 @@ describe('a component change while the map hook is about to change the style (#5
 });
 
 describe('in a LiveView, which runs the hooks’ updated() in document order (#51)', () => {
-  const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  // A data-config, as its component renders it with `events={:all}` (see withEvents).
+  const attr = (config: Record<string, unknown>) => JSON.stringify(withEvents(config)).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const element = (id: string, hook: string, config: Record<string, unknown>, extra = '') =>
     `<div id="${id}" phx-hook="${hook}" data-config="${attr(config)}"${extra}></div>`;
   const map = (style: StyleSpec | string) => element('map', 'MapHook', mapConfig(style), ' phx-update="ignore"');

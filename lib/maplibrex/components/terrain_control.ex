@@ -54,7 +54,9 @@ defmodule MaplibreX.Components.TerrainControl do
 
   ## Events
 
-  The terrain control can emit the following events to LiveView:
+  The terrain control pushes only the events its `events` attribute names, none
+  without it. With `events={["terrain_control:toggled"]}`,
+  the LiveView handles them like this:
 
       def handle_event("terrain_control:toggled", %{"enabled" => enabled}, socket) do
         IO.inspect(enabled, label: "Terrain toggled")
@@ -73,6 +75,12 @@ defmodule MaplibreX.Components.TerrainControl do
 
   use Phoenix.Component
   alias MaplibreX.Components.Events
+
+  # The events this component can push; `events` takes these names (#45).
+  @events ~w(terrain_control:toggled terrain_control:error)
+
+  @doc false
+  def __events__, do: @events
 
   @doc """
   Renders a terrain control component.
@@ -95,9 +103,7 @@ defmodule MaplibreX.Components.TerrainControl do
     mount switches the terrain on or off, as a click on the button does but
     with no `terrain_control:toggled`; a render that leaves it as it was
     keeps the state the user chose
-  * `events` - List of the events to push to the LiveView, e.g.
-    `["terrain_control:toggled"]`. Optional: without it, every event listed under Events
-    is pushed. A new list applies to the next event
+  * `events` - #{Events.doc(@events)}
 
   The control appears once its map is on the page, whether the map is
   rendered before or after it, and comes back on a map rendered again with
@@ -126,7 +132,7 @@ defmodule MaplibreX.Components.TerrainControl do
   attr :terrain_source_id, :string, required: true
   attr :exaggeration, :float, default: 1.5
   attr :enabled, :boolean, default: false
-  attr :events, :list, default: nil
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def terrain_control(assigns) do
     # Validate position
@@ -152,7 +158,7 @@ defmodule MaplibreX.Components.TerrainControl do
       enabled: assigns.enabled
     }
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns.events)))
+    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
 
     ~H"""
     <div

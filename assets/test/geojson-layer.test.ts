@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import { GeoJSONLayerHook } from '../js/maplibrex/hooks';
 import { FakeMap } from './mocks/maplibre-gl';
-import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
+import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
 const ID = 'points';
 const SOURCE_ID = 'points-source';
@@ -602,7 +602,8 @@ describe('a geojson layer whose ids are already on the map (#46)', () => {
 });
 
 describe('a geojson layer in a LiveView', () => {
-  const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  // A data-config, as its component renders it with `events={:all}` (see withEvents).
+  const attr = (config: Record<string, unknown>) => JSON.stringify(withEvents(config)).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const MAP = '<div id="map" phx-hook="MapHook" phx-update="ignore"></div>';
   const layer = (options: Options = {}) =>
     `<div id="${ID}" phx-hook="GeoJSONLayerHook" data-config="${attr(configWith(options))}" style="display: none;"></div>`;
@@ -664,7 +665,7 @@ describe('JS commands, in the browser (#22)', () => {
 
   it('run from the ops the helpers render, through LiveView', () => {
     const view = renderLiveView(
-      `<div id="map" phx-hook="MapHook"></div><div id="${ID}" phx-hook="GeoJSONLayerHook" data-config='${JSON.stringify(configWith())}'></div><button id="hide">Hide</button>`
+      `<div id="map" phx-hook="MapHook"></div><div id="${ID}" phx-hook="GeoJSONLayerHook" data-config='${JSON.stringify(withEvents(configWith()))}'></div><button id="hide">Hide</button>`
     );
     const map = MapManager.get('map') as unknown as FakeMap;
 
