@@ -323,8 +323,9 @@ after their map, follow their assigns and, several in one corner, keep the
 order of the template. Markers and popups too can come before or after
 their map and follow their assigns; a map style change leaves them alone.
 All of these also come back on a `<.map>` that is removed and rendered again
-under the same id (behind `:if`, say). `deckgl_layer` still has to come after
-its map.
+under the same id (behind `:if`, say). `deckgl_layer` too can come before or
+after its map, follows its assigns and comes back on a map rendered again
+under its id; several on one map draw in the order of the template.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on

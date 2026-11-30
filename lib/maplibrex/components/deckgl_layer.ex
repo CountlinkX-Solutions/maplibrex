@@ -29,9 +29,25 @@ defmodule MaplibreX.Components.DeckGlLayer do
   > layer, such as the labels above a layer given `before_id`, can change
   > size or disappear.
 
+  ## Several layers on one map
+
+  Every `<.deckgl_layer>` on a map draws through the map's one deck.gl
+  overlay: a component puts its layer in, replaces it when its assigns
+  change, and takes it out when it is removed, leaving the others drawn.
+  Layers drawn in the same place, on top of the map or under the same
+  `before_id`, are drawn in the order of their components in the template,
+  the later over the earlier. Each component pushes the events of its own
+  layer, as its `events` ask. The `id` is the deck.gl layer's id, and is
+  unique on the map: a second component with an id already there gets no
+  layer, and pushes a `deckgl:error` naming the id.
+
+  The component finds its map through `map_id`, and can come before or after
+  it. On a map removed and rendered again under the same id, its layer comes
+  back.
+
   ## Attributes
 
-    * `id` (required) - Unique layer identifier
+    * `id` (required) - Unique layer identifier, also the deck.gl layer's id
     * `map_id` (required) - Id of the map to render into
     * `layer_type` (required) - deck.gl layer type, e.g. `"ScatterplotLayer"`, `"ArcLayer"`
     * `data` (required) - List of records to visualise
@@ -82,7 +98,7 @@ defmodule MaplibreX.Components.DeckGlLayer do
     * `deckgl:hover` - The pointer entered an object
     * `deckgl:drag_start` - Drag started on an object
     * `deckgl:drag` - Object is being dragged
-    * `deckgl:drag_end` - Drag finished
+    * `deckgl:drag_end` - A drag that started on an object finished
     * `deckgl:error` - The layer failed to process
 
   ## Examples
