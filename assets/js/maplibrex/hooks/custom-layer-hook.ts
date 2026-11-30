@@ -1,6 +1,6 @@
 /**
  * CustomLayerHook - the LiveView hook of `<.custom_layer>`, a WebGL layer
- * that draws particles with the component's shaders, its own or a preset's
+ * that draws points with the component's own shaders
  *
  * The layer is a MapLibre custom layer (`ParticleLayer`, below) that a
  * ManagedLayer (core/managed-layer.ts) keeps on the map, as it keeps the
@@ -18,9 +18,9 @@
  * - a new `beforeId` moves the layer, and a new `minZoom` or `maxZoom` sets
  *   its zoom range in place (a bound no longer given adds the layer again:
  *   MapLibre cannot clear one);
- * - new shaders (`vertexShader`, `fragmentShader`) or a new `preset` make a
- *   new layer, which replaces the old one in its place. Shaders it cannot
- *   use are logged, and the layer stays as it is;
+ * - new shaders (`vertexShader`, `fragmentShader`) make a new layer, which
+ *   replaces the old one in its place. Shaders it cannot use (one missing)
+ *   are logged, and the layer stays as it is;
  * - a config that changes nothing changes nothing.
  * `id` and `mapId` are read at mount.
  *
@@ -28,10 +28,9 @@
  * a re-render: they are merged over the current ones and kept until the
  * `uniforms` attribute changes.
  *
- * A layer drawn with a preset's shaders draws with that preset's
- * `defaultUniforms` (shaders/particle-system.ts) where its uniforms do not
- * set them: the `uniforms` attribute and the pushed ones override them key
- * by key (#80).
+ * The layer has no presets since 0.4.0 (#87): the `ocean_currents` and
+ * `wind_flow` presets, which drew still points, are presets of
+ * `<.flow_layer>` now. A config that names one is not read for it.
  *
  * With `u_time` in its uniforms the layer animates: `u_time` is the time
  * since mount, in seconds, whatever value it is given, and the layer asks
@@ -56,7 +55,6 @@ import { logger } from '../core/logger';
 import { type DesiredLayer, ManagedLayer, isEqual } from '../core/managed-layer';
 import { MapManager } from '../core/map-manager';
 import { requestRepaint } from '../core/repaint';
-import { PARTICLE_SYSTEM_PRESETS } from '../shaders/particle-system';
 import { customWebGLManager } from '../utils/custom-webgl-manager';
 
 type Uniforms = Record<string, unknown>;
@@ -72,33 +70,15 @@ interface Shaders {
 
 /** The config keys a layer's shaders come from: a change to one makes a new layer. */
 function shaderKeys(config: CustomLayerConfig): unknown[] {
-  return [config.preset, config.vertexShader, config.fragmentShader];
+  return [config.vertexShader, config.fragmentShader];
 }
 
-interface Preset {
-  vertexShader: string;
-  fragmentShader: string;
-  defaultUniforms: Uniforms;
-}
-
-/** The preset `config` names, if it is one of the known ones. */
-function presetOf(config: CustomLayerConfig): Preset | undefined {
-  const presets: Record<string, Preset> = PARTICLE_SYSTEM_PRESETS;
-  return config.preset && Object.hasOwn(presets, config.preset) ? presets[config.preset] : undefined;
-}
-
-/** The shaders `config` asks for: its own, and its preset's for those it does not give. */
+/** The shaders `config` gives. */
 function shadersOf(config: CustomLayerConfig): Shaders {
-  const preset = presetOf(config);
-  const vertex = config.vertexShader || preset?.vertexShader;
-  const fragment = config.fragmentShader || preset?.fragmentShader;
+  const vertex = config.vertexShader;
+  const fragment = config.fragmentShader;
   if (!vertex || !fragment) throw new Error('Vertex and fragment shaders are required');
   return { vertex, fragment };
-}
-
-/** The uniforms a layer of `config` draws with where its own do not set them: its preset's defaults (#80). */
-function defaultUniformsOf(config: CustomLayerConfig): Uniforms {
-  return { ...presetOf(config)?.defaultUniforms };
 }
 
 /** Whether `uniforms` animate the layer. */
@@ -131,22 +111,19 @@ interface Resources {
   buffer: WebGLBuffer;
 }
 
-/** The custom layer MapLibre draws: particles at random positions, with `shaders`. */
+/** The custom layer MapLibre draws: points at random positions, with `shaders`. */
 class ParticleLayer implements CustomLayerInterface {
   readonly type = 'custom' as const;
   readonly renderingMode = '3d' as const;
   private resources?: Resources;
 
   /**
-   * @param defaults the uniforms drawn where `frame` does not set them: the
-   *   defaults of the preset the shaders come from (#80)
    * @param frame the uniforms to draw the next frame with
    * @param onAdded called with the map each time the layer is added to it
    */
   constructor(
     readonly id: string,
     private readonly shaders: Shaders,
-    private readonly defaults: Uniforms,
     private readonly frame: () => Uniforms,
     private readonly onAdded: (map: Map) => void
   ) {}
@@ -206,7 +183,7 @@ class ParticleLayer implements CustomLayerInterface {
       gl.uniformMatrix4fv(program.uniforms.u_matrix, false, matrix);
     }
 
-    customWebGLManager.setUniforms(gl, program, { ...this.defaults, ...this.frame() });
+    customWebGLManager.setUniforms(gl, program, this.frame());
 
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     if (program.attributes.a_position !== undefined) {
@@ -323,7 +300,6 @@ class CustomLayer {
       return new ParticleLayer(
         config.id,
         shadersOf(config),
-        defaultUniformsOf(config),
         () => this.frameUniforms(),
         (map) => this.added(map)
       );

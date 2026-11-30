@@ -5,7 +5,7 @@
  *
  * - After mount it follows its `data-config` (#34): new uniforms are drawn
  *   from the next frame, a new `beforeId` moves the layer, a new zoom range
- *   is set in place, new shaders or a new preset replace the layer in its
+ *   is set in place, new shaders replace the layer in its
  *   place; `update_uniforms_<id>` pushes uniforms without a re-render.
  * - Its lifecycle is the style layers' one: added once the map and its
  *   style can take it (#17, #12), on top until a missing `beforeId` layer
@@ -161,24 +161,12 @@ describe('a custom layer follows its data-config after mount (#34)', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-  it('replaces the layer when it changes to a preset', () => {
-    const map = mapWithBasemap();
-    const m = mountHook(CustomLayerHook, configFor());
-    const old = liveProgram(map);
-
-    m.update({ id: ID, mapId: 'map', type: 'particle_system', preset: 'ocean_currents', uniforms: { u_opacity: 0.5 } });
-
-    expect(map.gl.isDeleted(old)).toBe(true);
-    expect(liveProgram(map).uniforms).toEqual(expect.arrayContaining(['u_matrix', 'u_point_size', 'u_color', 'u_opacity']));
-    expect(drawnUniforms(map)).toMatchObject({ u_opacity: 0.5 });
-  });
-
   it('logs shaders it cannot use and keeps the layer it has', () => {
     const map = mapWithBasemap();
     const m = mountHook(CustomLayerHook, configFor());
     const program = liveProgram(map);
 
-    m.update({ id: ID, mapId: 'map', type: 'particle_system', preset: 'no_such_preset', uniforms: { u_speed: 2 } });
+    m.update(configFor({ fragmentShader: undefined, uniforms: { u_speed: 2 } }));
 
     expect(error).toHaveBeenCalledWith(expect.stringContaining('custom layer "flow"'), expect.any(Error));
     expect(liveProgram(map)).toBe(program);
@@ -333,56 +321,20 @@ describe('destroyed()', () => {
   });
 });
 
-describe('a preset draws with its default uniforms (#80)', () => {
-  const OCEAN_DEFAULTS = { u_color: [0.2, 0.6, 0.9], u_opacity: 0.8, u_point_size: 3 };
-  const WIND_DEFAULTS = { u_color: [0.9, 0.9, 0.9], u_opacity: 0.6, u_point_size: 2 };
-  const preset = (name: string, uniforms?: Record<string, unknown>) => ({
-    id: ID,
-    mapId: 'map',
-    type: 'particle_system',
-    preset: name,
-    ...(uniforms ? { uniforms } : {})
+describe('a custom layer has no presets (#87)', () => {
+  it('a config naming a preset and no shaders, as 0.3.0 rendered it, draws nothing and says why', () => {
+    const map = mapWithBasemap();
+
+    mountHook(CustomLayerHook, { id: ID, mapId: 'map', type: 'particle_system', preset: 'ocean_currents' });
+
+    expect(map.getLayer(ID)).toBeUndefined();
+    expect(map.gl.programs).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('custom layer "flow"'), expect.any(Error));
   });
 
-  it('a preset given no uniforms draws with the preset’s defaults', () => {
+  it('draws with its own uniforms only, whatever preset its config names', () => {
     const map = mapWithBasemap();
-    mountHook(CustomLayerHook, preset('ocean_currents'));
-
-    expect(drawnUniforms(map)).toEqual(expect.objectContaining(OCEAN_DEFAULTS));
-  });
-
-  it('the uniforms attribute overrides the defaults key by key', () => {
-    const map = mapWithBasemap();
-    const m = mountHook(CustomLayerHook, preset('ocean_currents', { u_opacity: 0.4 }));
-    expect(drawnUniforms(map)).toEqual(expect.objectContaining({ ...OCEAN_DEFAULTS, u_opacity: 0.4 }));
-
-    m.update(preset('ocean_currents', { u_point_size: 6 }));
-
-    // The opacity given before is gone: the default is back under it.
-    expect(drawnUniforms(map)).toEqual(expect.objectContaining({ ...OCEAN_DEFAULTS, u_point_size: 6 }));
-  });
-
-  it('a pushed uniform overrides a default too', () => {
-    const map = mapWithBasemap();
-    const m = mountHook(CustomLayerHook, preset('wind_flow', {}));
-
-    m.pushFromServer(`update_uniforms_${ID}`, { uniforms: { u_color: [1, 0, 0] } });
-
-    expect(drawnUniforms(map)).toEqual(expect.objectContaining({ ...WIND_DEFAULTS, u_color: [1, 0, 0] }));
-  });
-
-  it('a new preset draws with its own defaults', () => {
-    const map = mapWithBasemap();
-    const m = mountHook(CustomLayerHook, preset('ocean_currents'));
-
-    m.update(preset('wind_flow'));
-
-    expect(drawnUniforms(map)).toEqual(expect.objectContaining(WIND_DEFAULTS));
-  });
-
-  it('own shaders without a preset get no defaults', () => {
-    const map = mapWithBasemap();
-    mountHook(CustomLayerHook, configFor({ uniforms: { u_speed: 1 } }));
+    mountHook(CustomLayerHook, configFor({ preset: 'wind_flow', uniforms: { u_speed: 1 } }));
 
     expect(drawnUniforms(map)).toEqual({ u_matrix: expect.anything(), u_speed: 1 });
   });

@@ -4,21 +4,31 @@ defmodule MaplibreX.Components.CustomLayerTest do
   import Phoenix.LiveViewTest
   import MaplibreX.Components.CustomLayer
 
-  describe "custom_layer/1 component" do
-    test "renders custom layer with required attributes" do
-      assigns = %{
+  @vertex "attribute vec2 a_position; uniform mat4 u_matrix; void main() { gl_Position = u_matrix * vec4(a_position, 0.0, 1.0); }"
+  @fragment "precision mediump float; uniform vec3 u_color; void main() { gl_FragColor = vec4(u_color, 1.0); }"
+
+  # `<.custom_layer>` with its shaders and `attrs`.
+  defp render_custom(attrs) do
+    assigns =
+      %{
         id: "test-custom-layer",
         map_id: "test-map",
-        preset: "ocean_currents"
+        vertex_shader: @vertex,
+        fragment_shader: @fragment
       }
+      |> Map.merge(Map.new(attrs))
+      |> Map.put(:__changed__, nil)
+
+    rendered_to_string(custom_layer(assigns))
+  end
+
+  describe "custom_layer/1 component" do
+    test "renders a hidden element for its hook" do
+      assigns = %{vertex: @vertex, fragment: @fragment}
 
       html =
         rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-        />
+        <.custom_layer id="test-custom-layer" map_id="test-map" vertex_shader={@vertex} fragment_shader={@fragment} />
         """)
 
       assert html =~ ~s(id="test-custom-layer")
@@ -27,67 +37,21 @@ defmodule MaplibreX.Components.CustomLayerTest do
       assert html =~ "display:none"
     end
 
-    test "includes correct configuration in data-config" do
-      assigns = %{
-        id: "test-custom-layer",
-        map_id: "test-map",
-        preset: "ocean_currents"
-      }
-
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-        />
-        """)
+    test "includes its id, map and shaders in data-config" do
+      html = render_custom(%{})
 
       assert html =~ ~s(&quot;id&quot;:&quot;test-custom-layer&quot;)
       assert html =~ ~s(&quot;mapId&quot;:&quot;test-map&quot;)
-      assert html =~ ~s(&quot;preset&quot;:&quot;ocean_currents&quot;)
-    end
-
-    test "renders with wind_flow preset" do
-      assigns = %{
-        id: "wind-layer",
-        map_id: "test-map",
-        preset: "wind_flow"
-      }
-
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-        />
-        """)
-
-      assert html =~ ~s(&quot;preset&quot;:&quot;wind_flow&quot;)
+      assert html =~ ~s(&quot;vertexShader&quot;)
+      assert html =~ "attribute vec2 a_position"
+      assert html =~ ~s(&quot;fragmentShader&quot;)
+      assert html =~ "precision mediump float"
+      refute html =~ "preset"
     end
 
     test "renders with custom uniforms" do
-      assigns = %{
-        id: "test-custom-layer",
-        map_id: "test-map",
-        preset: "ocean_currents",
-        uniforms: %{
-          u_color: [0.2, 0.6, 0.9],
-          u_opacity: 0.8,
-          u_point_size: 3.0
-        }
-      }
-
       html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-          uniforms={@uniforms}
-        />
-        """)
+        render_custom(uniforms: %{u_color: [0.2, 0.6, 0.9], u_opacity: 0.8, u_point_size: 3.0})
 
       assert html =~ ~s(&quot;uniforms&quot;)
       assert html =~ ~s(&quot;u_color&quot;)
@@ -95,273 +59,63 @@ defmodule MaplibreX.Components.CustomLayerTest do
       assert html =~ ~s(&quot;u_point_size&quot;)
     end
 
-    test "renders with custom vertex shader" do
-      assigns = %{
-        id: "custom-shader-layer",
-        map_id: "test-map",
-        vertex_shader:
-          "attribute vec2 a_position; void main() { gl_Position = vec4(a_position, 0.0, 1.0); }"
-      }
-
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          vertex_shader={@vertex_shader}
-        />
-        """)
-
-      assert html =~ ~s(&quot;vertexShader&quot;)
-      assert html =~ "attribute vec2 a_position"
-    end
-
-    test "renders with custom fragment shader" do
-      assigns = %{
-        id: "custom-shader-layer",
-        map_id: "test-map",
-        fragment_shader: "precision mediump float; void main() { gl_FragColor = vec4(1.0); }"
-      }
-
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          fragment_shader={@fragment_shader}
-        />
-        """)
-
-      assert html =~ ~s(&quot;fragmentShader&quot;)
-      assert html =~ "precision mediump float"
-    end
-
     test "renders with before_id parameter" do
-      assigns = %{
-        id: "test-custom-layer",
-        map_id: "test-map",
-        preset: "ocean_currents",
-        before_id: "water-layer"
-      }
-
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-          before_id={@before_id}
-        />
-        """)
-
-      assert html =~ ~s(&quot;beforeId&quot;:&quot;water-layer&quot;)
+      assert render_custom(before_id: "water-layer") =~
+               ~s(&quot;beforeId&quot;:&quot;water-layer&quot;)
     end
 
     test "renders with zoom constraints" do
-      assigns = %{
-        id: "test-custom-layer",
-        map_id: "test-map",
-        preset: "ocean_currents",
-        min_zoom: 3,
-        max_zoom: 15
-      }
-
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-          min_zoom={@min_zoom}
-          max_zoom={@max_zoom}
-        />
-        """)
+      html = render_custom(min_zoom: 3, max_zoom: 15)
 
       assert html =~ ~s(&quot;minZoom&quot;:3)
       assert html =~ ~s(&quot;maxZoom&quot;:15)
     end
 
     test "renders with custom class" do
-      assigns = %{
-        id: "test-custom-layer",
-        map_id: "test-map",
-        preset: "ocean_currents",
-        class: "my-custom-class"
-      }
-
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-          class={@class}
-        />
-        """)
-
-      assert html =~ ~s(class="my-custom-class")
+      assert render_custom(class: "my-custom-class") =~ ~s(class="my-custom-class")
     end
 
     test "handles nil uniforms gracefully" do
-      assigns = %{
-        id: "test-custom-layer",
-        map_id: "test-map",
-        preset: "ocean_currents",
-        uniforms: nil
-      }
-
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-          uniforms={@uniforms}
-        />
-        """)
-
-      assert html =~ ~s(id="test-custom-layer")
-      # Should not crash
+      assert render_custom(uniforms: nil) =~ ~s(&quot;uniforms&quot;:{})
     end
 
     test "omits nil optional parameters from config" do
-      assigns = %{
-        id: "test-custom-layer",
-        map_id: "test-map",
-        preset: "ocean_currents",
-        before_id: nil,
-        min_zoom: nil,
-        max_zoom: nil
-      }
+      html = render_custom(before_id: nil, min_zoom: nil, max_zoom: nil)
 
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-          before_id={@before_id}
-          min_zoom={@min_zoom}
-          max_zoom={@max_zoom}
-        />
-        """)
-
-      # Should not include nil values in JSON
       refute html =~ ~s(&quot;beforeId&quot;:null)
       refute html =~ ~s(&quot;minZoom&quot;:null)
       refute html =~ ~s(&quot;maxZoom&quot;:null)
     end
 
-    test "complex example with all parameters" do
-      assigns = %{
-        id: "ocean-currents",
-        map_id: "ocean-map",
-        preset: "ocean_currents",
-        uniforms: %{
-          u_color: [0.2, 0.6, 0.9],
-          u_opacity: 0.8,
-          u_point_size: 3.0
-        },
-        before_id: "labels",
-        min_zoom: 0,
-        max_zoom: 18,
-        class: "ocean-layer"
-      }
-
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-          uniforms={@uniforms}
-          before_id={@before_id}
-          min_zoom={@min_zoom}
-          max_zoom={@max_zoom}
-          class={@class}
-        />
-        """)
-
-      assert html =~ ~s(id="ocean-currents")
-      assert html =~ ~s(class="ocean-layer")
-      assert html =~ ~s(&quot;preset&quot;:&quot;ocean_currents&quot;)
-      assert html =~ ~s(&quot;uniforms&quot;)
-      assert html =~ ~s(&quot;beforeId&quot;:&quot;labels&quot;)
-      assert html =~ ~s(&quot;minZoom&quot;:0)
-      assert html =~ ~s(&quot;maxZoom&quot;:18)
-    end
-
     test "formats uniforms with string keys" do
-      assigns = %{
-        id: "test-layer",
-        map_id: "test-map",
-        preset: "wind_flow",
-        uniforms: %{
-          :u_color => [1.0, 1.0, 1.0],
-          "u_opacity" => 0.5
-        }
-      }
+      html = render_custom(uniforms: %{:u_color => [1.0, 1.0, 1.0], "u_opacity" => 0.5})
 
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-          uniforms={@uniforms}
-        />
-        """)
-
-      # Both atom and string keys should be converted to strings
       assert html =~ ~s(&quot;u_color&quot;)
       assert html =~ ~s(&quot;u_opacity&quot;)
     end
 
-    test "multiple custom layers can coexist" do
-      assigns = %{
-        layers: [
-          %{id: "currents", preset: "ocean_currents"},
-          %{id: "winds", preset: "wind_flow"}
-        ],
-        map_id: "multi-map"
-      }
+    test "supports empty uniforms map" do
+      assert render_custom(uniforms: %{}) =~ ~s(&quot;uniforms&quot;:{})
+    end
+  end
 
-      html =
-        rendered_to_string(~H"""
-        <%= for layer <- @layers do %>
-          <.custom_layer
-            id={layer.id}
-            map_id={@map_id}
-            preset={layer.preset}
-          />
-        <% end %>
-        """)
+  describe "custom_layer/1 without presets (#87)" do
+    test "a missing shader raises, naming the shaders it needs and where the presets went" do
+      for missing <- [:vertex_shader, :fragment_shader] do
+        error = assert_raise ArgumentError, fn -> render_custom(%{missing => nil}) end
 
-      assert html =~ ~s(id="currents")
-      assert html =~ ~s(id="winds")
-      assert html =~ ~s(&quot;preset&quot;:&quot;ocean_currents&quot;)
-      assert html =~ ~s(&quot;preset&quot;:&quot;wind_flow&quot;)
+        assert error.message =~ ~s(<.custom_layer id="test-custom-layer">)
+        assert error.message =~ "vertex_shader and fragment_shader"
+        assert error.message =~ "<.flow_layer>"
+      end
     end
 
-    test "supports empty uniforms map" do
-      assigns = %{
-        id: "test-layer",
-        map_id: "test-map",
-        preset: "ocean_currents",
-        uniforms: %{}
-      }
+    test "a preset raises: ocean_currents and wind_flow are presets of <.flow_layer> now" do
+      error = assert_raise ArgumentError, fn -> render_custom(preset: "wind_flow") end
 
-      html =
-        rendered_to_string(~H"""
-        <.custom_layer
-          id={@id}
-          map_id={@map_id}
-          preset={@preset}
-          uniforms={@uniforms}
-        />
-        """)
-
-      assert html =~ ~s(&quot;uniforms&quot;:{})
+      assert error.message =~ "preset"
+      assert error.message =~ "<.flow_layer>"
+      assert error.message =~ ~s("wind_flow")
     end
   end
 
@@ -378,14 +132,19 @@ defmodule MaplibreX.Components.CustomLayerTest do
       |> IO.iodata_to_binary()
     end
 
-    @before %{id: "flow", map_id: "map", preset: "wind_flow", uniforms: %{"u_speed" => 1.0}}
+    @before %{
+      id: "flow",
+      map_id: "map",
+      vertex_shader: "attribute vec2 a;",
+      fragment_shader: "precision mediump float;",
+      uniforms: %{"u_speed" => 1.0}
+    }
 
     @changes [
       {:uniforms, %{"u_speed" => 2.0}, ~s(&quot;u_speed&quot;:2.0)},
       {:before_id, "labels", ~s(&quot;beforeId&quot;:&quot;labels&quot;)},
       {:min_zoom, 4, ~s(&quot;minZoom&quot;:4)},
       {:max_zoom, 12, ~s(&quot;maxZoom&quot;:12)},
-      {:preset, "ocean_currents", ~s(&quot;preset&quot;:&quot;ocean_currents&quot;)},
       {:vertex_shader, "attribute vec2 a_position;",
        ~s(&quot;vertexShader&quot;:&quot;attribute vec2 a_position;&quot;)},
       {:fragment_shader, "precision mediump float;",
