@@ -52,13 +52,17 @@ export class CustomWebGLManager {
   }
 
   /**
-   * Create and link a WebGL program from vertex and fragment shaders
+   * Create and link a WebGL program from vertex and fragment shaders.
+   * `transformFeedbackVaryings` (WebGL 2 only) names the vertex shader
+   * outputs transform feedback writes, interleaved, in that order: they are
+   * set before the link, as WebGL requires.
    */
   createProgram(
     gl: WebGLRenderingContext,
     vertexSource: string,
     fragmentSource: string,
-    layerId: string
+    layerId: string,
+    options: { transformFeedbackVaryings?: string[] } = {}
   ): WebGLProgram {
     const vertexShader = this.compileShader(gl, vertexSource, gl.VERTEX_SHADER, layerId);
     const fragmentShader = this.compileShader(gl, fragmentSource, gl.FRAGMENT_SHADER, layerId);
@@ -74,6 +78,10 @@ export class CustomWebGLManager {
 
     gl.attachShader(program, vertexShader);
     gl.attachShader(program, fragmentShader);
+    if (options.transformFeedbackVaryings) {
+      const gl2 = gl as unknown as WebGL2RenderingContext;
+      gl2.transformFeedbackVaryings(program, options.transformFeedbackVaryings, gl2.INTERLEAVED_ATTRIBS);
+    }
     gl.linkProgram(program);
 
     // Clean up shaders after linking
