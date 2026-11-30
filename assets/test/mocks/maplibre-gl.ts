@@ -261,6 +261,18 @@ function withProperty(group: Record<string, unknown> | undefined, name: string, 
  * update methods MapLibre 6.5.0 gives that source type. Updates show in the
  * fields and in `serialize()`.
  */
+/** A feature, as `setFeatureState` and `getFeatureState` take it: MapLibre's `FeatureIdentifier`. */
+export interface FeatureIdentifier {
+  source: string;
+  sourceLayer?: string;
+  id?: string | number;
+}
+
+/** Where MapLibre's `SourceFeatureState` keeps a feature's state: by source layer, then by id as a string. */
+function featureKey(feature: FeatureIdentifier): string {
+  return `${feature.sourceLayer ?? ''}/${String(feature.id)}`;
+}
+
 function createSource(id: string, specification: Record<string, any>): Record<string, any> {
   const spec = { ...specification };
   const source: Record<string, any> = { ...spec, id, serialize: () => clone(spec) };
@@ -984,6 +996,50 @@ export class FakeMap extends Emitter {
     this.dropSource(id);
     return this;
   });
+
+  /**
+   * Feature state, kept with the source object as MapLibre keeps it: in the
+   * `TileManager` the style creates for a source when it is added (6.5.0
+   * `tile/tile_manager.ts`; a `SourceCache` in 5.x). New data (`setData`)
+   * keeps it; it goes with the source, and a source added again, by anyone,
+   * starts with none. Refusals are those of `Style.setFeatureState` and
+   * `Style.getFeatureState`, in their order.
+   */
+  setFeatureState = vi.fn((feature: FeatureIdentifier, state: Record<string, unknown>) => {
+    this.checkLoaded();
+    const source = this.sources.get(feature.source);
+    if (!source) return this.fireError(`The source '${feature.source}' does not exist in the map's style.`);
+    if (source.type === 'geojson' && feature.sourceLayer) {
+      return this.fireError('GeoJSON sources cannot have a sourceLayer parameter.');
+    }
+    if (source.type === 'vector' && !feature.sourceLayer) {
+      return this.fireError('The sourceLayer parameter must be provided for vector source types.');
+    }
+    if (feature.id === undefined) return this.fireError('The feature id parameter must be provided.');
+    const states = this.featureStates.get(source) ?? new Map<string, Record<string, unknown>>();
+    this.featureStates.set(source, states);
+    const key = featureKey(feature);
+    states.set(key, { ...states.get(key), ...state });
+  });
+
+  getFeatureState = vi.fn((feature: FeatureIdentifier): Record<string, unknown> | undefined => {
+    this.checkLoaded();
+    const source = this.sources.get(feature.source);
+    if (!source) {
+      this.fireError(`The source '${feature.source}' does not exist in the map's style.`);
+      return undefined;
+    }
+    if (source.type === 'vector' && !feature.sourceLayer) {
+      this.fireError('The sourceLayer parameter must be provided for vector source types.');
+      return undefined;
+    }
+    // MapLibre reports a missing id and answers all the same.
+    if (feature.id === undefined) this.fireError('The feature id parameter must be provided.');
+    return { ...this.featureStates.get(source)?.get(featureKey(feature)) };
+  });
+
+  /** The feature state of each source object on the map; see `setFeatureState`. */
+  private featureStates = new WeakMap<object, Map<string, Record<string, unknown>>>();
   addLayer = vi.fn((layer: any, beforeId?: string) => {
     this.logStyleCall(`addLayer ${layer?.id}`);
     this.insertLayer(layer, beforeId);

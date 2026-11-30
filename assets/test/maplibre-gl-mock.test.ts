@@ -2660,6 +2660,76 @@ describe('FakeMap sources', () => {
   });
 });
 
+// MapLibre keeps feature state with the source: in the `TileManager` the
+// style creates for it when it is added (maplibre-gl 6.5.0
+// `tile/tile_manager.ts`), which `Style.removeSource` deletes.
+describe('FakeMap feature state', () => {
+  afterEach(resetEnvironment);
+
+  const POINTS = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+
+  it('keeps the state of each feature, merging what is set, as MapLibre does', () => {
+    const map = new FakeMap();
+    map.addSource('s', POINTS);
+
+    map.setFeatureState({ source: 's', id: 1 }, { selected: true });
+    map.setFeatureState({ source: 's', id: 1 }, { hover: true });
+
+    expect(map.getFeatureState({ source: 's', id: 1 })).toEqual({ selected: true, hover: true });
+    expect(map.getFeatureState({ source: 's', id: 2 })).toEqual({});
+  });
+
+  it('keeps it through new data, and loses it with the source', () => {
+    const map = new FakeMap();
+    map.addSource('s', POINTS);
+    map.setFeatureState({ source: 's', id: 1 }, { selected: true });
+
+    map.getSource('s').setData({ type: 'FeatureCollection', features: [] });
+    expect(map.getFeatureState({ source: 's', id: 1 })).toEqual({ selected: true });
+
+    map.removeSource('s');
+    map.addSource('s', POINTS);
+    expect(map.getFeatureState({ source: 's', id: 1 })).toEqual({});
+  });
+
+  it('keeps it through a diff for a source the new style has unchanged, not through a rebuild', () => {
+    const style = (sources: Record<string, unknown>): StyleSpec => ({ version: 8, sources, layers: [] });
+    const map = new FakeMap(undefined, { loaded: false });
+    map.finishStyleLoad(style({ kept: POINTS, dropped: POINTS }));
+    map.setFeatureState({ source: 'kept', id: 1 }, { selected: true });
+    map.setFeatureState({ source: 'dropped', id: 1 }, { selected: true });
+
+    map.setStyle(style({ kept: POINTS }));
+    expect(map.getFeatureState({ source: 'kept', id: 1 })).toEqual({ selected: true });
+
+    map.setStyle(style({ kept: POINTS }), { diff: false });
+    map.finishStyleLoad();
+    expect(map.getFeatureState({ source: 'kept', id: 1 })).toEqual({});
+  });
+
+  it('refuses what MapLibre refuses, with its error events', () => {
+    const map = new FakeMap();
+    map.addSource('s', POINTS);
+    map.addSource('tiles', { type: 'vector', url: 'tiles.json' });
+    const errors: string[] = [];
+    map.on('error', (e: any) => errors.push(e.error.message));
+
+    map.setFeatureState({ source: 'missing', id: 1 }, { selected: true });
+    map.setFeatureState({ source: 's', id: undefined as never }, { selected: true });
+    map.setFeatureState({ source: 's', sourceLayer: 'points', id: 1 }, { selected: true });
+    map.setFeatureState({ source: 'tiles', id: 1 }, { selected: true });
+    expect(map.getFeatureState({ source: 'missing', id: 1 })).toBeUndefined();
+
+    expect(errors).toEqual([
+      "The source 'missing' does not exist in the map's style.",
+      'The feature id parameter must be provided.',
+      'GeoJSON sources cannot have a sourceLayer parameter.',
+      'The sourceLayer parameter must be provided for vector source types.',
+      "The source 'missing' does not exist in the map's style."
+    ]);
+  });
+});
+
 describe('Marker popups', () => {
   afterEach(resetEnvironment);
 
