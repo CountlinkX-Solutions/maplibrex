@@ -156,7 +156,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the globe and needs WebGL 2. When asked for, it pushes `flow:clicked`
   with the flow at a clicked point (`u`, `v`, `speed`, and the `direction`
   the flow goes towards, in degrees clockwise from north) and `flow:error`
-  when its field cannot be loaded.
+  when its field cannot be loaded. `bounds`, the outer edges of the image's
+  pixels, may go up to 5 degrees past the poles and west of 180°W ([#111]):
+  a grid with points on the poles and at 180°W, such as a 1° weather model
+  grid, has pixels centred there, whose edges lie half a pixel beyond, and
+  the documented `[-180.5, -90.5, 179.5, 90.5]` for one raised an
+  `ArgumentError`.
 - `followMap` is exported from the package entry ([#101]), with the types
   of its callbacks, `MapAttach` and `MapDetach`, and `MapReadyCallback`, the
   type of the callback of `MapManager.whenReady`. `followMap(mapId, attach)`
@@ -1648,6 +1653,7 @@ First public release.
 [#108]: https://github.com/CountlinkX-Solutions/maplibrex/issues/108
 [#109]: https://github.com/CountlinkX-Solutions/maplibrex/issues/109
 [#110]: https://github.com/CountlinkX-Solutions/maplibrex/issues/110
+[#111]: https://github.com/CountlinkX-Solutions/maplibrex/issues/111
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1

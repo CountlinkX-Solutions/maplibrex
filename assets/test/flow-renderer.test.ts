@@ -156,6 +156,25 @@ describe('a FlowRenderer on a map', () => {
     expect(map.gl.valuesOf(update.program!)).toMatchObject({ u_wrap: 0 });
   });
 
+  it('takes bounds past the poles and 180°W, the edges of a grid with points there, as they are (#111)', () => {
+    const renderer = new FlowRenderer('wind', SETTINGS);
+    const map = mapWith(renderer);
+    map.zoom = 0;
+    renderer.setField({ ...FIELD, bounds: [-180.5, -90.5, 179.5, 90.5] });
+
+    const [update] = frame(map, 0);
+
+    const values = map.gl.valuesOf(update.program!);
+    expect(values).toMatchObject({ u_bounds: [-180.5, -90.5, 179.5, 90.5], u_wrap: 1 });
+    expect(update.texture?.parameters[map.gl.TEXTURE_WRAP_S]).toBe(map.gl.REPEAT);
+    // The seed's Mercator y: the whole world is in view, and its latitudes
+    // stop where Mercator does, 0 at the top and 1 at the bottom, not past
+    // the poles, where Mercator has no y.
+    const [, , north, south] = values.u_seed as number[];
+    expect(north).toBeCloseTo(0, 6);
+    expect(south).toBeCloseTo(1, 6);
+  });
+
   it('starts particles in the part of the field in view', () => {
     const renderer = new FlowRenderer('wind', SETTINGS);
     const map = mapWith(renderer);

@@ -81,7 +81,12 @@ defmodule MaplibreX.Components.FlowLayer do
   A 1° global wind field from a weather model, 360 by 181 points from 90°N
   to 90°S, makes an image of 360 by 181 pixels with `bounds` of
   `[-180.5, -90.5, 179.5, 90.5]` when its first column is at 180°W, or
-  close enough with `[-180, -90, 180, 90]`.
+  close enough with `[-180, -90, 180, 90]`. Its top and bottom rows are
+  centred on the poles, and its first column on 180°W, so the outer edges
+  of their pixels lie half a pixel beyond: `bounds` may go up to 5 degrees
+  past the poles and west of 180°W for that, which covers grids up to 10
+  degrees apart. Particles still stop where Mercator does, at about 85°N
+  and 85°S.
 
   ## Speed, trails and colour
 
@@ -286,9 +291,10 @@ defmodule MaplibreX.Components.FlowLayer do
   * `map_id` (required) - ID of the map to attach to. Read at mount.
   * `field` (required) - The URL of the field image; see The field image.
   * `bounds` - `[west, south, east, north]`, in degrees: the outer edges of
-    the image. `[-180, -90, 180, 90]` when not given. West from -180 to
+    the image. `[-180, -90, 180, 90]` when not given. West from -185 to
     under 180, east after west and at most 360 degrees east of it, south
-    under north, both from -90 to 90.
+    under north, both from -95 to 95: up to 5 degrees past 180°W and the
+    poles, for the edges of pixels centred on them (see The field image).
   * `u_range` (required), `v_range` (required) - `[min, max]`: the
     eastward (`u`, red) and northward (`v`, green) components of the flow at
     bytes 0 and 255, in the field's units. `min` under `max`.
@@ -412,18 +418,28 @@ defmodule MaplibreX.Components.FlowLayer do
     if valid_bounds?(bounds), do: bounds, else: bounds_error(bounds, tag)
   end
 
+  # `bounds` are the outer edges of the image's pixels, and a grid with points
+  # on the poles or at 180°W has pixels centred there, whose edges lie half a
+  # cell beyond them (#111). The engine takes such bounds: particles stay
+  # within Mercator's latitudes and only the mapping from latitude to row
+  # uses south and north. This margin allows half a cell of a grid up to 10
+  # degrees apart.
+  @edge_margin 5
+
   defp valid_bounds?([west, south, east, north] = bounds) do
-    Enum.all?(bounds, &is_number/1) and west >= -180 and west < 180 and east > west and
-      east <= west + 360 and south >= -90 and north <= 90 and south < north
+    Enum.all?(bounds, &is_number/1) and west >= -180 - @edge_margin and west < 180 and
+      east > west and east <= west + 360 and south >= -90 - @edge_margin and
+      north <= 90 + @edge_margin and south < north
   end
 
   defp valid_bounds?(_bounds), do: false
 
   defp bounds_error(bounds, tag) do
     raise ArgumentError,
-          "#{tag}: bounds must be [west, south, east, north] in degrees: west from -180 to under " <>
-            "180, east after west and at most 360 degrees east of it, south under north, both " <>
-            "from -90 to 90, got: #{inspect(bounds)}"
+          "#{tag}: bounds must be [west, south, east, north] in degrees, the outer edges of the " <>
+            "image's pixels: west from #{-180 - @edge_margin} to under 180, east after west and " <>
+            "at most 360 degrees east of it, south under north, both from #{-90 - @edge_margin} " <>
+            "to #{90 + @edge_margin}, got: #{inspect(bounds)}"
   end
 
   defp range!([min, max] = range, _name, _tag)

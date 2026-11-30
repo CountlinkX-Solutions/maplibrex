@@ -14,6 +14,11 @@
  *
  * A field 360 degrees wide (or wider) wraps around: its east edge meets its
  * west edge.
+ *
+ * The bounds of a grid with points on the poles, or at 180°W, go half a
+ * pixel past them (#111), which needs nothing of its own: south and north
+ * only map latitudes to rows, and particles stay within Mercator's
+ * latitudes (seed.ts).
  */
 
 /** `[west, south, east, north]`, in degrees. */
