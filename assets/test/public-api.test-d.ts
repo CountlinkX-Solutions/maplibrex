@@ -1,5 +1,5 @@
 /**
- * The signatures of the public JavaScript API (#101), as
+ * The signatures of the public JavaScript API (#101; see public-api.ts), as
  * guides/javascript-api.md documents them. vitest has `tsc` check this file
  * (`typecheck` in vitest.config.ts, with test/tsconfig.json): a signature
  * that changes, or an export that goes, fails the test run.
