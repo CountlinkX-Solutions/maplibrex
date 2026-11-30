@@ -558,6 +558,19 @@ describe('FakeMap custom layers', () => {
     expect(drawn).toEqual(['under', 'top']);
   });
 
+  it('redraw() draws a frame at once, as renderFrame() does, and nothing on a removed map', () => {
+    const map = new FakeMap();
+    const drawn: string[] = [];
+    map.addLayer({ id: 'probe', type: 'custom', render: () => drawn.push('probe') });
+
+    map.redraw();
+    map.remove();
+    map.redraw();
+
+    expect(drawn).toEqual(['probe']);
+    expect(map.redraw).toHaveBeenCalledTimes(2);
+  });
+
   it('has triggerRepaint as a spy and repaint off', () => {
     const map = new FakeMap();
 

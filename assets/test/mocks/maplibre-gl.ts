@@ -992,6 +992,15 @@ export class FakeMap extends Emitter {
   getLayersOrder = (): string[] => [...this.layerOrder];
   /** Asks for a frame; the mock draws none: `renderFrame()` draws one. */
   triggerRepaint = vi.fn();
+  /**
+   * MapLibre's `Map.redraw()`: one frame drawn at once, as `renderFrame()`
+   * draws it, so it throws where that does. A removed map has no style left
+   * to draw (`Map.remove()` deletes it): nothing happens.
+   */
+  redraw = vi.fn(() => {
+    if (!this.removed) this.renderFrame();
+    return this;
+  });
 
   /**
    * Test-only: draw one frame of the custom layers, as MapLibre's painter

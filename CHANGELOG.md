@@ -94,6 +94,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the map's `events`, as before, and so is `pushToLiveViewTarget`; both are
   still dropped quietly when they cannot be delivered.
 
+### Fixed
+
+- Quick basemap switches no longer make maplibre-gl throw "Length of new
+  data is N, which doesn't match current length of 0" from its render loop
+  ([#94]). The fault is in maplibre-gl (seen with 5.24.0, with or without
+  terrain, and without MaplibreX). It happens when tile data arrives after
+  the last frame and a style diff then removes the layers it belongs to:
+  maplibre-gl still uploads that data, without the opacities of its labels.
+  A diff that brings back layers with the same ids before the tile has
+  reloaded then throws. Theme switches between two styles that share no
+  label layer ids, such as OpenFreeMap's liberty and dark, do this. Terrain
+  makes it more likely: MaplibreX diffs those styles in while the map draws
+  3D frames, which are slow ([#78]). Before it lets maplibre-gl diff a new
+  style in, the map hook now draws one frame of the current style
+  (`map.redraw()`), so that data is drawn before its layers go, and
+  maplibre-gl never reaches the path that throws. This happens only on the
+  diff path, for the style change still current: a style rebuilt from
+  scratch, or the late response to a change another one replaced, draws no
+  extra frame. If that frame throws, the error is logged and the style
+  change goes on, diffed in as before.
+
 ## [0.3.0] - 2026-11-29
 
 Markers, popups, the control components, `custom_layer` and the map's own
@@ -1404,6 +1425,7 @@ First public release.
 [#81]: https://github.com/CountlinkX-Solutions/maplibrex/issues/81
 [#82]: https://github.com/CountlinkX-Solutions/maplibrex/issues/82
 [#91]: https://github.com/CountlinkX-Solutions/maplibrex/issues/91
+[#94]: https://github.com/CountlinkX-Solutions/maplibrex/issues/94
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
