@@ -1,0 +1,10 @@
+// For vitest's type-level tests only (*.test-d.ts; see vitest.config.ts).
+// The other tests are not type-checked: vitest transpiles them.
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true
+  },
+  "include": ["**/*.test-d.ts"]
+}

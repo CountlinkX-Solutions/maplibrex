@@ -25,6 +25,18 @@ import { logger, setDebug as setGlobalDebug } from './logger';
 /** Called with the map once it is registered; see `MapManager.whenReady`. */
 export type MapReadyCallback = (map: Map) => void;
 
+/**
+ * Called by `followMap` with each map it follows; returns what undoes it,
+ * a `MapDetach`.
+ */
+export type MapAttach = (map: Map) => MapDetach;
+
+/**
+ * Undoes what a `MapAttach` did to its map: `mapRemoved` is true when the
+ * map was removed, false when `followMap` was stopped and the map stays.
+ */
+export type MapDetach = (mapRemoved: boolean) => void;
+
 /** A pending `whenReady` request; an object so the same callback can wait twice. */
 interface MapWaiter {
   callback: MapReadyCallback;
@@ -263,11 +275,11 @@ export const MapManager = new MapManagerClass();
  *   with `false` (the component goes, its map stays) when attached, and stops
  *   waiting otherwise. Idempotent.
  */
-export function followMap(mapId: string, attach: (map: Map) => (mapRemoved: boolean) => void): () => void {
+export function followMap(mapId: string, attach: MapAttach): () => void {
   let stopped = false;
   let cancelWait: () => void = () => {};
   /** The map followed now; `detach` is set once `attach` has returned. */
-  let current: { map: Map; onRemove: () => void; detach?: (mapRemoved: boolean) => void } | undefined;
+  let current: { map: Map; onRemove: () => void; detach?: MapDetach } | undefined;
 
   const follow = (map: Map): void => {
     if (stopped) return;
