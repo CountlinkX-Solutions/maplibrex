@@ -73,7 +73,7 @@ import type { AddLayerObject, CustomLayerInterface, FilterSpecification, Map } f
 import type { LayoutPropertyName, PaintPropertyName } from '../types';
 
 import { logger } from './logger';
-import { ManagedItem, isEqual } from './managed-item';
+import { ManagedItem, isEqual, sameListeners } from './managed-item';
 import { ManagedSource } from './managed-source';
 import { followStyleChanges } from './style-change';
 import { isStyleReady } from './style-ready';
@@ -119,7 +119,7 @@ export interface ManagedLayerOptions {
   /**
    * Layer-scoped listeners by event type. They are attached once per map, at
    * the first add, and kept across re-adds: MapLibre keeps a layer listener
-   * when its layer is removed.
+   * when its layer is removed. `setListeners` replaces them.
    */
   listeners?: Record<string, LayerListener>;
 }
@@ -215,6 +215,8 @@ export class ManagedLayer extends ManagedItem {
   /** The missing source and `beforeId` already warned about, so each is reported once. */
   private warnedSource?: string;
   private warnedBeforeId?: string;
+  /** The layer-scoped listeners to attach, from the options or `setListeners`. */
+  private listeners: Record<string, LayerListener>;
   /** The layer listeners as attached at the first add to the map, kept for `destroy()` to detach. */
   private attachedListeners: [string, (event: any) => void][] = [];
   private listenersAttached = false;
@@ -234,6 +236,7 @@ export class ManagedLayer extends ManagedItem {
     this.desired = desired;
     this.applied = desired;
     this.label = options.label ?? `layer "${id}"`;
+    this.listeners = { ...options.listeners };
     this.start();
   }
 
@@ -254,6 +257,21 @@ export class ManagedLayer extends ManagedItem {
     this.desired = desired;
     this.refused = false;
     this.whenStyleSettles(() => this.sync());
+  }
+
+  /**
+   * Make `listeners` the layer-scoped listeners, by event type. Attached ones
+   * that are not among them are detached at once, and new ones attached, if
+   * the layer has its listeners on a map; otherwise they are attached at the
+   * next add. The same listeners again change nothing.
+   */
+  setListeners(listeners: Record<string, LayerListener>): void {
+    if (this.destroyed || sameListeners(this.listeners, listeners)) return;
+    this.listeners = { ...listeners };
+    const map = this.map;
+    if (!map || !this.listenersAttached) return;
+    this.detachListeners(map);
+    this.attachListeners(map);
   }
 
   /** Take the layer on the map from the state it was last given to the desired one, or add it. */
@@ -301,9 +319,7 @@ export class ManagedLayer extends ManagedItem {
 
     const map = this.map;
     if (!map) return;
-    for (const [type, listener] of this.attachedListeners) {
-      map.off(type as never, this.id, listener);
-    }
+    this.detachListeners(map);
     this.unfollow?.();
     this.unfollow = undefined;
     const stack = stacks.get(map);
@@ -330,9 +346,7 @@ export class ManagedLayer extends ManagedItem {
 
   /** The map was removed (#82): the layer listeners and the layer's state there go with it. */
   protected mapRemoved(map: Map): void {
-    for (const [type, listener] of this.attachedListeners) map.off(type as never, this.id, listener);
-    this.attachedListeners = [];
-    this.listenersAttached = false;
+    this.detachListeners(map);
     this.unfollow?.();
     this.unfollow = undefined;
     // A layer with this id on the next map is taken to have the desired state, as at mount.
@@ -428,13 +442,20 @@ export class ManagedLayer extends ManagedItem {
   private attachListeners(map: Map): void {
     if (this.listenersAttached) return;
     this.listenersAttached = true;
-    this.attachedListeners = Object.entries(this.options.listeners ?? {}).map(([type, listener]) => [
+    this.attachedListeners = Object.entries(this.listeners).map(([type, listener]) => [
       type,
       (event: any) => listener(event, map)
     ]);
     for (const [type, listener] of this.attachedListeners) {
       map.on(type as never, this.id, listener);
     }
+  }
+
+  /** Detach the listeners `attachListeners` attached to `map`; the next add attaches them again. */
+  private detachListeners(map: Map): void {
+    for (const [type, listener] of this.attachedListeners) map.off(type as never, this.id, listener);
+    this.attachedListeners = [];
+    this.listenersAttached = false;
   }
 
   private apply(map: Map, changes: LayerChange[]): void {

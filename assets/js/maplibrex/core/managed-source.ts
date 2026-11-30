@@ -57,7 +57,7 @@
 import type { Map, SourceSpecification } from 'maplibre-gl';
 
 import { logger } from './logger';
-import { ManagedItem, adderOf, isEqual, recordAdd, whilePaused } from './managed-item';
+import { ManagedItem, adderOf, isEqual, recordAdd, sameListeners, whilePaused } from './managed-item';
 import { isStyleReady } from './style-ready';
 
 /** A source specification: what `addSource` takes. */
@@ -88,7 +88,8 @@ export interface ManagedSourceOptions {
   /**
    * Map listeners by event type (`sourcedata`, `sourcedataloading`, `error`,
    * ...), called only for events whose `sourceId` is this source's. Attached
-   * once the map is known and detached by `destroy()`.
+   * once the map is known and detached by `destroy()`. `setListeners`
+   * replaces them.
    */
   listeners?: Record<string, SourceListener>;
   /** Called once, the first time the source is actually added to the map. */
@@ -150,8 +151,12 @@ export class ManagedSource extends ManagedItem {
   private released = false;
   /** What the previous owner left: taken over once the map is known, if it is the same map. */
   private inherited?: Handover;
+  /** The component's listeners to attach, from the options or `setListeners`. */
+  private listeners: Record<string, SourceListener>;
   /** The component's listeners as attached, kept for `destroy()` to detach. */
   private attachedListeners: [string, (event: any) => void][] = [];
+  /** The map the component's listeners are attached to, while they are. */
+  private listeningTo?: Map;
   private readonly onMapRemoved = () => this.finishRemoval();
 
   /**
@@ -168,6 +173,7 @@ export class ManagedSource extends ManagedItem {
     this.desired = spec;
     this.applied = spec;
     this.label = options.label ?? `source "${id}"`;
+    this.listeners = { ...options.listeners };
 
     let sources = owners.get(mapId);
     if (!sources) {
@@ -215,6 +221,20 @@ export class ManagedSource extends ManagedItem {
     this.desired = spec;
     this.refused = false;
     this.whenStyleSettles(() => this.sync());
+  }
+
+  /**
+   * Make `listeners` the component's map listeners, by event type: swapped
+   * at once on the map they are attached to, if any, otherwise attached once
+   * the map is known. The same listeners again change nothing.
+   */
+  setListeners(listeners: Record<string, SourceListener>): void {
+    if (this.destroyed || this.released || sameListeners(this.listeners, listeners)) return;
+    this.listeners = { ...listeners };
+    const map = this.listeningTo;
+    if (!map) return;
+    this.detachListeners();
+    this.attachListeners(map);
   }
 
   /**
@@ -451,7 +471,8 @@ export class ManagedSource extends ManagedItem {
   }
 
   private attachListeners(map: Map): void {
-    this.attachedListeners = Object.entries(this.options.listeners ?? {}).map(([type, listener]) => [
+    this.listeningTo = map;
+    this.attachedListeners = Object.entries(this.listeners).map(([type, listener]) => [
       type,
       (event: any) => {
         if (event?.sourceId === this.id) listener(event, map);
@@ -466,6 +487,7 @@ export class ManagedSource extends ManagedItem {
       for (const [type, listener] of this.attachedListeners) map.off(type as never, listener);
     }
     this.attachedListeners = [];
+    this.listeningTo = undefined;
   }
 
   private fail(action: string, error: unknown): void {

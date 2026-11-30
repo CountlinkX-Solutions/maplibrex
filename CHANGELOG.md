@@ -39,6 +39,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A layer component attaches its click listener only while it asks for
+  `layer:feature_clicked`, and its hover listeners only while it asks for
+  one of `layer:feature_clicked`, `layer:feature_mouseenter` and
+  `layer:feature_mouseleave` ([#45]). MapLibre runs a layer's hover
+  listeners on every pointer move over the map, so a layer that asks for
+  none no longer costs that. The hover listeners also set the pointer cursor
+  over the layer's features, so a layer that asks for no feature event no
+  longer shows it: nothing happens when its features are clicked. A source
+  component attaches its `sourcedata` and `sourcedataloading` listeners,
+  which MapLibre fires for every tile of every source, only while it asks
+  for `source:data`, and its `error` listener only while it asks for
+  `source:error`. Both follow a new `events` value at once. The map's own
+  listeners, and those of markers, popups, controls and deck.gl layers,
+  stay attached: they fire once per gesture or per user action, or keep
+  state the component needs.
 - `pushToLiveView` of the exported `EventDispatcher` (the map hook's
   `dispatcher`, or one from `createEventDispatcher`), called without a reply
   callback, is the way the map pushes its own events, so it follows the

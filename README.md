@@ -355,7 +355,8 @@ so the others cost no round trip and need no `handle_event/3` clause:
 it needs a clause for each of them. Each component's docs list the events it
 can push, and a name it does not push raises an `ArgumentError` when it
 renders. A new `events` value applies from the next event on, without
-recreating the map or the component.
+recreating the map or the component. A layer shows the pointer cursor over
+its features while it asks for one of its `layer:feature_*` events.
 
 Every `layer:*` event identifies its layer with `"layer_id"`. The same value is
 also sent as `"layerId"`, kept for compatibility with code written against
