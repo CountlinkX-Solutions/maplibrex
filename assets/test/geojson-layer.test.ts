@@ -375,6 +375,38 @@ describe('the data, in data-geojson apart from data-config (#47)', () => {
     expect(map.getSource(SOURCE_ID).setData).toHaveBeenCalledWith('https://example.com/quakes-today.geojson');
   });
 
+  // The component renders a URL as a JSON string in data-geojson (#102).
+  it('switches from data to a URL and back, with setData on the same source each time', () => {
+    const map = register();
+    const m = mountLayer({ data: DATA });
+    const source = map.getSource(SOURCE_ID);
+
+    rerender(m, { data: '/data/quakes.geojson' });
+    expect(source.setData).toHaveBeenLastCalledWith('/data/quakes.geojson');
+    expect(typeof source.setData.mock.lastCall[0]).toBe('string');
+
+    rerender(m, { data: DATA });
+    expect(source.setData).toHaveBeenLastCalledWith(DATA);
+
+    rerender(m, { data: 'https://example.com/quakes.geojson' });
+    expect(source.setData).toHaveBeenLastCalledWith('https://example.com/quakes.geojson');
+    expect(source.setData).toHaveBeenCalledTimes(3);
+    expect(map.getSource(SOURCE_ID)).toBe(source);
+    expect(map.removeSource).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('starts from a URL and switches to data', () => {
+    const map = register();
+    const m = mountLayer({ data: '/data/quakes.geojson' });
+    expect(map.getSource(SOURCE_ID).serialize()).toMatchObject({ data: '/data/quakes.geojson' });
+
+    rerender(m, { data: DATA });
+
+    expect(map.getSource(SOURCE_ID).setData).toHaveBeenCalledTimes(1);
+    expect(map.getSource(SOURCE_ID).setData).toHaveBeenCalledWith(DATA);
+  });
+
   it('keeps data a command set through a change to data-config only, and gives way to new data', () => {
     const map = register();
     const m = mountLayer();

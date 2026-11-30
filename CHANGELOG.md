@@ -167,6 +167,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returned with `false`. It is how the components stay on a `<.map>`
   rendered again under the same id (behind `:if`, say); until now
   application code had to rebuild it from `MapManager.whenNextRegistered`.
+- `<.geojson_layer>` takes a URL as `data` ([#102]): an `http://` or
+  `https://` URL, or a path from the root of the site, such as
+  `~p"/data/quakes.geojson"`. The browser fetches it (MapLibre's `setData`
+  with a URL), so a large data set served as a file or from an endpoint no
+  longer has to go through the LiveView; it must come from the same site,
+  or from one whose CORS headers let the page fetch it. A string that starts
+  with `http://`, `https://` or `/` is a URL, as no JSON text can start
+  that way; any other string is JSON text, as before. A string that is
+  neither raises an `ArgumentError` naming the forms `data` takes, where it
+  raised a `Jason.DecodeError` until now; JSON text that starts with `{` and
+  does not decode still raises a `Jason.DecodeError`. A new URL, or a switch
+  between data and a URL, goes to the source with `setData`, as new data
+  does.
 
 ### Changed
 
@@ -1604,6 +1617,7 @@ First public release.
 [#91]: https://github.com/CountlinkX-Solutions/maplibrex/issues/91
 [#94]: https://github.com/CountlinkX-Solutions/maplibrex/issues/94
 [#101]: https://github.com/CountlinkX-Solutions/maplibrex/issues/101
+[#102]: https://github.com/CountlinkX-Solutions/maplibrex/issues/102
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1
