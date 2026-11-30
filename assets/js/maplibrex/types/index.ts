@@ -161,6 +161,8 @@ export interface GeoJSONSourceConfig extends MaplibreXConfig {
   clusterProperties?: Record<string, any>;
   lineMetrics?: boolean;
   generateId?: boolean;
+  /** The feature property MapLibre takes each feature's id from (#108). */
+  promoteId?: string;
 }
 
 /**

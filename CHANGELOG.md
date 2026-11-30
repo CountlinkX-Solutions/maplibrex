@@ -180,6 +180,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not decode still raises a `Jason.DecodeError`. A new URL, or a switch
   between data and a URL, goes to the source with `setData`, as new data
   does.
+- `<.geojson_layer>` takes `promote_id`, the name of a feature property
+  that MapLibre takes each feature's id from, passed to the source as
+  `promoteId` ([#108]). Feature state then addresses a feature by that
+  property, a UUID string say, without a top-level `id` on every feature:
+  `promote_id="uuid"` and
+  `map.setFeatureState({source: "<id>-source", id: feature.properties.uuid}, ...)`.
+  It excludes `generate_id`, whose ids follow the order of the data:
+  giving both raises an `ArgumentError`, and so does a `promote_id` that is
+  not a non-empty string. A new `promote_id` replaces the source under the
+  layer, as a new `generate_id` does, which drops its feature state.
 
 ### Changed
 
@@ -1618,6 +1628,7 @@ First public release.
 [#94]: https://github.com/CountlinkX-Solutions/maplibrex/issues/94
 [#101]: https://github.com/CountlinkX-Solutions/maplibrex/issues/101
 [#102]: https://github.com/CountlinkX-Solutions/maplibrex/issues/102
+[#108]: https://github.com/CountlinkX-Solutions/maplibrex/issues/108
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.0...v0.2.1

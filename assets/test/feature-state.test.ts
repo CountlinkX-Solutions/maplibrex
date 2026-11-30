@@ -28,6 +28,7 @@ const SELECTED = { selected: true };
 
 const point = (id: number) => ({ type: 'Feature', id, properties: {}, geometry: { type: 'Point', coordinates: [id, id] } });
 const DATA = { type: 'FeatureCollection', features: [point(1), point(2)] };
+const EMPTY_DATA = { type: 'FeatureCollection', features: [] };
 const BASEMAP = { version: 8, sources: {}, layers: [{ id: 'background', type: 'background' }] };
 
 /** The `data-config` the geojson_layer component renders, with `source` options. */
@@ -105,6 +106,22 @@ describe("feature state on a geojson_layer's source", () => {
 
     expect(map.getSource(SOURCE)).not.toBe(source);
     expect(map.getFeatureState(QUAKE)).toEqual({});
+  });
+
+  it('keyed by a promoted property, stays through new data and is gone when promote_id changes (#108)', () => {
+    const parcel = { source: SOURCE, id: '0b0c4e2a' };
+    const map = registerMap('map');
+    const m = mountLayer(DATA, { promoteId: 'uuid' });
+    map.setFeatureState(parcel, SELECTED);
+    const source = map.getSource(SOURCE);
+
+    m.update(config({ promoteId: 'uuid' }), (el) => el.setAttribute('data-geojson', JSON.stringify(EMPTY_DATA)));
+    expect(map.getSource(SOURCE)).toBe(source);
+    expect(map.getFeatureState(parcel)).toEqual(SELECTED);
+
+    m.update(config({ promoteId: 'code' }));
+    expect(map.getSource(SOURCE)).not.toBe(source);
+    expect(map.getFeatureState(parcel)).toEqual({});
   });
 
   it('is not on a map rendered again under its id', () => {

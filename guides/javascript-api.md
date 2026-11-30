@@ -223,16 +223,26 @@ source added again starts with none. A component's source is added again:
   the components add theirs back; or, when it cannot diff (with terrain on,
   say), it rebuilds the style from scratch;
 * when it changes in a way the source cannot take in place: for
-  `geojson_layer`, turning `cluster` off, or a new `cluster_properties` or
-  `generate_id`;
+  `geojson_layer`, turning `cluster` off, or a new `cluster_properties`,
+  `generate_id` or `promote_id`;
 * on a map rendered again under its id, which is a new map.
 
 A source of the map's style that the new style has too, unchanged, keeps
 its state through a diff, but not through a rebuild.
 
 So set the state again on each new source object. Feature state needs
-feature ids: GeoJSON features with an `id`, or `generate_id={true}`. Here
-the layer is `<.geojson_layer id="quakes" ...>`, whose source is
+feature ids, from one of:
+
+* an `id` on each GeoJSON feature;
+* a property named by `promote_id`: with `promote_id="uuid"`, each
+  feature's `uuid` property is its id, string or number, so
+  `setFeatureState({ source: "<id>-source", id: feature.properties.uuid }, ...)`
+  addresses it, whatever the order of the data;
+* `generate_id={true}`, which numbers the features in the order of the
+  data, so that a feature's id changes when a feature before it comes or
+  goes. It excludes `promote_id`.
+
+Here the layer is `<.geojson_layer id="quakes" ...>`, whose source is
 `quakes-source`; when the user selects a quake, the application adds its
 id to `selected` and sets its state as usual.
 
