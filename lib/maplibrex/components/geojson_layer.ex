@@ -169,6 +169,13 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   back to its default. The source and the layer come back after a map style
   change.
 
+  The data and the other attributes update independently. The data is
+  rendered in an attribute of its own, `data-geojson`, apart from the others
+  in `data-config`, so LiveView sends it to the browser only when `data`
+  changes: a new paint value, from a slider say, is sent without the data
+  and leaves the source as it is, and new `data` goes to the source with
+  `setData` and changes nothing else.
+
   ## JavaScript Commands
 
   These functions return `Phoenix.LiveView.JS` commands that change the layer
@@ -233,19 +240,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
             "Invalid layer type: #{assigns.type}. Must be one of: #{Enum.join(@valid_types, ", ")}"
     end
 
-    # Parse data if it's a string
-    data =
-      case assigns.data do
-        data when is_binary(data) -> Jason.decode!(data)
-        data when is_map(data) -> data
-        _ -> raise ArgumentError, "data must be a GeoJSON map or JSON string"
-      end
-
-    # Build source configuration
+    # Build source configuration; the data has an attribute of its own
     source_config =
       %{
         type: "geojson",
-        data: data,
         generateId: assigns.generate_id
       }
       |> maybe_put(:cluster, assigns.cluster)
@@ -279,16 +277,25 @@ defmodule MaplibreX.Components.GeoJSONLayer do
 
     assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
 
+    # `data-geojson` is an expression of `@data` alone: LiveView evaluates it,
+    # and sends it to the browser, only when `data` changes (#47).
     ~H"""
     <div
       id={@id}
       phx-hook="GeoJSONLayerHook"
       data-config={@config}
+      data-geojson={encode_data!(@data)}
       style="display: none;"
       {@rest}
     />
     """
   end
+
+  # The data as JSON: a map, or a JSON string, decoded first so that
+  # invalid JSON raises here rather than in the browser.
+  defp encode_data!(data) when is_binary(data), do: data |> Jason.decode!() |> Jason.encode!()
+  defp encode_data!(data) when is_map(data), do: Jason.encode!(data)
+  defp encode_data!(_data), do: raise(ArgumentError, "data must be a GeoJSON map or JSON string")
 
   # Private helper to conditionally add keys to a map
   defp maybe_put(map, _key, nil), do: map
