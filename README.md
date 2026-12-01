@@ -387,6 +387,20 @@ renders. A new `events` value applies from the next event on, without
 recreating the map or the component. A layer shows the pointer cursor over
 its features while it asks for one of its `layer:feature_*` events.
 
+A layer whose features react in the browser alone (hover and selection done
+with feature state, say) needs no event for its cursor: give it `cursor`,
+and it shows that cursor over its features and pushes nothing
+([#114](https://github.com/CountlinkX-Solutions/maplibrex/issues/114)):
+
+```heex
+<.geojson_layer id="parcels" map_id="map" type="fill" data={@parcels} cursor="pointer" />
+```
+
+`cursor` takes any CSS cursor, such as `"crosshair"`, and on a layer that
+also asks for a feature event it shows instead of the pointer. The layers
+whose features MaplibreX reports take it: `circle_layer`, `line_layer`,
+`fill_layer`, `symbol_layer`, `fill_extrusion_layer` and `geojson_layer`.
+
 Every `layer:*` event identifies its layer with `"layer_id"`. The same value is
 also sent as `"layerId"`, kept for compatibility with code written against
 `geojson_layer` in 0.1.0; prefer `"layer_id"` in new code.

@@ -139,7 +139,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.Events
+  alias MaplibreX.Components.{Cursor, Events}
   alias Phoenix.LiveView.JS
 
   @valid_types ~w(fill line circle symbol heatmap fill-extrusion)
@@ -179,6 +179,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     It excludes `generate_id`, which numbers the features in order, so that
     their ids change with the data: giving both raises an `ArgumentError`.
   * `events` - #{Events.doc(@events)}
+  * `cursor` - #{Cursor.doc()}
 
   ## Slots
 
@@ -275,6 +276,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   attr :rest, :global
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
+  attr :cursor, :string,
+    default: nil,
+    doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
+
   def geojson_layer(assigns) do
     # Validate layer type
     unless assigns.type in @valid_types do
@@ -318,7 +323,8 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         beforeId: assigns.before_id
       }
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
+    config = config |> Events.put(assigns, @events) |> Cursor.put(assigns, :geojson_layer)
+    assigns = assign(assigns, :config, Jason.encode!(config))
 
     # `data-geojson` is an expression of `@data` alone: LiveView evaluates it,
     # and sends it to the browser, only when `data` changes (#47).
