@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as entry from '../js/maplibrex';
 import { MapManager, followMap, requireMap, useMap } from '../js/maplibrex/core/map-manager';
 import { FakeMap } from './mocks/maplibre-gl';
-import { PUBLIC_FUNCTIONS, PUBLIC_MAP_MANAGER_METHODS } from './public-api';
+import { PUBLIC_FUNCTIONS, PUBLIC_MAP_MANAGER_METHODS, TEST_MAP_MANAGER_METHODS } from './public-api';
 import { resetEnvironment } from './helpers';
 
 afterEach(resetEnvironment);
@@ -21,6 +21,10 @@ describe('the package entry', () => {
   });
 
   it.each(PUBLIC_MAP_MANAGER_METHODS)('exports MapManager with %s', (name) => {
+    expect(typeof (entry.MapManager as unknown as Record<string, unknown>)[name]).toBe('function');
+  });
+
+  it.each(TEST_MAP_MANAGER_METHODS)('exports MapManager with %s, for tests', (name) => {
     expect(typeof (entry.MapManager as unknown as Record<string, unknown>)[name]).toBe('function');
   });
 
@@ -59,7 +63,9 @@ describe('the bundle (priv/static/assets/js/maplibrex.js)', () => {
   it('exports working functions: followMap follows the map its MapManager registers', async () => {
     const bundle = await load();
     for (const name of PUBLIC_FUNCTIONS) expect(typeof bundle[name]).toBe('function');
-    for (const name of PUBLIC_MAP_MANAGER_METHODS) expect(typeof bundle.MapManager[name]).toBe('function');
+    for (const name of [...PUBLIC_MAP_MANAGER_METHODS, ...TEST_MAP_MANAGER_METHODS]) {
+      expect(typeof bundle.MapManager[name]).toBe('function');
+    }
 
     const attached: unknown[] = [];
     const stop = bundle.followMap('bundled', (map: unknown) => {

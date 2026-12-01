@@ -135,8 +135,9 @@ export {
 
 // The JavaScript API for application code (guides/javascript-api.md, #101):
 // `MapManager` (its `whenReady`, `whenNextRegistered`, `get` and
-// `isRegistered`), `useMap`, `requireMap` and `followMap`, with the types of
-// their callbacks.
+// `isRegistered`, and, for tests only, `register`, `unregister` and `clear`,
+// #115), `useMap`, `requireMap` and `followMap`, with the types of their
+// callbacks. `maplibrex/map-manager` exports the same, without the hooks.
 export { MapManager, useMap, requireMap, followMap } from './maplibrex/core/map-manager';
 export type { MapReadyCallback, MapAttach, MapDetach } from './maplibrex/core/map-manager';
 export { EventDispatcher, createEventDispatcher } from './maplibrex/core/event-dispatcher';
