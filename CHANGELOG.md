@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guide has a section on testing code that follows a map, and one on these
   methods.
 
+### Fixed
+
+- The pointer cursor over a layer's features no longer goes while the
+  pointer is still on the features of another layer that shows it: layers
+  that overlap, or that the pointer moves between, share the canvas cursor
+  ([#114]). A layer removed while the pointer is on its features, or one
+  that stops asking for its feature events there, gives the cursor back
+  instead of leaving the pointer on the map. The cursor given back is the
+  one the canvas had before, which may be one the application set, rather
+  than none.
+
 ## [0.4.0] - 2026-11-30
 
 Components push only the events they are given, `<.sky>` draws MapLibre's
@@ -1754,6 +1765,7 @@ First public release.
 [#109]: https://github.com/CountlinkX-Solutions/maplibrex/issues/109
 [#110]: https://github.com/CountlinkX-Solutions/maplibrex/issues/110
 [#111]: https://github.com/CountlinkX-Solutions/maplibrex/issues/111
+[#114]: https://github.com/CountlinkX-Solutions/maplibrex/issues/114
 [#115]: https://github.com/CountlinkX-Solutions/maplibrex/issues/115
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...v0.4.0

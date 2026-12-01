@@ -5,8 +5,9 @@
  *
  * - a layer's click listener, for `layer:feature_clicked`, and its hover
  *   listeners (`mouseenter`, `mouseleave`) while it asks for any feature
- *   event: they also set the pointer cursor over the features it reports.
- *   MapLibre runs a layer's hover listeners on every pointer move;
+ *   event: they also show the pointer cursor over the features it reports
+ *   (test/layer-cursor.test.ts). MapLibre runs a layer's hover listeners on
+ *   every pointer move;
  * - a source's `sourcedata` and `sourcedataloading` listeners, for
  *   `source:data`, which MapLibre fires for every tile of every source, and
  *   its `error` listener, for `source:error`.

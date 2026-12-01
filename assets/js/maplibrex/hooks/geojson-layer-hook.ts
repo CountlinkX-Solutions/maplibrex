@@ -45,9 +45,11 @@
  *   layer's own source reports that it has loaded (#20).
  *
  * The click and hover listeners are on the map only while the component
- * asks for a feature event, as for the other layers (`featureListenersFor`,
- * layer-hook.ts), and follow `updated()`. The `sourcedata` listener behind
- * `layer:source_loaded` stays: it does nothing once the source has loaded.
+ * asks for their events, and the pointer cursor shows over the features
+ * while it asks for a feature event, as for the other layers
+ * (`featureListenersFor` and `cursorFor`, layer-hook.ts); both follow
+ * `updated()`. The `sourcedata` listener behind `layer:source_loaded` stays:
+ * it does nothing once the source has loaded.
  */
 
 import type { HookContext, LiveViewHook } from '../types';
@@ -58,7 +60,7 @@ import { isEqual } from '../core/managed-item';
 import { type ElementData, readData } from '../core/element-data';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
-import { featureListenersFor } from './layer-hook';
+import { cursorFor, featureListenersFor } from './layer-hook';
 
 interface GeoJSONLayerConfig {
   id: string;
@@ -192,14 +194,12 @@ function featureListeners(hook: HookContext, layerId: string): Record<string, La
         });
       }
     },
-    mouseenter: (e, map) => {
-      map.getCanvas().style.cursor = 'pointer';
+    mouseenter: (e) => {
       if (e.features && e.features.length > 0) {
         push(hook, 'layer:feature_mouseenter', { ...ids, feature: e.features[0] });
       }
     },
-    mouseleave: (_e, map) => {
-      map.getCanvas().style.cursor = '';
+    mouseleave: () => {
       push(hook, 'layer:feature_mouseleave', ids);
     }
   };
@@ -237,7 +237,8 @@ export const GeoJSONLayerHook: LiveViewHook = {
       const listeners = featureListeners(this, layerId);
       const layer = new ManagedLayer(mapId, layerId, desiredLayer(config, commanded), {
         label: `GeoJSON layer "${layerId}"`,
-        listeners: featureListenersFor(this, listeners)
+        listeners: featureListenersFor(this, listeners),
+        cursor: cursorFor(this)
       });
       const state: GeoJSONLayerHookState = { config, configText, data, commanded, source, layer, listeners, stopCommands: () => {} };
       this._maplibrex_geojson_layer = state;
@@ -298,6 +299,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       state.source.update(desiredSource(config, data, state.commanded));
       state.layer.update(desiredLayer(config, state.commanded));
       state.layer.setListeners(featureListenersFor(this, state.listeners));
+      state.layer.setCursor(cursorFor(this));
     } catch (error) {
       console.error('[MaplibreX] Error updating GeoJSON layer:', error);
     }

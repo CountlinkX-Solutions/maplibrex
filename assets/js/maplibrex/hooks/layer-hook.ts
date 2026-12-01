@@ -23,11 +23,12 @@
  * - `layer:feature_clicked`, `layer:feature_mouseenter` and
  *   `layer:feature_mouseleave`, for layers that report clicks and hovers.
  *
- * The click listener is on the map only while the component asks for
- * `layer:feature_clicked`, and the hover listeners, which also set the
- * pointer cursor over the layer's features, while it asks for any of the
- * three feature events (`featureListenersFor`): MapLibre runs a layer's hover
- * listeners on every pointer move over the map. They follow `updated()`.
+ * Each of the three listeners behind them is on the map only while the
+ * component asks for its event (`featureListenersFor`): MapLibre runs a
+ * layer's hover listeners on every pointer move over the map. The pointer
+ * cursor shows over the layer's features while it asks for any of the three
+ * (`cursorFor`); ManagedLayer shows it, through the same hover listeners. Both
+ * follow `updated()`.
  */
 
 import type { HookContext, LiveViewHook } from '../types';
@@ -74,26 +75,35 @@ export const allFeaturesAndLngLat = (event: any): Record<string, unknown> => ({
   lngLat: event.lngLat
 });
 
-/** The feature events a layer's click and hover listeners push. */
-const FEATURE_EVENTS = ['layer:feature_clicked', 'layer:feature_mouseenter', 'layer:feature_mouseleave'];
+/** The feature event each of a layer's click and hover listeners pushes. */
+const FEATURE_EVENTS: Record<string, string> = {
+  click: 'layer:feature_clicked',
+  mouseenter: 'layer:feature_mouseenter',
+  mouseleave: 'layer:feature_mouseleave'
+};
 
 /**
- * The listeners of `all` that the component on `hook.el` asks for: `click`
- * for `layer:feature_clicked`, and `mouseenter` and `mouseleave`, which set
- * the pointer cursor too, for any feature event. Shared with the GeoJSON
- * layer hook.
+ * The listeners of `all` that the component on `hook.el` asks for: each one
+ * while it asks for the event it pushes. Shared with the GeoJSON layer hook.
  */
 export function featureListenersFor(
   hook: EventPusher,
   all: Record<string, LayerListener>
 ): Record<string, LayerListener> {
   const listeners: Record<string, LayerListener> = {};
-  if (all.click && wantsEvent(hook, 'layer:feature_clicked')) listeners.click = all.click;
-  if (FEATURE_EVENTS.some((event) => wantsEvent(hook, event))) {
-    if (all.mouseenter) listeners.mouseenter = all.mouseenter;
-    if (all.mouseleave) listeners.mouseleave = all.mouseleave;
+  for (const [type, event] of Object.entries(FEATURE_EVENTS)) {
+    if (all[type] && wantsEvent(hook, event)) listeners[type] = all[type];
   }
   return listeners;
+}
+
+/**
+ * The cursor to show over the layer's features: the pointer while the
+ * component on `hook.el` asks for a feature event, none otherwise. Shared
+ * with the GeoJSON layer hook.
+ */
+export function cursorFor(hook: EventPusher): string | undefined {
+  return Object.values(FEATURE_EVENTS).some((event) => wantsEvent(hook, event)) ? 'pointer' : undefined;
 }
 
 interface LayerHookContext extends HookContext {
@@ -133,17 +143,20 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
           push(hook, 'layer:feature_clicked', { ...ids, ...featurePayload(e) });
         }
       },
-      mouseenter: (e, map) => {
+      mouseenter: (e) => {
         if (e.features && e.features.length > 0) {
-          map.getCanvas().style.cursor = 'pointer';
           push(hook, 'layer:feature_mouseenter', { ...ids, ...featurePayload(e) });
         }
       },
-      mouseleave: (_e, map) => {
-        map.getCanvas().style.cursor = '';
+      mouseleave: () => {
         push(hook, 'layer:feature_mouseleave', ids);
       }
     };
+  }
+
+  /** The cursor over the features; none for a layer that reports no features. */
+  function cursor(hook: HookContext): string | undefined {
+    return definition.featurePayload ? cursorFor(hook) : undefined;
   }
 
   return {
@@ -160,7 +173,8 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
         this._maplibrex_layer = new ManagedLayer(config.mapId, config.id, desiredLayer(config), {
           label: `${definition.name} "${config.id}"`,
           onFirstAdd: () => push(this, 'layer:added', { layer_id: config.id, layerId: config.id }),
-          listeners: featureListenersFor(this, listeners)
+          listeners: featureListenersFor(this, listeners),
+          cursor: cursor(this)
         });
       } catch (error) {
         console.error(`[MaplibreX] Error mounting ${definition.name}:`, error);
@@ -175,6 +189,7 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
         const config = readConfig(this.el);
         if (config) layer.update(desiredLayer(config));
         layer.setListeners(featureListenersFor(this, this._maplibrex_layer_listeners ?? {}));
+        layer.setCursor(cursor(this));
       } catch (error) {
         console.error(`[MaplibreX] Error updating ${definition.name}:`, error);
       }

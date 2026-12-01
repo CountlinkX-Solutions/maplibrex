@@ -14,7 +14,7 @@
  *   it (#4), and on the map rendered again under its map id after its map
  *   is removed (#82; see ManagedItem), with its layer listeners;
  * - `destroy()` removes the layer, if it added it, every listener and every
- *   pending wait;
+ *   pending wait, and gives back the canvas cursor it showed;
  * - while the map hook changes the style (#51), it leaves the map alone: an
  *   update, and the removal by `destroy()`, wait until the new style is in
  *   place, and an update is then applied to the layer as put back on it.
@@ -41,6 +41,18 @@
  * own `addLayer` included, and `sourcedata` for every tile, so reconciling is
  * idempotent and, in its common case (the layer is on the map), costs one
  * `getLayer` lookup.
+ *
+ * The cursor over the layer's features (`ManagedLayerOptions.cursor`, #114)
+ * is shown by the layer's own `mouseenter` listener and given back by its
+ * `mouseleave` listener, merged with the component's listeners of those
+ * types, so a layer has one listener of each type whatever it shows them
+ * for: MapLibre queries the features under the pointer for each hover
+ * listener on every pointer move. The canvas cursor is shared by the layers
+ * of the map (core/canvas-cursor.ts). It is given back too whenever the
+ * listeners are detached: the layer is destroyed, its map removed, or its
+ * listeners or cursor changed. Listeners attached again start with the
+ * pointer outside the features, as MapLibre's do, and show the cursor at the
+ * next pointer move over them.
  *
  * Only the `sourcedata` of the layer's own source counts. A diffing `setStyle`
  * applies its operations one at a time: it removes the layer (its source is
@@ -72,6 +84,7 @@
 import type { AddLayerObject, CustomLayerInterface, FilterSpecification, Map } from 'maplibre-gl';
 import type { LayoutPropertyName, PaintPropertyName } from '../types';
 
+import { claimCursor, releaseCursor } from './canvas-cursor';
 import { logger } from './logger';
 import { ManagedItem, isEqual, sameListeners } from './managed-item';
 import { ManagedSource } from './managed-source';
@@ -122,6 +135,12 @@ export interface ManagedLayerOptions {
    * when its layer is removed. `setListeners` replaces them.
    */
   listeners?: Record<string, LayerListener>;
+  /**
+   * The CSS cursor to show over the map's canvas while the pointer is on the
+   * layer's features, such as `"pointer"`; none when undefined (see the
+   * module comment). `setCursor` replaces it.
+   */
+  cursor?: string;
 }
 
 /** One change `update()` can make to a layer already on the map. */
@@ -217,6 +236,8 @@ export class ManagedLayer extends ManagedItem {
   private warnedBeforeId?: string;
   /** The layer-scoped listeners to attach, from the options or `setListeners`. */
   private listeners: Record<string, LayerListener>;
+  /** The cursor to show over the layer's features, from the options or `setCursor`. */
+  private cursor?: string;
   /** The layer listeners as attached at the first add to the map, kept for `destroy()` to detach. */
   private attachedListeners: [string, (event: any) => void][] = [];
   private listenersAttached = false;
@@ -237,6 +258,7 @@ export class ManagedLayer extends ManagedItem {
     this.applied = desired;
     this.label = options.label ?? `layer "${id}"`;
     this.listeners = { ...options.listeners };
+    this.cursor = options.cursor;
     this.start();
   }
 
@@ -268,6 +290,24 @@ export class ManagedLayer extends ManagedItem {
   setListeners(listeners: Record<string, LayerListener>): void {
     if (this.destroyed || sameListeners(this.listeners, listeners)) return;
     this.listeners = { ...listeners };
+    this.reattachListeners();
+  }
+
+  /**
+   * Make `cursor` the cursor shown over the layer's features; none when
+   * undefined. Another cursor detaches the listeners and attaches them again,
+   * as `setListeners` does: the cursor shown now is given back, and the next
+   * pointer move over the features shows the new one. The same cursor again
+   * changes nothing.
+   */
+  setCursor(cursor: string | undefined): void {
+    if (this.destroyed || cursor === this.cursor) return;
+    this.cursor = cursor;
+    this.reattachListeners();
+  }
+
+  /** Detach the listeners and attach them as they are now desired, if they are on a map. */
+  private reattachListeners(): void {
     const map = this.map;
     if (!map || !this.listenersAttached) return;
     this.detachListeners(map);
@@ -442,7 +482,7 @@ export class ManagedLayer extends ManagedItem {
   private attachListeners(map: Map): void {
     if (this.listenersAttached) return;
     this.listenersAttached = true;
-    this.attachedListeners = Object.entries(this.listeners).map(([type, listener]) => [
+    this.attachedListeners = Object.entries(this.withCursor(this.listeners)).map(([type, listener]) => [
       type,
       (event: any) => listener(event, map)
     ]);
@@ -451,8 +491,35 @@ export class ManagedLayer extends ManagedItem {
     }
   }
 
-  /** Detach the listeners `attachListeners` attached to `map`; the next add attaches them again. */
+  /**
+   * `listeners`, with the cursor shown over the layer's features when there
+   * is one: the `mouseenter` listener claims it for the canvas and the
+   * `mouseleave` listener releases it, each before the listener of
+   * `listeners` of its type, if any (see the module comment).
+   */
+  private withCursor(listeners: Record<string, LayerListener>): Record<string, LayerListener> {
+    const cursor = this.cursor;
+    if (cursor === undefined) return listeners;
+    const { mouseenter, mouseleave } = listeners;
+    return {
+      ...listeners,
+      mouseenter: (event, map) => {
+        claimCursor(map.getCanvas(), this, cursor);
+        mouseenter?.(event, map);
+      },
+      mouseleave: (event, map) => {
+        releaseCursor(this);
+        mouseleave?.(event, map);
+      }
+    };
+  }
+
+  /**
+   * Detach the listeners `attachListeners` attached to `map`, and give back
+   * the canvas cursor they showed; the next add attaches them again.
+   */
   private detachListeners(map: Map): void {
+    releaseCursor(this);
     for (const [type, listener] of this.attachedListeners) map.off(type as never, this.id, listener);
     this.attachedListeners = [];
     this.listenersAttached = false;
