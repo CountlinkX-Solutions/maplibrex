@@ -20,6 +20,10 @@ change, listed under "Breaking" in the changelog (while MaplibreX is below
 * `useMap`, `requireMap` and `followMap`.
 * For TypeScript, the types of their callbacks: `MapReadyCallback`,
   `MapAttach` and `MapDetach`.
+* `maplibrex/map-manager`, which exports the same `MapManager`, `useMap`,
+  `requireMap` and `followMap`, and their types, and nothing else: no
+  hooks, and so no maplibre-gl. Code that imports them from there loads in
+  Node; see [Testing code that follows a map](#testing-code-that-follows-a-map).
 
 The rest of what the package exports is internal; see
 [Internal exports](#internal-exports).
@@ -30,9 +34,10 @@ Import them from the same `maplibrex` as `MapHooks`:
 import { MapManager, followMap, useMap, requireMap } from "maplibrex"
 ```
 
-`MapManager` is one object in the bundle. A second copy of MaplibreX in
-your JavaScript, imported by another path, would have a registry of its
-own, with no maps in it.
+There is one registry of maps on the page, the one the hooks register
+them in: `maplibrex` and `maplibrex/map-manager` keep their maps in it,
+and so does a second copy of the same version of MaplibreX, imported by
+another path.
 
 The signatures below are TypeScript, with MapLibre's map type:
 `import type { Map } from "maplibre-gl"`.
@@ -287,6 +292,61 @@ layers; a rebuild drops it too. All of them go with the map. For a source
 or layer that has to stay, use a component; otherwise add yours again after
 each style change, and on each new map, which `followMap` gives you.
 
+## Testing code that follows a map
+
+Code that imports `MapManager`, `followMap`, `useMap` or `requireMap` from
+`maplibrex` loads maplibre-gl with them, which needs a DOM and WebGL.
+Imported from `maplibrex/map-manager`, they come without it, so the code
+loads in Node, and its tests can run there against the real `followMap`.
+In the browser, nothing changes: both keep their maps in the registry the
+hooks register them in.
+
+In place of each map, a test gives a plain object with what the code under
+test calls on the map, and what `followMap` calls: `on` and `off`, for its
+`remove` listener, and `remove`, which calls that listener. The test plays
+the part of the map hook: it registers a map with
+`MapManager.register(mapId, map)`, and, when the map's element goes,
+unregisters it with `MapManager.unregister(mapId, map)`, then removes it.
+Both methods are internal (see [Internal exports](#internal-exports)): the
+hook calls them, and a test can stand in for it.
+
+The registry is one for the Node process, as for the page: a map a test
+leaves registered is there for the next test. Unregister it at the end of
+the test, or give each test a map id of its own.
+
+```javascript
+import { MapManager, followMap } from "maplibrex/map-manager"
+
+// A map, as far as followMap needs one: remove() calls the "remove" listeners.
+function fakeMap() {
+  const listeners = { remove: new Set() }
+  return {
+    on: (type, listener) => (listeners[type] ??= new Set()).add(listener),
+    off: (type, listener) => listeners[type]?.delete(listener),
+    remove: () => [...listeners.remove].forEach(listener => listener({ type: "remove" }))
+  }
+}
+
+// The code under test follows the map "map".
+const seen = []
+const stop = followMap("map", map => {
+  seen.push("attached")
+  return mapRemoved => seen.push(mapRemoved ? "map removed" : "stopped")
+})
+
+// As the map hook does: register a map; when its element goes, unregister
+// it, then remove it. The next map is followed in its place.
+const first = fakeMap()
+MapManager.register("map", first)
+MapManager.unregister("map", first)
+first.remove()
+const second = fakeMap()
+MapManager.register("map", second)
+stop()
+MapManager.unregister("map", second)
+// seen: ["attached", "map removed", "attached", "stopped"]
+```
+
 ## Internal exports
 
 The package exports more than this guide documents. The rest is
@@ -294,7 +354,8 @@ MaplibreX's own, and may change in any release:
 
 * the other methods of `MapManager`: `register`, `unregister`,
   `getOrThrow`, `has`, `getAll`, `getAllIds`, `count`, `clear` and
-  `setDebug`;
+  `setDebug` (a test can call `register` and `unregister` in place of the
+  map hook; see [Testing code that follows a map](#testing-code-that-follows-a-map));
 * `EventDispatcher` and `createEventDispatcher`, which connect a map to the
   LiveView of its hook;
 * the hooks one by one (`MapHook`, `MarkerHook` and the others), the
