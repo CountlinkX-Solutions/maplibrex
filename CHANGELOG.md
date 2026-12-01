@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `maplibrex/map-manager`, an entry point that exports `MapManager`,
+  `followMap`, `useMap` and `requireMap`, with the types of their callbacks,
+  and imports no maplibre-gl ([#115]). Application code that imports them
+  from there loads in Node, with no DOM or WebGL, so its tests can run
+  there against the real `followMap`, with plain objects in place of the
+  maps. It keeps its maps in the same registry as `maplibrex`, the one the
+  hooks register them in, also when an application bundle includes both.
+  The JavaScript API guide has a section on testing code that follows a
+  map. `maplibrex` exports what it did.
+
 ## [0.4.0] - 2026-11-30
 
 Components push only the events they are given, `<.sky>` draws MapLibre's
@@ -1737,6 +1749,7 @@ First public release.
 [#109]: https://github.com/CountlinkX-Solutions/maplibrex/issues/109
 [#110]: https://github.com/CountlinkX-Solutions/maplibrex/issues/110
 [#111]: https://github.com/CountlinkX-Solutions/maplibrex/issues/111
+[#115]: https://github.com/CountlinkX-Solutions/maplibrex/issues/115
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0

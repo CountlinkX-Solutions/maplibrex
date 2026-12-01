@@ -438,7 +438,9 @@ MapLibre events, set feature state, drive a map from a client-side store.
 The [JavaScript API](guides/javascript-api.md) guide documents what the
 `maplibrex` package exports for that (`MapManager`, `useMap`, `requireMap`
 and `followMap`), the ids of the sources and layers each component keeps on
-the map, and what your code may change of them.
+the map, and what your code may change of them. `maplibrex/map-manager`
+exports the same four without maplibre-gl, so that code using them can be
+tested in Node.
 
 ## Demo
 

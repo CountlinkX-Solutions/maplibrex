@@ -2,8 +2,9 @@
  * guides/javascript-api.md (#101) is tested as written:
  *
  * - each `javascript` block runs here, in the order of the guide, with its
- *   `import { ... } from "maplibrex"` taken from the package entry, and the
- *   test for it checks what it does; a block with no test fails the count;
+ *   `import { ... } from "maplibrex"` taken from the package entry, or from
+ *   "maplibrex/map-manager" from js/map-manager.ts, and the test for it
+ *   checks what it does; a block with no test fails the count;
  * - each line of a `typescript` block is a line of the declaration of the
  *   documented signatures in public-api.test-d.ts, which `tsc` checks
  *   against the API;
@@ -15,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as entry from '../js/maplibrex';
+import * as mapManagerEntry from '../js/map-manager';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import { changeStyle } from '../js/maplibrex/core/style-change';
 import { GeoJSONLayerHook } from '../js/maplibrex/hooks';
@@ -29,22 +31,28 @@ const TYPE_TEST = readFileSync(join(__dirname, 'public-api.test-d.ts'), 'utf8');
 const blocks = [...GUIDE.matchAll(/^```(\w*)\n([\s\S]*?)^```$/gm)].map(([, info, code]) => ({ info, code }));
 const samples = blocks.filter((block) => block.info === 'javascript').map((block) => block.code);
 
+/** The modules a sample may import from, by the name it imports them by. */
+const MODULES: Record<string, Record<string, unknown>> = {
+  maplibrex: entry,
+  'maplibrex/map-manager': mapManagerEntry
+};
+
 /**
- * Run `sample` as an application would, its imports from "maplibrex" taken
- * from the package entry and `globals` given to it; return its top-level
- * bindings named in `names`.
+ * Run `sample` as an application would, its imports taken from MODULES and
+ * `globals` given to it; return its top-level bindings named in `names`.
  */
 function run(sample: string, globals: Record<string, unknown> = {}, names: string[] = []): Record<string, any> {
-  const imported: string[] = [];
-  const body = sample.replace(/^import \{([^}]*)\} from "maplibrex"\n/gm, (_line, list: string) => {
-    imported.push(...list.split(',').map((name) => name.trim()));
+  const imported: [name: string, module: string][] = [];
+  const body = sample.replace(/^import \{([^}]*)\} from "([^"]+)"\n/gm, (_line, list: string, module: string) => {
+    expect(Object.keys(MODULES), `a sample imports from "${module}"`).toContain(module);
+    for (const name of list.split(',')) imported.push([name.trim(), module]);
     return '';
   });
-  expect(body, 'a sample imports only from "maplibrex", in one line').not.toMatch(/^import /m);
+  expect(body, 'a sample imports only from "maplibrex" or "maplibrex/map-manager", in one line').not.toMatch(/^import /m);
   const scope: Record<string, unknown> = { ...globals };
-  for (const name of imported) {
-    expect(entry, `"maplibrex" exports ${name}`).toHaveProperty(name);
-    scope[name] = (entry as Record<string, unknown>)[name];
+  for (const [name, module] of imported) {
+    expect(MODULES[module], `"${module}" exports ${name}`).toHaveProperty(name);
+    scope[name] = MODULES[module][name];
   }
   const sampleFunction = new Function(...Object.keys(scope), `${body}\nreturn { ${names.join(', ')} };`);
   return sampleFunction(...Object.values(scope));
@@ -142,6 +150,28 @@ const SAMPLE_TESTS: [string, (sample: string) => void][] = [
       map = registerMap('map');
       expect(map.getFeatureState(quake)).toEqual({ selected: true });
       expect(map.getFeatureState({ source: 'quakes-source', id: 2 })).toEqual({});
+    }
+  ],
+  [
+    'testing: follows plain fake maps from maplibrex/map-manager, registered and removed as the map hook does',
+    (sample) => {
+      expect(sample).toMatch(/^import \{[^}]*\} from "maplibrex\/map-manager"$/m);
+      const { seen, fakeMap } = run(sample, {}, ['seen', 'fakeMap']);
+      expect(seen).toEqual(['attached', 'map removed', 'attached', 'stopped']);
+      // The sample leaves the registry as it found it: no map under "map".
+      expect(MapManager.get('map')).toBeUndefined();
+
+      // Its fake map is what followMap needs: `on`, `off`, and `remove`,
+      // which calls the `remove` listeners still on.
+      const map = fakeMap();
+      const kept = vi.fn();
+      const dropped = vi.fn();
+      map.on('remove', kept);
+      map.on('remove', dropped);
+      map.off('remove', dropped);
+      map.remove();
+      expect(kept).toHaveBeenCalledTimes(1);
+      expect(dropped).not.toHaveBeenCalled();
     }
   ]
 ];
