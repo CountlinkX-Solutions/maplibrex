@@ -45,10 +45,10 @@
  *   layer's own source reports that it has loaded (#20).
  *
  * The click and hover listeners are on the map only while the component
- * asks for their events, and the pointer cursor shows over the features
- * while it asks for a feature event, as for the other layers
- * (`featureListenersFor` and `cursorFor`, layer-hook.ts); both follow
- * `updated()`. The `sourcedata` listener behind `layer:source_loaded` stays:
+ * asks for their events, and the cursor over the features is the one its
+ * `cursor` attribute gives (#114), or else the pointer while it asks for a
+ * feature event, as for the other layers (`featureListenersFor` and
+ * `cursorFor`, layer-hook.ts); both follow `updated()`. The `sourcedata` listener behind `layer:source_loaded` stays:
  * it does nothing once the source has loaded.
  */
 
@@ -89,6 +89,8 @@ interface GeoJSONLayerConfig {
     'source-layer'?: string;
   };
   beforeId?: string | null;
+  /** The CSS cursor over the layer's features (#114); see `cursorFor`, layer-hook.ts. */
+  cursor?: string;
 }
 
 /** What server commands set, over the rendered config. A command for the filter or data is kept as `{ value }`. */
@@ -238,7 +240,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       const layer = new ManagedLayer(mapId, layerId, desiredLayer(config, commanded), {
         label: `GeoJSON layer "${layerId}"`,
         listeners: featureListenersFor(this, listeners),
-        cursor: cursorFor(this)
+        cursor: cursorFor(this, config.cursor)
       });
       const state: GeoJSONLayerHookState = { config, configText, data, commanded, source, layer, listeners, stopCommands: () => {} };
       this._maplibrex_geojson_layer = state;
@@ -299,7 +301,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       state.source.update(desiredSource(config, data, state.commanded));
       state.layer.update(desiredLayer(config, state.commanded));
       state.layer.setListeners(featureListenersFor(this, state.listeners));
-      state.layer.setCursor(cursorFor(this));
+      state.layer.setCursor(cursorFor(this, config.cursor));
     } catch (error) {
       console.error('[MaplibreX] Error updating GeoJSON layer:', error);
     }
