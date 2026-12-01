@@ -15,6 +15,12 @@ import {
   requireMap,
   useMap
 } from '../js/maplibrex';
+import * as subpath from '../js/map-manager';
+import type {
+  MapAttach as SubpathMapAttach,
+  MapDetach as SubpathMapDetach,
+  MapReadyCallback as SubpathMapReadyCallback
+} from '../js/map-manager';
 
 /**
  * The signatures as the guide gives them: each line of its `typescript`
@@ -65,5 +71,17 @@ describe('the public JavaScript API', () => {
     expectTypeOf<MapReadyCallback>().toEqualTypeOf<(map: Map) => void>();
     expectTypeOf<MapAttach>().toEqualTypeOf<(map: Map) => (mapRemoved: boolean) => void>();
     expectTypeOf<MapDetach>().toEqualTypeOf<(mapRemoved: boolean) => void>();
+  });
+});
+
+describe('maplibrex/map-manager (#115)', () => {
+  it('exports the registry, the functions and the callback types of the package entry', () => {
+    expectTypeOf(subpath.MapManager).toEqualTypeOf(MapManager);
+    expectTypeOf(subpath.useMap).toEqualTypeOf(useMap);
+    expectTypeOf(subpath.requireMap).toEqualTypeOf(requireMap);
+    expectTypeOf(subpath.followMap).toEqualTypeOf(followMap);
+    expectTypeOf<SubpathMapReadyCallback>().toEqualTypeOf<MapReadyCallback>();
+    expectTypeOf<SubpathMapAttach>().toEqualTypeOf<MapAttach>();
+    expectTypeOf<SubpathMapDetach>().toEqualTypeOf<MapDetach>();
   });
 });

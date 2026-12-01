@@ -15,6 +15,10 @@
  * either way, and a map's `remove` listeners find it unregistered.
  * Components follow the map registered under their map id through
  * `followMap`, from one map to the next.
+ *
+ * The registry is one for the page, even with more than one copy of this
+ * module loaded (the `maplibrex` bundle and `maplibrex/map-manager`, #115):
+ * see `registryState`.
  */
 
 import type { Map } from 'maplibre-gl';
@@ -42,10 +46,48 @@ interface MapWaiter {
   callback: MapReadyCallback;
 }
 
-class MapManagerClass {
-  private maps: MapRegistry = {};
+/** What the registry holds: the maps, and the pending `whenReady` requests. */
+interface RegistryState {
+  maps: MapRegistry;
   /** Pending `whenReady` requests per map id, in the order they were made. */
-  private waiters = new globalThis.Map<string, Set<MapWaiter>>();
+  waiters: globalThis.Map<string, Set<MapWaiter>>;
+}
+
+/**
+ * The key of the registry's state on `globalThis`. `Symbol.for` gives every
+ * copy of this module the same key, and so the same state.
+ */
+const REGISTRY_STATE = Symbol.for('maplibrex.MapManager.registry');
+
+/**
+ * The registry's state, one for the whole page or Node process (#115).
+ *
+ * This module has more than one copy at runtime: the `maplibrex` bundle,
+ * whose hooks register the maps, and `maplibrex/map-manager` are two built
+ * files, each bundling it, and an application that imports both gets both
+ * copies, in its own bundle as in Node. Were the state a module variable,
+ * `followMap` from one would never see a map registered through the other.
+ * So it is kept on `globalThis` instead, made by whichever copy loads first.
+ *
+ * Only the state is shared: each copy runs its own code, with its own
+ * logger. The state's shape is a contract between copies; one that changes
+ * it needs a new key.
+ */
+function registryState(): RegistryState {
+  const holder = globalThis as typeof globalThis & { [REGISTRY_STATE]?: RegistryState };
+  return (holder[REGISTRY_STATE] ??= { maps: {}, waiters: new globalThis.Map() });
+}
+
+class MapManagerClass {
+  private readonly state = registryState();
+
+  private get maps(): MapRegistry {
+    return this.state.maps;
+  }
+
+  private get waiters(): RegistryState['waiters'] {
+    return this.state.waiters;
+  }
 
   /**
    * Register a new map instance, then call every `whenReady` waiter for its id
@@ -220,7 +262,7 @@ class MapManagerClass {
       }
     });
     
-    this.maps = {};
+    this.state.maps = {};
     this.waiters.clear();
     this.log('info', 'All maps cleared');
   }

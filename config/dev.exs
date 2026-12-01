@@ -19,6 +19,7 @@ config :esbuild,
   maplibrex: [
     args: ~w(
         js/maplibrex.ts
+        js/map-manager.ts
         --bundle
         --format=esm
         --target=es2022

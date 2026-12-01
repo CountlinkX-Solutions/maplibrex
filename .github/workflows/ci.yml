@@ -128,14 +128,19 @@ jobs:
       - name: Build distributable bundle
         run: mix assets.deploy
 
-      # The bundle is committed so that git dependencies work. Rebuilding it
-      # must be a no-op, or someone changed TypeScript without committing the
-      # result and every `{:maplibrex, github: ...}` user gets stale hooks.
-      - name: Assert the committed bundle is up to date
+      # The built files (the bundle and maplibrex/map-manager) are committed
+      # so that git dependencies work. Rebuilding them must be a no-op, or
+      # someone changed TypeScript without committing the result and every
+      # `{:maplibrex, github: ...}` user gets stale hooks. `git status` also
+      # reports a built file that was never committed; the source maps are
+      # git-ignored.
+      - name: Assert the committed built files are up to date
         if: matrix.maplibre == '5'
         run: |
-          if ! git diff --exit-code -- priv/static/assets/js/maplibrex.js; then
-            echo "::error::priv/static/assets/js/maplibrex.js is stale. Run 'mix assets.deploy' and commit the result."
+          if [ -n "$(git status --porcelain --untracked-files=all -- priv/static/assets/js)" ]; then
+            git status --short --untracked-files=all -- priv/static/assets/js
+            git diff --stat -- priv/static/assets/js
+            echo "::error::The files in priv/static/assets/js are stale. Run 'mix assets.deploy' and commit the result."
             exit 1
           fi
 
@@ -150,6 +155,15 @@ jobs:
           fi
           grep -q 'from"maplibre-gl"' "$bundle" \
             || { echo "::error::maplibre-gl is not an external import."; exit 1; }
+
+      # maplibrex/map-manager loads where maplibre-gl cannot, such as a Node
+      # test (#115): it must import nothing, maplibre-gl least of all.
+      - name: Assert maplibrex/map-manager imports nothing
+        run: |
+          if grep -Eq 'maplibre-gl|\bfrom ?["'"'"']|\bimport ?[("'"'"']' priv/static/assets/js/map-manager.js; then
+            echo "::error::priv/static/assets/js/map-manager.js imports a module."
+            exit 1
+          fi
 
   # The browser checks live in the demo application, which exercises every
   # component on real pages. They run here against this commit's library, so a

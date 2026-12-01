@@ -68,14 +68,17 @@ defmodule MaplibreX.MixProject do
         "Changelog" => "#{@source_url}/blob/main/CHANGELOG.md",
         "Demo" => "https://github.com/CountlinkX-Solutions/maplibrex_demo"
       },
-      # The prebuilt hook bundle is listed by name: `mix assets.deploy` also
-      # writes its source map next to it, which is git-ignored and must not
-      # ship, and nothing else in `priv/static` belongs in the package (#50).
-      # The bundle loads no file of its own (its only imports are the peer
-      # dependencies). Use `mix publish`, which rebuilds it first.
+      # The prebuilt files are listed by name, the hook bundle and
+      # `maplibrex/map-manager` (#115): `mix assets.deploy` also writes their
+      # source maps next to them, which are git-ignored and must not ship,
+      # and nothing else in `priv/static` belongs in the package (#50).
+      # Neither loads a file of its own (the bundle's only imports are the
+      # peer dependencies; map-manager.js has none). Use `mix publish`, which
+      # rebuilds them first.
       files: ~w(
         lib
         priv/static/assets/js/maplibrex.js
+        priv/static/assets/js/map-manager.js
         assets/js
         assets/css
         assets/package.json
