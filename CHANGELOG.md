@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runtime: on the page, the map hook owns registration. The JavaScript API
   guide has a section on testing code that follows a map, and one on these
   methods.
+- `cursor` on `circle_layer`, `line_layer`, `fill_layer`, `symbol_layer`,
+  `fill_extrusion_layer` and `geojson_layer`: a CSS cursor the layer shows
+  over its features, with no event asked for and nothing pushed ([#114]),
+  for hover and selection done in the browser:
+  `<.geojson_layer id="parcels" map_id="map" type="fill" data={@parcels} cursor="pointer" />`.
+  It takes any CSS cursor, such as `"crosshair"`; on a layer that also asks
+  for a feature event it shows instead of the pointer. Without it, a layer
+  shows the pointer while it asks for a `layer:feature_*` event, as in
+  0.4.0. A value that is not a non-empty string raises an `ArgumentError`
+  when the component renders. The other layer components, whose features
+  MaplibreX does not report, have no `cursor`.
 
 ### Fixed
 

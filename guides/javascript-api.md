@@ -285,6 +285,13 @@ followMap("map", map => {
 })
 ```
 
+For the pointer over features your code selects this way, give the layer
+component `cursor="pointer"` (or any CSS cursor) rather than an event it
+does not need: it shows that cursor over the layer's features and pushes
+nothing. The layers show their cursors on the map's canvas, and when the
+pointer leaves their features the canvas gets back the cursor it had
+before, one your code set included.
+
 ### Sources and layers of your own
 
 A source or layer your code adds goes with each style change made through

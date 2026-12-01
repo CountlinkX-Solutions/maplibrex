@@ -79,7 +79,7 @@ defmodule MaplibreX.Components.CircleLayer do
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.Events
+  alias MaplibreX.Components.{Cursor, Events}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:added layer:removed)
@@ -103,6 +103,7 @@ defmodule MaplibreX.Components.CircleLayer do
   * `max_zoom` - Maximum zoom level for layer visibility
   * `before_id` - ID of layer to insert this layer before
   * `events` - #{Events.doc(@events)}
+  * `cursor` - #{Cursor.doc()}
 
   ## Events
 
@@ -127,6 +128,10 @@ defmodule MaplibreX.Components.CircleLayer do
   attr :before_id, :string, default: nil
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
+  attr :cursor, :string,
+    default: nil,
+    doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
+
   def circle_layer(assigns) do
     # Build configuration
     config =
@@ -145,7 +150,8 @@ defmodule MaplibreX.Components.CircleLayer do
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
       |> Map.new()
 
-    assigns = assign(assigns, :config, Jason.encode!(Events.put(config, assigns, @events)))
+    config = config |> Events.put(assigns, @events) |> Cursor.put(assigns, :circle_layer)
+    assigns = assign(assigns, :config, Jason.encode!(config))
 
     ~H"""
     <div
