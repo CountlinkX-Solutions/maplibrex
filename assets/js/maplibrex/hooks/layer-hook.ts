@@ -25,10 +25,14 @@
  *
  * Each of the three listeners behind them is on the map only while the
  * component asks for its event (`featureListenersFor`): MapLibre runs a
- * layer's hover listeners on every pointer move over the map. The pointer
- * cursor shows over the layer's features while it asks for any of the three
- * (`cursorFor`); ManagedLayer shows it, through the same hover listeners. Both
- * follow `updated()`.
+ * layer's hover listeners on every pointer move over the map.
+ *
+ * The cursor over the layer's features (`cursorFor`) is the one the
+ * component's `cursor` attribute gives, which needs no event (#114), or else
+ * the pointer while it asks for any of the three. ManagedLayer shows it,
+ * through the same hover listeners, attached for the cursor alone when the
+ * component asks for no hover event. A layer that reports no features shows
+ * none. Listeners and cursor follow `updated()`.
  */
 
 import type { HookContext, LiveViewHook } from '../types';
@@ -47,6 +51,8 @@ export interface LayerConfig {
   minZoom?: number;
   maxZoom?: number;
   beforeId?: string;
+  /** The CSS cursor over the layer's features (#114); see `cursorFor`. */
+  cursor?: string;
 }
 
 /** A layer spec key that some layer components do not have. */
@@ -98,11 +104,14 @@ export function featureListenersFor(
 }
 
 /**
- * The cursor to show over the layer's features: the pointer while the
- * component on `hook.el` asks for a feature event, none otherwise. Shared
- * with the GeoJSON layer hook.
+ * The cursor to show over the layer's features: `cursor`, from the
+ * component's `cursor` attribute (#114), when it is a non-empty string, which
+ * goes to the canvas as given, a CSS cursor; otherwise the pointer while the
+ * component on `hook.el` asks for a feature event, as in 0.4.0, and none
+ * without one. Shared with the GeoJSON layer hook.
  */
-export function cursorFor(hook: EventPusher): string | undefined {
+export function cursorFor(hook: EventPusher, cursor: unknown): string | undefined {
+  if (typeof cursor === 'string' && cursor !== '') return cursor;
   return Object.values(FEATURE_EVENTS).some((event) => wantsEvent(hook, event)) ? 'pointer' : undefined;
 }
 
@@ -154,9 +163,9 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
     };
   }
 
-  /** The cursor over the features; none for a layer that reports no features. */
-  function cursor(hook: HookContext): string | undefined {
-    return definition.featurePayload ? cursorFor(hook) : undefined;
+  /** The cursor over the features, for `config`; none for a layer that reports no features. */
+  function cursor(hook: HookContext, config: LayerConfig | undefined): string | undefined {
+    return definition.featurePayload ? cursorFor(hook, config?.cursor) : undefined;
   }
 
   return {
@@ -174,7 +183,7 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
           label: `${definition.name} "${config.id}"`,
           onFirstAdd: () => push(this, 'layer:added', { layer_id: config.id, layerId: config.id }),
           listeners: featureListenersFor(this, listeners),
-          cursor: cursor(this)
+          cursor: cursor(this, config)
         });
       } catch (error) {
         console.error(`[MaplibreX] Error mounting ${definition.name}:`, error);
@@ -189,7 +198,7 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
         const config = readConfig(this.el);
         if (config) layer.update(desiredLayer(config));
         layer.setListeners(featureListenersFor(this, this._maplibrex_layer_listeners ?? {}));
-        layer.setCursor(cursor(this));
+        layer.setCursor(cursor(this, config));
       } catch (error) {
         console.error(`[MaplibreX] Error updating ${definition.name}:`, error);
       }
