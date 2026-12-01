@@ -36,6 +36,9 @@ declare const documented: {
   useMap(mapId: string): Map | undefined;
   requireMap(mapId: string): Map;
   followMap(mapId: string, attach: (map: Map) => (mapRemoved: boolean) => void): () => void;
+  register(mapId: string, map: Map): void;
+  unregister(mapId: string, map?: Map): boolean;
+  clear(): void;
 };
 
 describe('the public JavaScript API', () => {
@@ -65,6 +68,18 @@ describe('the public JavaScript API', () => {
 
   it('followMap(mapId, attach) returns a function that stops following', () => {
     expectTypeOf(followMap).toEqualTypeOf(documented.followMap);
+  });
+
+  it('MapManager.register(mapId, map), for tests, returns nothing', () => {
+    expectTypeOf(MapManager.register).toEqualTypeOf(documented.register);
+  });
+
+  it('MapManager.unregister(mapId, map?), for tests, returns whether it unregistered a map', () => {
+    expectTypeOf(MapManager.unregister).toEqualTypeOf(documented.unregister);
+  });
+
+  it('MapManager.clear(), for tests, returns nothing', () => {
+    expectTypeOf(MapManager.clear).toEqualTypeOf(documented.clear);
   });
 
   it('names the callback types', () => {

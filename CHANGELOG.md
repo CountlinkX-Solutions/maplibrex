@@ -16,8 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there against the real `followMap`, with plain objects in place of the
   maps. It keeps its maps in the same registry as `maplibrex`, the one the
   hooks register them in, also when an application bundle includes both.
-  The JavaScript API guide has a section on testing code that follows a
-  map. `maplibrex` exports what it did.
+  `maplibrex` exports what it did.
+- `MapManager.register`, `unregister` and `clear` are documented for tests
+  of application code, which stand in for the map hook with them, and are
+  stable for that use ([#115]). Application code must not call them at
+  runtime: on the page, the map hook owns registration. The JavaScript API
+  guide has a section on testing code that follows a map, and one on these
+  methods.
 
 ## [0.4.0] - 2026-11-30
 

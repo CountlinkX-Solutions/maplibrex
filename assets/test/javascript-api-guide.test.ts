@@ -8,8 +8,9 @@
  * - each line of a `typescript` block is a line of the declaration of the
  *   documented signatures in public-api.test-d.ts, which `tsc` checks
  *   against the API;
- * - the guide documents every public export (public-api.ts) under a heading
- *   of its own, and no other;
+ * - the guide documents every public export, and each method of
+ *   `MapManager` documented for tests (public-api.ts), under a heading of
+ *   its own, and no other, and does not list the latter as internal;
  * - it has no other kind of code block.
  */
 import { readFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ import { changeStyle } from '../js/maplibrex/core/style-change';
 import { GeoJSONLayerHook } from '../js/maplibrex/hooks';
 import type { FakeMap } from './mocks/maplibre-gl';
 import { mountHook, registerMap, resetEnvironment } from './helpers';
-import { PUBLIC_FUNCTIONS, PUBLIC_MAP_MANAGER_METHODS, PUBLIC_TYPES } from './public-api';
+import { PUBLIC_FUNCTIONS, PUBLIC_MAP_MANAGER_METHODS, PUBLIC_TYPES, TEST_MAP_MANAGER_METHODS } from './public-api';
 
 const GUIDE = readFileSync(join(__dirname, '../../guides/javascript-api.md'), 'utf8');
 const TYPE_TEST = readFileSync(join(__dirname, 'public-api.test-d.ts'), 'utf8');
@@ -205,11 +206,18 @@ describe('the JavaScript API guide', () => {
     for (const line of lines) expect(declared, line).toContain(line);
   });
 
-  it('documents every public export under a heading of its own, and nothing else', () => {
+  it('documents every public export, and the methods for tests, under a heading of its own, and nothing else', () => {
     const headings = [...GUIDE.matchAll(/^### `([\w.]+)\(/gm)].map(([, name]) => name);
-    const expected = [...PUBLIC_MAP_MANAGER_METHODS.map((name) => `MapManager.${name}`), ...PUBLIC_FUNCTIONS];
+    const methods = [...PUBLIC_MAP_MANAGER_METHODS, ...TEST_MAP_MANAGER_METHODS];
+    const expected = [...methods.map((name) => `MapManager.${name}`), ...PUBLIC_FUNCTIONS];
     expect([...headings].sort()).toEqual([...expected].sort());
     for (const type of PUBLIC_TYPES) expect(GUIDE).toContain(`\`${type}\``);
+  });
+
+  it('does not list the methods for tests among the internal exports', () => {
+    const internal = GUIDE.split(/^## Internal exports$/m)[1];
+    expect(internal).toBeDefined();
+    for (const name of TEST_MAP_MANAGER_METHODS) expect(internal).not.toContain(`\`${name}\``);
   });
 
   it('has javascript and typescript blocks only', () => {

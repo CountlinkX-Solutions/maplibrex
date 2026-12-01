@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as entry from '../js/map-manager';
 import * as core from '../js/maplibrex/core/map-manager';
+import { PUBLIC_MAP_MANAGER_METHODS, TEST_MAP_MANAGER_METHODS } from './public-api';
 
 const ROOT = join(__dirname, '../..');
 const BUILT = join(ROOT, 'priv/static/assets/js/map-manager.js');
@@ -53,6 +54,9 @@ describe('the built file (priv/static/assets/js/map-manager.js)', () => {
   it('exports MapManager, followMap, useMap and requireMap, and nothing else', async () => {
     const built = await import('../../priv/static/assets/js/map-manager.js');
     expect(Object.keys(built).sort()).toEqual(EXPORTS);
+    for (const name of [...PUBLIC_MAP_MANAGER_METHODS, ...TEST_MAP_MANAGER_METHODS]) {
+      expect(typeof built.MapManager[name], `MapManager.${name}`).toBe('function');
+    }
   });
 
   // A Node process of its own, outside vitest, which would resolve the

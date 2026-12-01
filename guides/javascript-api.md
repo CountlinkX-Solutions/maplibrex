@@ -20,6 +20,9 @@ change, listed under "Breaking" in the changelog (while MaplibreX is below
 * `useMap`, `requireMap` and `followMap`.
 * For TypeScript, the types of their callbacks: `MapReadyCallback`,
   `MapAttach` and `MapDetach`.
+* For tests of application code only, three more methods of `MapManager`:
+  `register`, `unregister` and `clear`; see
+  [Methods for tests](#methods-for-tests).
 * `maplibrex/map-manager`, which exports the same `MapManager`, `useMap`,
   `requireMap` and `followMap`, and their types, and nothing else: no
   hooks, and so no maplibre-gl. Code that imports them from there loads in
@@ -304,15 +307,14 @@ hooks register them in.
 In place of each map, a test gives a plain object with what the code under
 test calls on the map, and what `followMap` calls: `on` and `off`, for its
 `remove` listener, and `remove`, which calls that listener. The test plays
-the part of the map hook: it registers a map with
-`MapManager.register(mapId, map)`, and, when the map's element goes,
-unregisters it with `MapManager.unregister(mapId, map)`, then removes it.
-Both methods are internal (see [Internal exports](#internal-exports)): the
-hook calls them, and a test can stand in for it.
+the part of the map hook with the [methods for tests](#methods-for-tests):
+it registers a map with `MapManager.register(mapId, map)`, and, when the
+map's element goes, unregisters it with `MapManager.unregister(mapId, map)`,
+then removes it.
 
 The registry is one for the Node process, as for the page: a map a test
 leaves registered is there for the next test. Unregister it at the end of
-the test, or give each test a map id of its own.
+the test, or call `MapManager.clear()` between tests.
 
 ```javascript
 import { MapManager, followMap } from "maplibrex/map-manager"
@@ -347,15 +349,55 @@ MapManager.unregister("map", second)
 // seen: ["attached", "map removed", "attached", "stopped"]
 ```
 
+## Methods for tests
+
+`MapManager` has three more methods, with which a test of application code
+stands in for the map hook. They are stable for that use, and covered by
+the version number as the API above is. Application code must not call
+them at runtime: on the page, the map hook owns registration, and the
+components follow what it registers.
+
+### `MapManager.register(mapId, map)`
+
+```typescript
+register(mapId: string, map: Map): void
+```
+
+Registers `map` under `mapId`, as the map hook does once MapLibre creates
+the map, then calls the callbacks waiting for `mapId`: those of
+`whenReady`, `whenNextRegistered` and `followMap`. A map already registered
+under `mapId` is replaced, with a warning in the console.
+
+### `MapManager.unregister(mapId, map)`
+
+```typescript
+unregister(mapId: string, map?: Map): boolean
+```
+
+Unregisters the map registered under `mapId`, as the map hook does just
+before it removes the map; with `map`, only if `map` is the one registered.
+It does not remove the map: call its `remove()` after, as the hook does.
+Returns whether a map was unregistered.
+
+### `MapManager.clear()`
+
+```typescript
+clear(): void
+```
+
+Removes every registered map, calling its `remove()`, empties the registry,
+and drops every pending wait (of `whenReady`, `whenNextRegistered` and
+`followMap`) without calling it. Called between tests, it leaves nothing
+for the next one; a `followMap` not stopped before it follows nothing
+after it.
+
 ## Internal exports
 
 The package exports more than this guide documents. The rest is
 MaplibreX's own, and may change in any release:
 
-* the other methods of `MapManager`: `register`, `unregister`,
-  `getOrThrow`, `has`, `getAll`, `getAllIds`, `count`, `clear` and
-  `setDebug` (a test can call `register` and `unregister` in place of the
-  map hook; see [Testing code that follows a map](#testing-code-that-follows-a-map));
+* the other methods of `MapManager`: `getOrThrow`, `has`, `getAll`,
+  `getAllIds`, `count` and `setDebug`;
 * `EventDispatcher` and `createEventDispatcher`, which connect a map to the
   LiveView of its hook;
 * the hooks one by one (`MapHook`, `MarkerHook` and the others), the
