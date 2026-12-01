@@ -13,12 +13,20 @@ external_peers = ~w(
   --external:@deck.gl/maplibre
 )
 
-# esbuild builds the distributable hook bundle into priv/static.
+# esbuild builds two files into priv/static, from two entry points: the hook
+# bundle, `maplibrex.js`, and `map-manager.js`, which package.json exports as
+# `maplibrex/map-manager`: the registry of the maps and the functions that
+# hand them out, without the hooks and so without maplibre-gl, for code run
+# where maplibre-gl cannot load, such as a Node test (#115). Each file stands
+# alone (no `--splitting`, so no shared chunk), and the two share their
+# registry at runtime through `globalThis` (see
+# assets/js/maplibrex/core/map-manager.ts).
 config :esbuild,
   version: "0.25.4",
   maplibrex: [
     args: ~w(
         js/maplibrex.ts
+        js/map-manager.ts
         --bundle
         --format=esm
         --target=es2022
@@ -34,7 +42,7 @@ config :esbuild,
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]
 
-# The bundle that ships in the Hex package and is committed to the repository.
+# The files that ship in the Hex package and are committed to the repository.
 #
 # This profile is deliberately separate from `maplibrex` and is never
 # overridden per environment: the published artifact must be byte-identical no
@@ -45,6 +53,7 @@ config :esbuild,
   maplibrex_release: [
     args: ~w(
         js/maplibrex.ts
+        js/map-manager.ts
         --bundle
         --format=esm
         --target=es2022

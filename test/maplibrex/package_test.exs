@@ -5,10 +5,13 @@ defmodule MaplibreX.PackageTest do
   # match: each entry is a wildcard, and a directory brings everything under
   # it. `mix assets.deploy` writes the bundle's source map next to the bundle;
   # it is git-ignored, so whether a `priv/static` entry shipped it depended on
-  # the publisher's working tree (#50).
+  # the publisher's working tree (#50). It builds two files: the bundle, and
+  # `maplibrex/map-manager` (#115).
 
   @files Mix.Project.config()[:package][:files]
   @bundle "priv/static/assets/js/maplibrex.js"
+  @map_manager "priv/static/assets/js/map-manager.js"
+  @built [@bundle, @map_manager]
 
   # What `mix hex.build` would package from `root`, as paths relative to it.
   defp packaged(root) do
@@ -28,11 +31,13 @@ defmodule MaplibreX.PackageTest do
   end
 
   @tag :tmp_dir
-  test "ships the bundle and nothing else from priv, whatever else a publisher's priv/static holds",
+  test "ships the built files and nothing else from priv, whatever else a publisher's priv/static holds",
        %{tmp_dir: root} do
     for file <- [
           @bundle,
           "#{@bundle}.map",
+          @map_manager,
+          "#{@map_manager}.map",
           "priv/static/assets/js/maplibre-gl-worker.mjs",
           "priv/static/assets/app.css"
         ] do
@@ -41,7 +46,8 @@ defmodule MaplibreX.PackageTest do
       File.write!(path, "")
     end
 
-    assert Enum.filter(packaged(root), &String.starts_with?(&1, "priv/")) == [@bundle]
+    assert Enum.sort(Enum.filter(packaged(root), &String.starts_with?(&1, "priv/"))) ==
+             Enum.sort(@built)
   end
 
   # The packaged README links to the guides, as the docs do; a guide left
@@ -60,12 +66,17 @@ defmodule MaplibreX.PackageTest do
     end
   end
 
-  test "the bundle loads no other file of its own: no chunk, no source map" do
-    bundle = File.read!(@bundle)
+  # Each built file stands alone, so that a copy of it works on its own:
+  # the two share their registry of maps through `globalThis`, not through
+  # a file one of them imports.
+  for file <- @built do
+    test "#{file} loads no other file of its own: no chunk, no source map" do
+      built = File.read!(unquote(file))
 
-    refute bundle =~ ~r/(?:\bfrom|\bimport)\s*\(?\s*["']\.{1,2}\//,
-           "the bundle imports a file of its own"
+      refute built =~ ~r/(?:\bfrom|\bimport)\s*\(?\s*["']\.{1,2}\//,
+             "#{unquote(file)} imports a file of its own"
 
-    refute bundle =~ "sourceMappingURL"
+      refute built =~ "sourceMappingURL"
+    end
   end
 end
