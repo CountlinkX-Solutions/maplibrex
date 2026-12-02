@@ -49,6 +49,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose data is a URL or has features without ids, with a payload the
   layer does not take, or for a layer that is not mounted, is refused with
   an error in the browser console.
+- `transition` on `<.geojson_layer>`: how long, in milliseconds, its Point
+  features with ids take to move to a new position instead of jumping
+  there ([#138]), for new `data` and `layer:update_data` pushes alike, on
+  the rules of a moving `<.marker>`: a straight line on the map at a steady
+  speed, the short way round across the antimeridian, and a position that
+  arrives during a move starting a new move from where the point is.
+  `transition_heading` names a numeric property, such as a heading, that
+  turns the short way over the same time, so that an `"icon-rotate"` that
+  reads it turns with the point. `transition_max_distance` makes a longer
+  move a jump, and under `prefers-reduced-motion: reduce` points jump.
+  Everything else changes at once: the other properties of a moving point,
+  other geometries, features that come or go, data without an id on every
+  feature, and the points of a clustered layer, which MapLibre clusters
+  again whole for each change. A map style change, a map rendered again
+  and the removal of the layer end the moves in progress. Each frame gives
+  MapLibre the moving points only, no frame is worked out while MapLibre is
+  still busy with the last change, and nothing runs while no point moves.
+  Measured in Chromium with software WebGL, layers of 100 and 1,000 moving
+  points advanced 30 to 60 times a second, and a layer of 10,000 points 7
+  to 14 times, in visible steps: see "Moving points over a time" in
+  `MaplibreX.Components.GeoJSONLayer`. Without `transition`, or with `0`,
+  as in 0.5.0. A `transition` that is not a non-negative integer, a
+  `transition_heading` that is not a non-empty string, or a
+  `transition_max_distance` that is not a positive number, raises an
+  `ArgumentError` when the component renders.
 
 ### Changed
 
@@ -2024,6 +2049,7 @@ First public release.
 [#131]: https://github.com/CountlinkX-Solutions/maplibrex/issues/131
 [#136]: https://github.com/CountlinkX-Solutions/maplibrex/issues/136
 [#137]: https://github.com/CountlinkX-Solutions/maplibrex/issues/137
+[#138]: https://github.com/CountlinkX-Solutions/maplibrex/issues/138
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1

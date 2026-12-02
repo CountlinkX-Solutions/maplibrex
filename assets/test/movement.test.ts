@@ -506,6 +506,37 @@ describe('Movers', () => {
     expect(clock.pending()).toBe(0);
   });
 
+  it('draws no frame while it is not ready, and draws where the clock says once it is', () => {
+    let ready = false;
+    const gated = new Movers<string>((poses) => calls.push({ poses: new Map(poses), moving: [] }), () => ready);
+    gated.moveTo([['a', pose(0, 0), pose(10, 0)]], { duration: 1000 });
+
+    clock.frame(100);
+    clock.frame(200);
+    expect(calls).toEqual([]);
+    expect(clock.pending()).toBe(1);
+
+    ready = true;
+    clock.frame(300);
+    expect(calls).toHaveLength(1);
+    expect(last().poses.get('a')!.lngLat[0]).toBeCloseTo(3, 10);
+  });
+
+  it('ends the moves whose time is up while it is not ready, drawn at their destinations, and then asks for no frame', () => {
+    const gated = new Movers<string>((poses) => calls.push({ poses: new Map(poses), moving: [] }), () => false);
+    gated.moveTo([['a', pose(0, 0), pose(10, 0)]], { duration: 1000 });
+    gated.moveTo([['b', pose(0, 0), pose(0, 10)]], { duration: 2000 });
+
+    clock.frame(500);
+    expect(calls).toEqual([]);
+    clock.frame(1000);
+    expect(calls).toEqual([{ poses: new Map([['a', pose(10, 0)]]), moving: [] }]);
+    clock.frame(2500);
+    expect(last()).toEqual({ poses: new Map([['b', pose(0, 10)]]), moving: [] });
+    expect(gated.size).toBe(0);
+    expect(clock.pending()).toBe(0);
+  });
+
   it('shares the one loop with every other move of the page', () => {
     const drawn: Pose[] = [];
     new Mover((p) => drawn.push(p)).moveTo(pose(0, 0), pose(1, 0), { duration: 1000 });

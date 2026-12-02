@@ -313,4 +313,114 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
                dispatched(GeoJSONLayer.hide("layer-id"))
     end
   end
+
+  describe "transition (#138)" do
+    # `transition` is how long a point feature takes to move to a new
+    # position, in milliseconds; `transition_heading` names the property
+    # holding its heading, which turns the short way over that time; and
+    # `transition_max_distance` is the longest move, in metres on the
+    # ground. Without them the config has no such keys, as in 0.5.0, and
+    # the features jump.
+
+    defp layer_config(assigns) do
+      html =
+        %{id: "fleet", map_id: "map", data: @sample_geojson, type: "symbol"}
+        |> Map.merge(assigns)
+        |> Map.put(:__changed__, nil)
+        |> geojson_layer()
+        |> rendered_to_string()
+
+      [_, attribute] = Regex.run(~r/data-config="([^"]*)"/, html)
+
+      attribute
+      |> String.replace("&quot;", "\"")
+      |> String.replace("&amp;", "&")
+      |> Jason.decode!()
+    end
+
+    test "has none of the keys without them, or with nil" do
+      for assigns <- [
+            %{},
+            %{transition: nil, transition_heading: nil, transition_max_distance: nil}
+          ] do
+        config = layer_config(assigns)
+        refute Map.has_key?(config, "transition")
+        refute Map.has_key?(config, "transitionHeading")
+        refute Map.has_key?(config, "transitionMaxDistance")
+      end
+    end
+
+    test "gives the hook the time in milliseconds, 0 included" do
+      assert layer_config(%{transition: 5000})["transition"] == 5000
+      assert layer_config(%{transition: 0})["transition"] == 0
+    end
+
+    test "gives the hook the name of the heading property" do
+      assert layer_config(%{transition: 5000, transition_heading: "heading"})["transitionHeading"] ==
+               "heading"
+    end
+
+    test "gives the hook the maximum distance in metres, an integer or a float" do
+      assert layer_config(%{transition: 5000, transition_max_distance: 2000})[
+               "transitionMaxDistance"
+             ] == 2000
+
+      assert layer_config(%{transition_max_distance: 250.5})["transitionMaxDistance"] == 250.5
+    end
+
+    test "leaves the source as it is" do
+      config = layer_config(%{transition: 5000, transition_heading: "heading"})
+      assert config["source"] == %{"type" => "geojson", "generateId" => false}
+    end
+
+    test "raises for a transition that is not a non-negative integer" do
+      for transition <- [-1, 5000.0, "5000", :slow] do
+        error = assert_raise ArgumentError, fn -> layer_config(%{transition: transition}) end
+
+        assert error.message =~
+                 ~s(<.geojson_layer id="fleet">: transition must be a non-negative integer of milliseconds)
+
+        assert error.message =~ inspect(transition)
+      end
+    end
+
+    test "raises for a transition_heading that is not the name of a property" do
+      for heading <- ["", :heading, 1, ["heading"]] do
+        error = assert_raise ArgumentError, fn -> layer_config(%{transition_heading: heading}) end
+
+        assert error.message =~
+                 ~s(<.geojson_layer id="fleet">: transition_heading must be the name of a feature property, a non-empty string)
+
+        assert error.message =~ inspect(heading)
+      end
+    end
+
+    test "raises for a transition_max_distance that is not a positive number" do
+      for distance <- [0, -5, "100", [100]] do
+        error =
+          assert_raise ArgumentError, fn -> layer_config(%{transition_max_distance: distance}) end
+
+        assert error.message =~
+                 ~s(<.geojson_layer id="fleet">: transition_max_distance must be a positive number of metres)
+
+        assert error.message =~ inspect(distance)
+      end
+    end
+
+    test "the docs describe the three attributes and how many points can move" do
+      {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
+
+      [doc] =
+        for {{:function, :geojson_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
+
+      assert doc =~ "`transition`"
+      assert doc =~ "`transition_heading`"
+      assert doc =~ "`transition_max_distance`"
+
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} =
+        Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
+
+      assert moduledoc =~ "## Moving points over a time"
+    end
+  end
 end

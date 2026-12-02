@@ -225,6 +225,80 @@ defmodule MaplibreX.Components.GeoJSONLayer do
 
   Assigning `@fleet` again for each report would send all of it again, and
   undo what the pushes did since.
+
+  ## Moving points over a time
+
+  A layer given `transition` moves each Point feature that has an id of its
+  own (its `"id"`, or the `promote_id` property) to a new position over that
+  many milliseconds instead of jumping there, for new `data` and for
+  `layer:update_data` pushes alike. It follows the rules of a `<.marker>`
+  with `transition` (see "Moving over a time" in
+  `MaplibreX.Components.Marker`), for a fleet drawn by the map itself, where
+  a marker for each vehicle would be too many:
+
+      <.geojson_layer
+        id="fleet"
+        map_id="my-map"
+        type="symbol"
+        data={@fleet}
+        promote_id="vehicle_id"
+        transition={5_000}
+        transition_heading="heading"
+        transition_max_distance={2_000}
+        layout={%{"icon-image" => "truck", "icon-rotate" => ["get", "heading"]}}
+      />
+
+  * The path is a straight line on the map between two positions, at a
+    steady speed, the short way round across the antimeridian. As for a
+    marker, make `transition` the reporting interval: each point reaches a
+    report as the next one arrives.
+  * `transition_heading` names a numeric property, such as a heading in
+    degrees, that turns the short way (from 350 to 10 it turns through 0)
+    over the same time, so that an `"icon-rotate"` that reads it turns with
+    the point. A heading that is not a number before or after the move
+    changes at once. A new heading alone turns over the time too.
+  * A position or heading that arrives during a move starts a new move
+    from where the point is then: no jump, and no waiting for the move in
+    progress.
+  * Everything else changes at once, as without `transition`: the other
+    properties of a moving point, features of other geometries, features
+    that come or go, a point that becomes another geometry, and every
+    feature of data that is a URL, has a feature without an id of its own,
+    or belongs to a layer with `generate_id`.
+  * The points of a clustered layer (`cluster`) jump. MapLibre clusters the
+    whole collection again for each change it gets, and a point inside a
+    cluster is not drawn, so moving them frame by frame would cost much and
+    show little. Turning `cluster` on ends the moves in progress.
+  * A move longer than `transition_max_distance` metres on the ground is a
+    jump, so that a vehicle that reappears far away does not fly across
+    the map. Without it, every move is animated.
+  * For visitors who ask their system for less motion
+    (`prefers-reduced-motion: reduce`), points jump. A change to that
+    setting applies while the page is open: turning it on ends the moves in
+    progress at their positions.
+  * A map style change, a map rendered again with the same id, and the
+    removal of the layer end the moves in progress: the source then holds
+    the data as it is, and data that arrived during a style change applies
+    at once.
+  * Each frame gives MapLibre the moving points only (see "Updating part
+    of the data"). While MapLibre is still working on the last change, no
+    frame is worked out; the next one puts each point where the time has
+    it. Nothing runs while no point moves, and a tab shown again after
+    being hidden shows each point where the time elapsed puts it.
+
+  How many points can move. MapLibre indexes the source again in its
+  worker for each change, and takes the next change only after that, so
+  the number of points in the layer sets how often the points can advance.
+  Measured in Chromium 159 with software WebGL (SwiftShader), maplibre-gl
+  6.20.0, every point in view and every point of the layer moving at once:
+  100 points advanced about 60 times a second, and 1,000 points 30 to 60
+  times, at under 1 ms and 1 to 2 ms of the page's time per frame. A layer
+  of 10,000 points advanced 7 to 14 times a second, whether 1,000 of its
+  points moved or all of them, so its points moved in visible steps; with
+  all 10,000 moving, each step also held the page up for 25 to 50 ms. Use
+  `transition` on layers of up to about a thousand points. A larger layer
+  still ends its moves on time, in steps. A GPU makes the drawing cheaper,
+  not the worker's indexing.
   """
 
   use Phoenix.Component
@@ -271,6 +345,20 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     their ids change with the data: giving both raises an `ArgumentError`.
     The ids it gives also let the layer give the map only what changed in
     new `data` (see "Updating part of the data").
+  * `transition` - How long a Point feature with an id takes to move to a
+    new position, in milliseconds: instead of jumping, it goes from where
+    it is drawn to the new position in a straight line over that time (see
+    "Moving points over a time" in the module docs). `nil` (the default) or
+    `0` jumps, as before. Anything but a non-negative integer raises an
+    `ArgumentError`
+  * `transition_heading` - The name of a numeric feature property, such as
+    `"heading"`, that turns the short way over the time of a move, so that
+    an `"icon-rotate"` that reads it turns with the point. `nil` (the
+    default): it changes at once. Anything but a non-empty string raises an
+    `ArgumentError`
+  * `transition_max_distance` - The longest move, in metres on the ground:
+    a point sent further than this jumps there. `nil` (the default) for no
+    limit. Anything but a positive number raises an `ArgumentError`
   * `events` - #{Events.doc(@events)}
   * `cursor` - #{Cursor.doc()}
 
@@ -375,6 +463,20 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     default: nil,
     doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
 
+  attr :transition, :integer,
+    default: nil,
+    doc:
+      "how long a point feature with an id takes to move to a new position, in milliseconds; nil or 0 jumps"
+
+  attr :transition_heading, :string,
+    default: nil,
+    doc:
+      "the name of the property holding a point's heading, which turns the short way during a move"
+
+  attr :transition_max_distance, :any,
+    default: nil,
+    doc: "the longest move, in metres on the ground: a longer one jumps; nil for no limit"
+
   def geojson_layer(assigns) do
     # Validate layer type
     unless assigns.type in @valid_types do
@@ -417,6 +519,9 @@ defmodule MaplibreX.Components.GeoJSONLayer do
         layer: layer_config,
         beforeId: assigns.before_id
       }
+      |> maybe_put(:transition, transition!(assigns))
+      |> maybe_put(:transitionHeading, transition_heading!(assigns))
+      |> maybe_put(:transitionMaxDistance, transition_max_distance!(assigns))
 
     config = config |> Events.put(assigns, @events) |> Cursor.put(assigns, :geojson_layer)
     assigns = assign(assigns, :config, Jason.encode!(config))
@@ -500,6 +605,45 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     raise ArgumentError,
           ~s(<.geojson_layer id="#{assigns.id}">: promote_id must be the name of a feature ) <>
             "property, a non-empty string, got: #{inspect(other)}"
+  end
+
+  # `transition` (#138): how long a point's move takes, in milliseconds, a
+  # non-negative integer; nil for none. `attr` checks the type of a literal
+  # only.
+  defp transition!(%{transition: nil}), do: nil
+  defp transition!(%{transition: ms}) when is_integer(ms) and ms >= 0, do: ms
+
+  defp transition!(assigns) do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: transition must be a non-negative integer of milliseconds, ) <>
+            "or nil, got: #{inspect(assigns.transition)}"
+  end
+
+  # `transition_heading` (#138): the property that holds a point's heading,
+  # a non-empty string; nil for none.
+  defp transition_heading!(%{transition_heading: nil}), do: nil
+
+  defp transition_heading!(%{transition_heading: name}) when is_binary(name) and name != "",
+    do: name
+
+  defp transition_heading!(assigns) do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: transition_heading must be the name of a feature ) <>
+            "property, a non-empty string, or nil, got: #{inspect(assigns.transition_heading)}"
+  end
+
+  # `transition_max_distance` (#138): the longest move, in metres on the
+  # ground, a positive number; nil for no limit.
+  defp transition_max_distance!(%{transition_max_distance: nil}), do: nil
+
+  defp transition_max_distance!(%{transition_max_distance: metres})
+       when is_number(metres) and metres > 0,
+       do: metres
+
+  defp transition_max_distance!(assigns) do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: transition_max_distance must be a positive number of metres, ) <>
+            "or nil, got: #{inspect(assigns.transition_max_distance)}"
   end
 
   # Private helper to conditionally add keys to a map

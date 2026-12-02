@@ -258,12 +258,22 @@ export type MoveOf<K> = [key: K, from: Pose, to: Pose];
  * them in one go, as the points of a GeoJSON layer go to their source in
  * one difference. During a call to `draw`, a key whose move has ended
  * there, at its destination or with a jump, is no longer `moving`.
+ *
+ * With `ready`, a frame is drawn only while it answers true: a GeoJSON
+ * source still busy with the last difference cannot take the next one, so
+ * working out where every point is would be work thrown away. The moves go
+ * on by the clock meanwhile, as in a hidden tab, and those whose time is up
+ * end, drawn at their destinations, so that they stop whether or not a
+ * frame can be drawn again.
  */
 export class Movers<K> {
   private readonly moves = new Map<K, Move>();
   private stopFrames?: () => void;
 
-  constructor(private readonly draw: (poses: ReadonlyMap<K, Pose>) => void) {}
+  constructor(
+    private readonly draw: (poses: ReadonlyMap<K, Pose>) => void,
+    private readonly ready?: () => boolean
+  ) {}
 
   /** How many things are moving. */
   get size(): number {
@@ -329,13 +339,18 @@ export class Movers<K> {
   }
 
   private step(now: number): void {
+    const drawing = this.ready?.() ?? true;
     const poses = new Map<K, Pose>();
     for (const [key, move] of this.moves) {
-      poses.set(key, move.at(now));
-      if (move.progress(now) >= 1) this.moves.delete(key);
+      if (move.progress(now) >= 1) {
+        poses.set(key, move.to);
+        this.moves.delete(key);
+      } else if (drawing) {
+        poses.set(key, move.at(now));
+      }
     }
     this.follow();
-    this.draw(poses);
+    if (poses.size > 0) this.draw(poses);
   }
 
   /** Ask for frames, and follow reduced motion, while anything moves; neither once nothing does. */
