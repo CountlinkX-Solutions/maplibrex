@@ -73,14 +73,26 @@ export interface SourceDiff {
   update: FeatureUpdate[];
 }
 
-/** What changed of a feature's position: `from` is undefined for a feature that came, `to` for one that went. */
-export interface FeatureMove {
-  id: FeatureId;
-  from: Geometry | null | undefined;
-  to: Geometry | null | undefined;
+/**
+ * How a feature is drawn instead of as its data has it: at another geometry,
+ * and with other values of some of its properties (its other properties as
+ * the data has them).
+ */
+export interface Drawing {
+  geometry: Geometry;
+  properties?: Record<string, unknown>;
 }
 
-const NO_GEOMETRIES: ReadonlyMap<FeatureId, Geometry> = new Map();
+/** A feature that moved, came or went, by its id. */
+export interface FeatureMove {
+  id: FeatureId;
+  /** The feature as it was; undefined for one that came. */
+  from: Feature | undefined;
+  /** The feature as it is; undefined for one that went. */
+  to: Feature | undefined;
+}
+
+const NO_DRAWINGS: ReadonlyMap<FeatureId, Drawing> = new Map();
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -160,9 +172,12 @@ function isIndexed(geometry: Geometry | null): boolean {
   );
 }
 
-/** `feature` drawn at `geometry` instead of its own, when it is given one. */
-export function drawnAt(feature: Feature, geometry: Geometry | undefined): Feature {
-  return geometry === undefined ? feature : { ...feature, geometry };
+/** `feature` drawn as `drawing` says instead of as it is, when it is given one. */
+export function drawnAt(feature: Feature, drawing: Drawing | undefined): Feature {
+  if (drawing === undefined) return feature;
+  const drawn: Feature = { ...feature, geometry: drawing.geometry };
+  if (drawing.properties) drawn.properties = { ...(isObject(feature.properties) ? feature.properties : {}), ...drawing.properties };
+  return drawn;
 }
 
 /**
@@ -210,13 +225,14 @@ function featureUpdate(id: FeatureId, before: Feature, after: Feature): FeatureU
 
 /**
  * The difference that takes a source holding `from` to `to`, with the
- * features of `drawn` drawn at those geometries instead of their own, and
- * how many features it touches. With `only`, it looks at those ids alone.
+ * features of `drawn` drawn as those drawings say instead of as they are,
+ * and how many features it touches. With `only`, it looks at those ids
+ * alone.
  */
 export function diffFeatures(
   from: ReadonlyMap<FeatureId, Feature>,
   to: ReadonlyMap<FeatureId, Feature>,
-  drawn: ReadonlyMap<FeatureId, Geometry> = NO_GEOMETRIES,
+  drawn: ReadonlyMap<FeatureId, Drawing> = NO_DRAWINGS,
   only?: Iterable<FeatureId>
 ): { diff: SourceDiff; touched: number } {
   const diff: SourceDiff = { remove: [], add: [], update: [] };
@@ -258,19 +274,34 @@ export function diffFeatures(
   return { diff, touched };
 }
 
-/** The features of `to` whose geometry is not the one they had in `from`, those that came, and those that went. */
-export function featureMoves(from: ReadonlyMap<FeatureId, Feature>, to: ReadonlyMap<FeatureId, Feature>): FeatureMove[] {
+/** The value of `key` among the properties of `feature`. */
+const propertyOf = (feature: Feature, key: string) => (isObject(feature.properties) ? feature.properties[key] : undefined);
+
+/**
+ * The features of `to` whose geometry is not the one they had in `from`,
+ * or whose value of one of `properties` is not, those that came, and those
+ * that went.
+ */
+export function featureMoves(
+  from: ReadonlyMap<FeatureId, Feature>,
+  to: ReadonlyMap<FeatureId, Feature>,
+  properties: readonly string[] = []
+): FeatureMove[] {
   const moves: FeatureMove[] = [];
   for (const [id, feature] of to) {
     const before = from.get(id);
     if (!before) {
-      moves.push({ id, from: undefined, to: feature.geometry });
-    } else if (before !== feature && !sameJSON(before.geometry, feature.geometry)) {
-      moves.push({ id, from: before.geometry, to: feature.geometry });
+      moves.push({ id, from: undefined, to: feature });
+    } else if (
+      before !== feature &&
+      (!sameJSON(before.geometry, feature.geometry) ||
+        properties.some((key) => !sameJSON(propertyOf(before, key), propertyOf(feature, key))))
+    ) {
+      moves.push({ id, from: before, to: feature });
     }
   }
   for (const [id, feature] of from) {
-    if (!to.has(id)) moves.push({ id, from: feature.geometry, to: undefined });
+    if (!to.has(id)) moves.push({ id, from: feature, to: undefined });
   }
   return moves;
 }

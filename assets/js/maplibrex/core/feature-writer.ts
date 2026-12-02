@@ -48,19 +48,22 @@
  * write is one replacement on a rare change.
  *
  * For later features (#138, #140), internal: `onMoves` tells which features
- * of the data moved, came or went, before the source gets the new data, and
- * `draw` draws features at other geometries than their data's (a point on
- * its way to the position the data gives it), with a difference of those
- * features only; the data stays as it is, and a style change keeps them
- * drawn where they were drawn.
+ * of the data moved, came or went, before the source gets the new data
+ * (with the properties a listener watches, a feature whose value of one of
+ * them changed counts as moved; and data whose features have no ids of
+ * their own has no features by id, so they all went), and `draw` draws
+ * features at other geometries than their data's (a point on its way to
+ * the position the data gives it), and with other values of some of their
+ * properties, with a difference of those features only; the data stays as
+ * it is, and a style change keeps them drawn as they were drawn.
  */
 
 import type { SourceSpec } from './managed-source';
 import {
+  type Drawing,
   type Feature,
   type FeatureId,
   type FeatureMove,
-  type Geometry,
   diffFeatures,
   drawnAt,
   featureMoves,
@@ -82,11 +85,19 @@ export const REPLACE_SHARE = 0.5;
 /** Called with what moved, came or went, by id. */
 export type MoveListener = (moves: readonly FeatureMove[]) => void;
 
+/** A listener, and the properties whose change it hears of as a move. */
+interface Listening {
+  listener: MoveListener;
+  properties: readonly string[];
+}
+
+const NO_FEATURES: ReadonlyMap<FeatureId, Feature> = new Map();
+
 /** What a source object holds, by id, as this class last gave it. */
 interface Held {
   source: object;
   promoteId?: string;
-  /** The data's index itself, until features drawn elsewhere make it a copy of its own (`own`). */
+  /** The data's index itself, until features drawn otherwise make it a copy of its own (`own`). */
   features: ReadonlyMap<FeatureId, Feature>;
   own: boolean;
   /** Differences went to it since its data was last given whole. */
@@ -106,11 +117,11 @@ export class FeatureWriter {
   private held?: Held;
   /** New data waits for the source to be done. */
   private dataWaits = false;
-  /** Features drawn elsewhere than their data, by id. */
-  private readonly drawn = new Map<FeatureId, Geometry>();
+  /** Features drawn otherwise than their data, by id. */
+  private readonly drawn = new Map<FeatureId, Drawing>();
   /** The ids of those whose drawing waits. */
   private readonly drawnWaits = new Set<FeatureId>();
-  private readonly moveListeners = new Set<MoveListener>();
+  private readonly moveListeners = new Set<Listening>();
   /** One of this class's writes is in progress. */
   private writing = false;
   /** The move listeners are being told; what they draw goes with the write that follows. */
@@ -131,7 +142,7 @@ export class FeatureWriter {
         ? { source, promoteId: promoteIdOf(spec), features, own: false, diffed: false }
         : undefined;
     this.dataWaits = false;
-    // It has the data's geometries: those drawn elsewhere are drawn again.
+    // It has the data as it is: those drawn otherwise are drawn again.
     for (const id of this.drawn.keys()) this.drawnWaits.add(id);
     this.flush();
   }
@@ -164,25 +175,29 @@ export class FeatureWriter {
   }
 
   /**
-   * Draw the features of `geometries` at those geometries instead of their
-   * data's, or, for `null`, at their data's again. An id the data does not
-   * have is kept for when it does.
+   * Draw the features of `drawings` as those say instead of as their data
+   * has them, or, for `null`, as their data has them again. An id the data
+   * does not have is kept for when it does.
    */
-  draw(geometries: ReadonlyMap<FeatureId, Geometry | null>): void {
-    for (const [id, geometry] of geometries) {
-      if (geometry === null) {
+  draw(drawings: ReadonlyMap<FeatureId, Drawing | null>): void {
+    for (const [id, drawing] of drawings) {
+      if (drawing === null) {
         if (!this.drawn.delete(id)) continue;
       } else {
-        this.drawn.set(id, geometry);
+        this.drawn.set(id, drawing);
       }
       this.drawnWaits.add(id);
     }
     this.flush();
   }
 
-  /** Call `listener` each time features of the data move, come or go, until the returned function is called. */
-  onMoves(listener: MoveListener): () => void {
-    const own: MoveListener = (moves) => listener(moves);
+  /**
+   * Call `listener` each time features of the data move, come or go, or
+   * change their value of one of `properties`, until the returned function
+   * is called.
+   */
+  onMoves(listener: MoveListener, properties: readonly string[] = []): () => void {
+    const own: Listening = { listener, properties: [...properties] };
     this.moveListeners.add(own);
     return () => {
       this.moveListeners.delete(own);
@@ -199,7 +214,7 @@ export class FeatureWriter {
     const to = indexOf(spec);
     const held = this.held;
     if (!to) {
-      // Data not by id went at once; nothing can be drawn elsewhere in it.
+      // Data not by id went at once; nothing can be drawn otherwise in it.
       this.drawnWaits.clear();
       return;
     }
@@ -239,7 +254,7 @@ export class FeatureWriter {
     this.send(() => source.updateData(diff));
   }
 
-  /** Give `source` all of the data of `spec`, its features drawn where they are drawn. */
+  /** Give `source` all of the data of `spec`, its features drawn as they are drawn. */
   private replace(source: any, spec: SourceSpec): void {
     this.dataWaits = false;
     this.drawnWaits.clear();
@@ -255,12 +270,12 @@ export class FeatureWriter {
     this.send(() => source.setData(data));
   }
 
-  /** The features of `index`, those drawn elsewhere at the geometry they are drawn at. */
+  /** The features of `index`, those drawn otherwise as they are drawn. */
   private drawnFeatures(index: ReadonlyMap<FeatureId, Feature>): Map<FeatureId, Feature> {
     const features = new Map(index);
-    for (const [id, geometry] of this.drawn) {
+    for (const [id, drawing] of this.drawn) {
       const feature = index.get(id);
-      if (feature) features.set(id, drawnAt(feature, geometry));
+      if (feature) features.set(id, drawnAt(feature, drawing));
     }
     return features;
   }
@@ -281,15 +296,23 @@ export class FeatureWriter {
     if (this.moveListeners.size === 0 || previous?.data === spec.data) return;
     if (previous && promoteIdOf(previous) !== promoteIdOf(spec)) return;
 
-    const from = previous ? indexOf(previous) : new Map<FeatureId, Feature>();
-    const to = indexOf(spec);
-    if (!from || !to) return;
-    const moves = featureMoves(from, to);
-    if (moves.length === 0) return;
+    // Data without ids of their own has no features by id.
+    const from = (previous && indexOf(previous)) || NO_FEATURES;
+    const to = indexOf(spec) ?? NO_FEATURES;
+    if (from.size === 0 && to.size === 0) return;
+    // The moves, once per set of properties watched.
+    const found = new Map<string, FeatureMove[]>();
 
     this.telling = true;
     try {
-      for (const listener of [...this.moveListeners]) {
+      for (const { listener, properties } of [...this.moveListeners]) {
+        const key = JSON.stringify(properties);
+        let moves = found.get(key);
+        if (!moves) {
+          moves = featureMoves(from, to, properties);
+          found.set(key, moves);
+        }
+        if (moves.length === 0) continue;
         try {
           listener(moves);
         } catch (error) {

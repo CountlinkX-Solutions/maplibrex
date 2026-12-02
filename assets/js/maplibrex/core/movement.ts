@@ -133,8 +133,14 @@ class Move {
   }
 }
 
-/** The movers moving now: those that reduced motion ends. */
-const moving = new Set<Mover>();
+/** What moves things: a Mover, or Movers. */
+interface Moving {
+  finish(): void;
+  stop(): void;
+}
+
+/** What moves now: what reduced motion ends. */
+const moving = new Set<Moving>();
 /** Whether the visitor asks for less motion, while `stopFollowingMotion` is set. */
 let reduced = false;
 let stopFollowingMotion: (() => void) | undefined;
@@ -152,7 +158,7 @@ function motionChanged(value: boolean): void {
   if (value) [...moving].forEach((mover) => mover.finish());
 }
 
-function startedMoving(mover: Mover): void {
+function startedMoving(mover: Moving): void {
   moving.add(mover);
   if (stopFollowingMotion) return;
   const stop = followReducedMotion(motionChanged);
@@ -161,7 +167,7 @@ function startedMoving(mover: Mover): void {
   else stop();
 }
 
-function stoppedMoving(mover: Mover): void {
+function stoppedMoving(mover: Moving): void {
   if (!moving.delete(mover) || moving.size > 0) return;
   const stop = stopFollowingMotion;
   stopFollowingMotion = undefined;
@@ -235,6 +241,110 @@ export class Mover {
 
   private end(): void {
     this.move = undefined;
+    this.stopFrames?.();
+    this.stopFrames = undefined;
+    stoppedMoving(this);
+  }
+}
+
+/** A move to make: what moves, where it is now, and where it goes. */
+export type MoveOf<K> = [key: K, from: Pose, to: Pose];
+
+/**
+ * Moves many things at once, each under its key, as these rules say (#138):
+ * with one callback on the frame loop for all of them, and one call to
+ * `draw` per frame, with the poses of those that moved. The work of a frame
+ * is in proportion to the things moving, and the caller can write all of
+ * them in one go, as the points of a GeoJSON layer go to their source in
+ * one difference. During a call to `draw`, a key whose move has ended
+ * there, at its destination or with a jump, is no longer `moving`.
+ */
+export class Movers<K> {
+  private readonly moves = new Map<K, Move>();
+  private stopFrames?: () => void;
+
+  constructor(private readonly draw: (poses: ReadonlyMap<K, Pose>) => void) {}
+
+  /** How many things are moving. */
+  get size(): number {
+    return this.moves.size;
+  }
+
+  /** Whether the thing of `key` is moving. */
+  moving(key: K): boolean {
+    return this.moves.has(key);
+  }
+
+  /** Where the move in progress of `key` has it at `now`, by the clock; undefined when it is not moving. */
+  pose(key: K, now = performance.now()): Pose | undefined {
+    return this.moves.get(key)?.at(now);
+  }
+
+  /** Where the move in progress of `key` ends; undefined when it is not moving. */
+  target(key: K): Pose | undefined {
+    return this.moves.get(key)?.to;
+  }
+
+  /**
+   * Move each thing of `moves` from `from`, where it is now, to `to`, in
+   * place of any move it has in progress: over `options.duration` from the
+   * next frame on, or, for a jump, drawn at `to` at once. The jumps of one
+   * call are drawn in one call to `draw`.
+   */
+  moveTo(moves: Iterable<MoveOf<K>>, options: MoveOptions): void {
+    const duration = options.duration ?? 0;
+    const maxDistance = options.maxDistance;
+    const jumpAll = duration <= 0 || motionReduced();
+    const start = performance.now();
+    const jumps = new Map<K, Pose>();
+    for (const [key, from, to] of moves) {
+      this.moves.delete(key);
+      if (jumpAll || (maxDistance != null && groundDistance(from.lngLat, to.lngLat) > maxDistance)) {
+        jumps.set(key, to);
+      } else {
+        this.moves.set(key, new Move(from, to, start, duration));
+      }
+    }
+    this.follow();
+    if (jumps.size > 0) this.draw(jumps);
+  }
+
+  /** End every move in progress at its destination, drawn at once in one call. */
+  finish(): void {
+    const ends = new Map<K, Pose>();
+    for (const [key, move] of this.moves) ends.set(key, move.to);
+    this.moves.clear();
+    this.follow();
+    if (ends.size > 0) this.draw(ends);
+  }
+
+  /** Stop the moves in progress of `keys`, or of all, leaving them where they were drawn last. */
+  stop(keys?: Iterable<K>): void {
+    if (keys) {
+      for (const key of keys) this.moves.delete(key);
+    } else {
+      this.moves.clear();
+    }
+    this.follow();
+  }
+
+  private step(now: number): void {
+    const poses = new Map<K, Pose>();
+    for (const [key, move] of this.moves) {
+      poses.set(key, move.at(now));
+      if (move.progress(now) >= 1) this.moves.delete(key);
+    }
+    this.follow();
+    this.draw(poses);
+  }
+
+  /** Ask for frames, and follow reduced motion, while anything moves; neither once nothing does. */
+  private follow(): void {
+    if (this.moves.size > 0) {
+      this.stopFrames ??= onEveryFrame((now) => this.step(now));
+      startedMoving(this);
+      return;
+    }
     this.stopFrames?.();
     this.stopFrames = undefined;
     stoppedMoving(this);

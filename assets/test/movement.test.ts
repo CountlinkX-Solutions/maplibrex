@@ -13,6 +13,9 @@
  * - Every move of the page runs on one `requestAnimationFrame` loop, and
  *   nothing runs while nothing moves. A frame draws where the clock says,
  *   so a tab hidden for a while is right again on its first frame.
+ * - Many things move as one group (`Movers`, #138): one callback on the
+ *   loop for all of them, and one call to draw a frame of all those that
+ *   move, so that the work of a frame is in proportion to those moving.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { onEveryFrame } from '../js/maplibrex/core/frame-loop';
@@ -21,6 +24,7 @@ import {
   interpolateAngle,
   interpolatePosition,
   Mover,
+  Movers,
   type Pose,
   stopAllMoves
 } from '../js/maplibrex/core/movement';
@@ -342,6 +346,215 @@ describe('Mover', () => {
       clock.frame(1000);
       expect(motion.listeners.size).toBe(0);
       m.moveTo(pose(1, 0), pose(2, 0), {});
+      expect(motion.listeners.size).toBe(0);
+    });
+  });
+});
+
+describe('Movers', () => {
+  let clock: FrameClock;
+  let motion: ReturnType<typeof stubReducedMotion>;
+  /** Each call to draw, as the keys and poses it drew, and which of them were still moving then. */
+  const calls: { poses: Map<string, Pose>; moving: string[] }[] = [];
+  let movers: Movers<string>;
+  const last = () => calls[calls.length - 1];
+
+  beforeEach(() => {
+    calls.length = 0;
+    clock = useFrameClock(0);
+    motion = stubReducedMotion(false);
+    movers = new Movers<string>((poses) =>
+      calls.push({ poses: new Map(poses), moving: [...poses.keys()].filter((key) => movers.moving(key)) })
+    );
+  });
+  afterEach(() => {
+    stopAllMoves();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('moves many things on one callback of the loop, drawing each frame of all of them in one call', () => {
+    movers.moveTo(
+      [
+        ['a', pose(0, 0, 350), pose(10, 0, 10)],
+        ['b', pose(0, 0), pose(0, 10)]
+      ],
+      { duration: 1000 }
+    );
+    expect(calls).toEqual([]);
+    expect(movers.size).toBe(2);
+    expect(clock.pending()).toBe(1);
+
+    clock.frame(250);
+    expect(calls).toHaveLength(1);
+    expect([...last().poses.keys()]).toEqual(['a', 'b']);
+    expect(last().poses.get('a')!.lngLat[0]).toBeCloseTo(2.5, 10);
+    expect(last().poses.get('a')!.rotation).toBeCloseTo(355, 10);
+    expect(mercatorY(last().poses.get('b')!.lngLat[1])).toBeCloseTo(mercatorY(10) / 4, 10);
+    expect(last().moving).toEqual(['a', 'b']);
+    expect(clock.requests()).toBe(2);
+  });
+
+  it('ends each move exactly at its destination, is no longer moving it in that call, and stops asking for frames once none moves', () => {
+    movers.moveTo([['a', pose(0, 0), pose(10, 0)]], { duration: 1000 });
+    movers.moveTo([['b', pose(0, 0), pose(0, 10)]], { duration: 2000 });
+
+    clock.frame(1000);
+    expect(last().poses.get('a')).toEqual(pose(10, 0));
+    expect(last().moving).toEqual(['b']);
+    expect(movers.target('a')).toBeUndefined();
+    expect(movers.size).toBe(1);
+
+    clock.frame(1500);
+    expect([...last().poses.keys()]).toEqual(['b']);
+
+    clock.frame(2000);
+    expect(last()).toEqual({ poses: new Map([['b', pose(0, 10)]]), moving: [] });
+    expect(movers.size).toBe(0);
+    expect(clock.pending()).toBe(0);
+  });
+
+  it('draws only those that move: the work of a frame is in proportion to them', () => {
+    movers.moveTo([['a', pose(0, 0), pose(10, 0)]], { duration: 1000 });
+    movers.moveTo([['b', pose(0, 0), pose(10, 0)]], { duration: 100 });
+    clock.frame(100);
+    clock.frame(200);
+
+    expect([...last().poses.keys()]).toEqual(['a']);
+  });
+
+  it('reports where a thing is by the clock, and where it is going, between frames too', () => {
+    movers.moveTo([['a', pose(0, 0, 0), pose(10, 0, 90)]], { duration: 1000 });
+    clock.wait(600);
+
+    expect(movers.pose('a')!.lngLat[0]).toBeCloseTo(6, 10);
+    expect(movers.pose('a')!.rotation).toBeCloseTo(54, 10);
+    expect(movers.target('a')).toEqual(pose(10, 0, 90));
+    expect(movers.moving('a')).toBe(true);
+    expect(movers.pose('b')).toBeUndefined();
+    expect(movers.moving('b')).toBe(false);
+  });
+
+  it('replaces the move in progress of a thing given again, and leaves the others alone', () => {
+    movers.moveTo(
+      [
+        ['a', pose(0, 0), pose(10, 0)],
+        ['b', pose(0, 0), pose(0, 10)]
+      ],
+      { duration: 1000 }
+    );
+    clock.frame(500);
+
+    movers.moveTo([['a', movers.pose('a')!, pose(5, 10)]], { duration: 1000 });
+    clock.frame(1000);
+    expect(last().poses.get('b')).toEqual(pose(0, 10));
+    expect(last().poses.get('a')!.lngLat[0]).toBeCloseTo(5, 10);
+    expect(last().moving).toEqual(['a']);
+    clock.frame(1500);
+    expect(last().poses.get('a')).toEqual(pose(5, 10));
+  });
+
+  it('draws the jumps of one call at once, in one call, none of them moving', () => {
+    movers.moveTo([['moving', pose(0, 0), pose(0, 1)]], { duration: 1000 });
+
+    movers.moveTo(
+      [
+        ['near', pose(0, 0), pose(0.5, 0)],
+        ['far', pose(0, 0), pose(2, 0, 90)],
+        ['moving', pose(0, 0.5), pose(0, 0.6)]
+      ],
+      { duration: 1000, maxDistance: DEGREE }
+    );
+    expect(calls).toEqual([{ poses: new Map([['far', pose(2, 0, 90)]]), moving: [] }]);
+    expect(movers.moving('near')).toBe(true);
+    expect(movers.moving('moving')).toBe(true);
+
+    movers.moveTo(
+      [
+        ['near', pose(0, 0), pose(1, 0)],
+        ['other', pose(0, 0), pose(3, 0)]
+      ],
+      {}
+    );
+    expect(last()).toEqual({ poses: new Map([['near', pose(1, 0)], ['other', pose(3, 0)]]), moving: [] });
+    expect(movers.size).toBe(1);
+  });
+
+  it('finish() draws every destination at once, in one call; stop() leaves them where they are', () => {
+    movers.moveTo(
+      [
+        ['a', pose(0, 0), pose(10, 0)],
+        ['b', pose(0, 0), pose(0, 10)],
+        ['c', pose(0, 0), pose(5, 5)]
+      ],
+      { duration: 1000 }
+    );
+    clock.frame(500);
+
+    movers.stop(['c']);
+    expect(movers.moving('c')).toBe(false);
+    movers.finish();
+    expect(last()).toEqual({ poses: new Map([['a', pose(10, 0)], ['b', pose(0, 10)]]), moving: [] });
+    expect(clock.pending()).toBe(0);
+
+    movers.moveTo([['a', pose(0, 0), pose(10, 0)]], { duration: 1000 });
+    const count = calls.length;
+    movers.stop();
+    clock.frame(600);
+    expect(calls).toHaveLength(count);
+    expect(movers.size).toBe(0);
+    expect(clock.pending()).toBe(0);
+  });
+
+  it('shares the one loop with every other move of the page', () => {
+    const drawn: Pose[] = [];
+    new Mover((p) => drawn.push(p)).moveTo(pose(0, 0), pose(1, 0), { duration: 1000 });
+    movers.moveTo([['a', pose(0, 0), pose(10, 0)]], { duration: 1000 });
+    expect(clock.pending()).toBe(1);
+
+    clock.frame(16);
+    expect(drawn).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(clock.pending()).toBe(1);
+  });
+
+  it('is stopped with every other move by stopAllMoves()', () => {
+    movers.moveTo([['a', pose(0, 0), pose(10, 0)]], { duration: 1000 });
+    stopAllMoves();
+
+    expect(movers.size).toBe(0);
+    expect(clock.pending()).toBe(0);
+  });
+
+  describe('under prefers-reduced-motion: reduce', () => {
+    it('jumps', () => {
+      motion.set(true);
+      movers.moveTo([['a', pose(0, 0), pose(1, 0)]], { duration: 1000 });
+
+      expect(calls).toEqual([{ poses: new Map([['a', pose(1, 0)]]), moving: [] }]);
+      expect(clock.pending()).toBe(0);
+    });
+
+    it('ends the moves in progress at their destinations, in one call, when the setting turns on', () => {
+      movers.moveTo(
+        [
+          ['a', pose(0, 0), pose(10, 0)],
+          ['b', pose(0, 0), pose(0, 10)]
+        ],
+        { duration: 1000 }
+      );
+      clock.frame(100);
+
+      motion.set(true);
+      expect(last()).toEqual({ poses: new Map([['a', pose(10, 0)], ['b', pose(0, 10)]]), moving: [] });
+      expect(clock.pending()).toBe(0);
+    });
+
+    it('is followed only while something moves', () => {
+      movers.moveTo([['a', pose(0, 0), pose(1, 0)]], { duration: 1000 });
+      expect(motion.listeners.size).toBe(1);
+
+      clock.frame(1000);
       expect(motion.listeners.size).toBe(0);
     });
   });

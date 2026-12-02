@@ -204,7 +204,7 @@ describe('layer:update_data', () => {
 
     push(m, { update: [vehicle('v1', 1.5)] });
 
-    expect(heard).toEqual([[{ id: 'v1', from: point(1), to: point(1.5) }]]);
+    expect(heard).toEqual([[{ id: 'v1', from: vehicle('v1', 1), to: vehicle('v1', 1.5) }]]);
   });
 
   it('changes nothing for an empty push, or one for another layer', () => {
