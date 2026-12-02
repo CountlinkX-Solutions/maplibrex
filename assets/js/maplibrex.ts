@@ -56,6 +56,11 @@ import {
   ZoomRangeHook,
   ImageHook
 } from './maplibrex/hooks';
+import { explainMissingHooks } from './maplibrex/core/missing-hooks';
+
+// A <.draw> whose hook, from maplibrex/draw, the application did not add
+// gets a message that says what to add (#121).
+explainMissingHooks();
 
 /**
  * Hooks object to be passed to LiveSocket
