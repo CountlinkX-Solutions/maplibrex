@@ -84,10 +84,12 @@ import { claimCursor, releaseCursor } from '../core/canvas-cursor';
 import { logger } from '../core/logger';
 import { followMap, type MapDetach } from '../core/map-manager';
 import { type ElementData, readData } from '../core/element-data';
+import { isEqual } from '../core/managed-item';
 import { push, type PushOutcome } from '../core/push';
 import { afterStyleChange, beforeStyleChanges } from '../core/style-change';
 import { isStyleReady } from '../core/style-ready';
-import { createModes, type DrawModeName, isDrawMode, STATIC_MODE } from '../draw/modes';
+import { createModes, type DrawModeName, isDrawMode, modesSetUp, STATIC_MODE } from '../draw/modes';
+import { type DrawStyles, modeStyles } from '../draw/styles';
 import { drawIds, normalizeFeature, sameShape } from '../draw/features';
 import { type Shape, shapeOf } from '../draw/shapes';
 import { loadTerraDraw, type TerraDrawModules } from '../utils/terra-draw-lazy-loader';
@@ -100,6 +102,8 @@ interface DrawConfig {
   mode: DrawModeName | null;
   /** The modes to set up, in their order. */
   modes: DrawModeName[];
+  /** The styles the component gives (draw/styles.ts). */
+  styles?: DrawStyles;
   events?: string[] | 'all';
 }
 
@@ -178,9 +182,26 @@ class Drawing {
       this.stop(false);
       this.failedOn = undefined;
       if (map) this.startWhenReady(map);
-    } else if (previous.mode !== config.mode && this.session?.started) {
-      this.setMode(this.session);
+      return;
     }
+    if (previous.mode !== config.mode && this.session?.started) this.setMode(this.session);
+    if (!isEqual(previous.styles ?? {}, config.styles ?? {}) && this.session?.started) this.restyle(this.session);
+  }
+
+  /** Give the running Terra Draw's modes the component's styles, on the drawing as it is. */
+  private restyle(session: Session): void {
+    for (const mode of modesSetUp(this.config.modes.filter(isDrawMode))) {
+      try {
+        session.draw?.updateModeOptions(mode, { styles: this.stylesOf(mode) } as never);
+      } catch (error) {
+        console.error(`[MaplibreX] <.draw id="${this.config.id}"> cannot style mode ${mode}:`, error);
+      }
+    }
+  }
+
+  /** The Terra Draw styles of `mode` for the component's styles. */
+  private stylesOf(mode: DrawModeName): Record<string, unknown> {
+    return modeStyles(mode, this.config.styles ?? {}, (id) => this.shapes.get(id as FeatureId)?.properties.mode === 'circle');
   }
 
   destroy(): void {
@@ -345,7 +366,7 @@ class Drawing {
 
       const draw = new terraDraw.TerraDraw({
         adapter: mapAdapter,
-        modes: createModes(terraDraw, config.modes.filter(isDrawMode)),
+        modes: createModes(terraDraw, config.modes.filter(isDrawMode), (mode) => this.stylesOf(mode)),
         idStrategy: drawIds
       });
       session.draw = draw;
