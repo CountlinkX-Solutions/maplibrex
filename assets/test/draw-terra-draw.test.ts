@@ -262,6 +262,61 @@ describe('<.draw> with Terra Draw (#121)', () => {
     });
   });
 
+  describe('an edit under way in the select mode when the mode changes (#161)', () => {
+    // A square from (100, 100) to (300, 300) on the canvas.
+    const square = {
+      type: 'Feature',
+      id: 7,
+      geometry: { type: 'Polygon', coordinates: [[[0.1, -0.1], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.1]]] },
+      properties: {}
+    };
+
+    const setMode = (mounted: MountedHook, mode: string) =>
+      mounted.update({ id: 'geo', mapId: 'map', mode, modes: ALL_MODES, events: 'all' });
+
+    // Each: where the drag starts, and the square's coordinates once the pointer is 30 pixels up from there.
+    it.each([
+      ['a corner', [100, 100], [[[0.1, -0.07], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.07]]]],
+      ['the midpoint of an edge, which adds a vertex', [200, 100], [[[0.1, -0.1], [0.2, -0.07], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.1]]]]
+    ])('the drag of %s, given up by Terra Draw, pushes draw:updated once, with the shape it keeps', async (_what, [x, y], coordinates) => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw({ mode: 'select', events: 'all' }, [square]);
+      click(map, 200, 200);
+
+      pointer(map, 'pointerdown', x, y);
+      for (const dy of [10, 20, 30]) pointer(map, 'pointermove', x, y - dy);
+      setMode(mounted, 'polygon');
+      pointer(map, 'pointerup', x, y - 30);
+      await settle();
+
+      expect(pushes(mounted)).toEqual([
+        ['draw:updated', { draw_id: 'geo', feature: expect.objectContaining({ id: 7, geometry: { type: 'Polygon', coordinates } }) }]
+      ]);
+      expect(drawn(map, 'polygon')['7'].geometry.coordinates).toEqual(coordinates);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it('pushes nothing when the shape is as it was: only selected, or a corner dragged back where it was', async () => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw({ mode: 'select', events: 'all' }, [square]);
+      click(map, 200, 200);
+      setMode(mounted, 'polygon');
+      setMode(mounted, 'select');
+      click(map, 200, 200);
+
+      // Terra Draw skips every fifth move of a drag: four moves, the last one back to the start.
+      pointer(map, 'pointerdown', 100, 100);
+      for (const dy of [10, 20, 10, 0]) pointer(map, 'pointermove', 100, 100 - dy);
+      setMode(mounted, 'polygon');
+      pointer(map, 'pointerup', 100, 100);
+      await settle();
+
+      expect(pushes(mounted)).toEqual([]);
+      expect(drawn(map, 'polygon')['7'].geometry).toEqual(square.geometry);
+      expect(error).not.toHaveBeenCalled();
+    });
+  });
+
   it('after a style change, Terra Draw takes the shapes back: a point drawn before can be selected and deleted', async () => {
     const map = mapForDrawing();
     const mounted = await mountDraw({ mode: 'point' });

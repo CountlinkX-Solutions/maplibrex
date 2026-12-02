@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   put it right again. The shape now follows `features` once the LiveView
   has answered its last edit. A shape deleted while an edit of it waited
   for its answer no longer comes back meanwhile.
+- In the select mode of `<.draw>`, a shape being dragged when `mode`
+  changes pushes `draw:updated` with the shape as the drag left it
+  ([#161]). Terra Draw ends the drag then and keeps the shape on the map,
+  moved corner or added vertex included, but nothing was pushed: the
+  LiveView and `features` kept the shape as it was, until the next edit of
+  it. A drag that left the shape as it was pushes nothing.
 
 ## [0.6.0] - 2026-12-02
 
@@ -2157,6 +2163,7 @@ First public release.
 [#155]: https://github.com/CountlinkX-Solutions/maplibrex/issues/155
 [#156]: https://github.com/CountlinkX-Solutions/maplibrex/issues/156
 [#157]: https://github.com/CountlinkX-Solutions/maplibrex/issues/157
+[#161]: https://github.com/CountlinkX-Solutions/maplibrex/issues/161
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...HEAD
 [0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0

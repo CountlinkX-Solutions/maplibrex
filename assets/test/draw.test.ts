@@ -543,6 +543,61 @@ describe('<.draw> events (#121)', () => {
     });
   });
 
+  describe('an edit under way when the mode changes (#161)', () => {
+    // Terra Draw gives the drag up, with no finish, and keeps the shape as the drag left it.
+    /** `drawnPolygon()` with its first corner dragged up. */
+    const moved = { type: 'Polygon', coordinates: [[[-3.71, 40.43], [-3.69, 40.41], [-3.69, 40.39], [-3.71, 40.43]]] };
+    /** `drawnPolygon()` with a vertex added at the midpoint of its first edge, and that vertex dragged up. */
+    const added = { type: 'Polygon', coordinates: [[[-3.71, 40.41], [-3.7, 40.41], [-3.69, 40.41], [-3.69, 40.39], [-3.71, 40.41]]] };
+    const dragged = { type: 'Polygon', coordinates: [[[-3.71, 40.41], [-3.7, 40.43], [-3.69, 40.41], [-3.69, 40.39], [-3.71, 40.41]]] };
+
+    /** The user lets go of the mouse button: the adapter gives the map's dragging back. */
+    const release = () => terraDraw().adapter.setDraggability(true);
+
+    it('pushes draw:updated once, with the shape as the drag of a corner left it', async () => {
+      registerMap();
+      const mounted = await mountDraw({ mode: 'select' });
+      terraDraw().finishDrawing(drawnPolygon());
+
+      terraDraw().drag(drawnPolygon().id, moved);
+      mounted.update(drawConfig({ mode: 'polygon' }));
+      release();
+
+      expect(pushes(mounted).slice(1)).toEqual([['draw:updated', { draw_id: 'geo', feature: polygonShape(undefined, moved) }]]);
+    });
+
+    it.each([
+      ['as the drag of the midpoint started', added, () => {}],
+      ['and dragged', dragged, () => terraDraw().drag(drawnPolygon().id, dragged)]
+    ])('pushes draw:updated once for a vertex added at the midpoint of an edge %s', async (_when, geometry, drag) => {
+      registerMap();
+      const mounted = await mountDraw({ mode: 'select' });
+      terraDraw().finishDrawing(drawnPolygon());
+
+      terraDraw().insertMidpoint(drawnPolygon().id, added, { dragging: true });
+      drag();
+      mounted.update(drawConfig({ mode: 'polygon' }));
+      release();
+
+      expect(pushes(mounted).slice(1)).toEqual([['draw:updated', { draw_id: 'geo', feature: polygonShape(undefined, geometry) }]]);
+    });
+
+    it('pushes nothing for a shape the drag left as it was, nor for a shape only selected', async () => {
+      registerMap();
+      const mounted = await mountDraw({ mode: 'select' });
+      terraDraw().finishDrawing(drawnPolygon());
+      mounted.update(drawConfig({ mode: 'polygon' }));
+      mounted.update(drawConfig({ mode: 'select' }));
+
+      terraDraw().drag(drawnPolygon().id, moved);
+      terraDraw().drag(drawnPolygon().id, drawnPolygon().geometry);
+      mounted.update(drawConfig({ mode: 'polygon' }));
+      release();
+
+      expect(pushes(mounted).map(([event]) => event)).toEqual(['draw:created']);
+    });
+  });
+
   it('pushes draw:deleted with the shape as it was last pushed, for a shape the user deletes', async () => {
     registerMap();
     const mounted = await mountDraw({ mode: 'select' });
@@ -863,7 +918,7 @@ describe('<.draw> features, the shapes the LiveView gives (#121)', () => {
     const mounted = await mountDraw({ mode: 'select' }, { features: [fence(42)], pushEvent: server.pushEvent });
 
     terraDraw().drag(42, square(1));
-    giveFeatures(mounted, [fence(42, 7)]);
+    giveFeatures(mounted, [fence(42, 7)], { mode: 'select' });
     expect(held()['42'].geometry).toEqual(square(1));
 
     terraDraw().finishEdit(42, square(2), 'dragFeature');
@@ -873,6 +928,47 @@ describe('<.draw> features, the shapes the LiveView gives (#121)', () => {
     await server.answer(() => giveFeatures(mounted, [fence(42, 2)]));
     expect(held()['42']).toEqual(fence(42, 2));
     expect(terraDraw().removed).toEqual([]);
+  });
+
+  describe('being dragged when the mode changes (#161)', () => {
+    it('is pushed then, and follows features once the LiveView has answered: back to its version when it did not take the edit', async () => {
+      registerMap();
+      const server = liveView();
+      const mounted = await mountDraw({ mode: 'select' }, { features: [fence(42)], pushEvent: server.pushEvent });
+
+      terraDraw().drag(42, square(1));
+      mounted.update(drawConfig({ mode: 'polygon' }));
+      expect(server.pushes).toEqual([['draw:updated', { draw_id: 'geo', feature: fence(42, 1) }]]);
+      expect(held()['42'].geometry).toEqual(square(1));
+
+      await server.answer();
+      expect(held()['42']).toEqual(fence(42));
+    });
+
+    it('goes back at once without draw:updated in events', async () => {
+      registerMap();
+      const mounted = await mountDraw({ mode: 'select', events: ['draw:deleted'] }, { features: [fence(42)] });
+
+      terraDraw().drag(42, square(1));
+      mounted.update(drawConfig({ mode: 'polygon', events: ['draw:deleted'] }));
+
+      expect(held()['42']).toEqual(fence(42));
+      expect(mounted.hook.pushEvent).not.toHaveBeenCalled();
+    });
+
+    it('left as it was, is not pushed, and follows features again at once: a change to them during the drag shows', async () => {
+      registerMap();
+      const server = liveView();
+      const mounted = await mountDraw({ mode: 'select' }, { features: [fence(42)], pushEvent: server.pushEvent });
+
+      terraDraw().drag(42, square(1));
+      giveFeatures(mounted, [fence(42, 7)], { mode: 'select' });
+      terraDraw().drag(42, square(0));
+      mounted.update(drawConfig({ mode: 'polygon' }));
+
+      expect(server.pushes).toEqual([]);
+      expect(held()['42']).toEqual(fence(42, 7));
+    });
   });
 
   describe('edited again before the LiveView has answered (#157)', () => {

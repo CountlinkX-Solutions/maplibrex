@@ -52,20 +52,23 @@
  * re-render that names it is reconciled (`created`, #131).
  *
  * Edits in progress. A shape the user is dragging is not reconciled until
- * the drag ends, so it never jumps under the pointer. Its edit is then
- * pushed, and, for a shape of `features`, the shape is reconciled once the
- * LiveView has answered the push (LiveView 1.1 and later say when), against
- * `features` as they are then: the shape stays as the user left it if the
- * LiveView took the edit into `features`, and goes back to the LiveView's
- * version if not. A deletion the same way: the shape comes back unless the
- * LiveView took it out of `features`. A shape edited again, or deleted,
- * before the LiveView has answered is reconciled once, after the answer to
- * its last push (#157). Without the event in `events`, that is at once:
- * such a shape cannot be changed by the user.
+ * the drag ends, so it never jumps under the pointer. A change of `mode`
+ * ends it too: Terra Draw gives the drag up, and keeps the shape as it was
+ * left (`endEdits`, #161). Its edit is then pushed, and, for a shape of
+ * `features`, the shape is reconciled once the LiveView has answered the
+ * push (LiveView 1.1 and later say when), against `features` as they are
+ * then: the shape stays as the user left it if the LiveView took the edit
+ * into `features`, and goes back to the LiveView's version if not. A
+ * deletion the same way: the shape comes back unless the LiveView took it
+ * out of `features`. A shape edited again, or deleted, before the LiveView
+ * has answered is reconciled once, after the answer to its last push
+ * (#157). Without the event in `events`, that is at once: such a shape
+ * cannot be changed by the user.
  *
  * Events. A shape the user finishes is pushed as `draw:created`; an edit in
  * the select mode, once it ends (the drag of a shape or a vertex is
- * released, a vertex is deleted, or added at the midpoint of an edge), as
+ * released, a vertex is deleted, or added at the midpoint of an edge, or
+ * `mode` changes during the edit, which pushes only a shape it changed), as
  * `draw:updated`, with the shape as it is then; a shape the user deletes, as
  * `draw:deleted`, with the shape as it was last pushed. Each payload is
  * `{draw_id, feature}`. The drag of a midpoint adds a vertex and moves it,
@@ -500,14 +503,40 @@ class Drawing {
 
   private setMode(session: Session): void {
     const { mode, modes } = this.config;
-    // Terra Draw gives up a drag when its mode changes: no edit is in progress then.
-    this.editing.clear();
-    session.inserted.clear();
     try {
       session.draw?.setMode(mode && modes.includes(mode) ? mode : STATIC_MODE);
     } catch (error) {
       console.error(`[MaplibreX] <.draw id="${this.config.id}"> cannot draw in mode ${JSON.stringify(mode)}:`, error);
+      return;
     }
+    this.endEdits(session);
+  }
+
+  /**
+   * Terra Draw gives up an edit under way when its mode changes: the drag
+   * ends with no `finish`, and the shape stays as the drag left it, with the
+   * vertex added at the midpoint of an edge, if any (#161). Each shape being
+   * edited is pushed then, as an edit that ends, unless it is still the shape
+   * last pushed or reconciled; that one follows `features` again, which it
+   * was kept from while it was edited. Read once the mode has changed: the
+   * select mode, as it stops, only deselects the shape and takes its handles
+   * off, so the shape is the one the drag left, and a shape the LiveView puts
+   * back is put back in the new mode.
+   */
+  private endEdits(session: Session): void {
+    const ids = new Set([...this.editing, ...session.inserted]);
+    this.editing.clear();
+    session.inserted.clear();
+
+    const unchanged: FeatureId[] = [];
+    for (const id of ids) {
+      const held = this.shapes.get(id);
+      const feature = session.draw?.getSnapshotFeature(id);
+      if (!held || !feature) continue;
+      if (sameShape(shapeOf(feature), held)) unchanged.push(id);
+      else this.pushShape(session, id, false);
+    }
+    this.reconcile(unchanged);
   }
 
   /**
