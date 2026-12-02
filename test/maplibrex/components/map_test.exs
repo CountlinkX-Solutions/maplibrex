@@ -245,6 +245,55 @@ defmodule MaplibreX.Components.MapTest do
     end
   end
 
+  describe "map/1 follow (#139)" do
+    test "a map without follow, or with nil or false, renders exactly as before" do
+      assigns = %{}
+
+      plain = rendered_to_string(~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} />")
+
+      refute Map.has_key?(config_of(plain), "follow")
+
+      for follow <- [nil, false] do
+        assigns = %{follow: follow}
+
+        assert rendered_to_string(
+                 ~H"<.map id='m' center={[-9.14, 38.72]} zoom={11} follow={@follow} />"
+               ) == plain
+      end
+    end
+
+    test "the id of the marker to follow is sent as given" do
+      assigns = %{followed: 7}
+
+      html = rendered_to_string(~H|<.map id='m' follow={@followed && "vehicle-#{@followed}"} />|)
+
+      assert config_of(html)["follow"] == "vehicle-7"
+    end
+
+    test "map:follow_ended is one of the events the map pushes" do
+      assigns = %{}
+
+      html = rendered_to_string(~H|<.map id='m' follow="truck" events={["map:follow_ended"]} />|)
+
+      assert config_of(html)["events"] == ["map:follow_ended"]
+      assert "map:follow_ended" in MaplibreX.Components.Map.__events__()
+    end
+
+    test "other values raise, naming the map" do
+      for follow <- [true, 7, :truck, ["truck"], ""] do
+        assigns = %{follow: follow}
+
+        message =
+          ~s|<.map id="m">: follow must be the id of a marker on the map, a non-empty string, | <>
+            ~s|or nil or false, got: #{inspect(follow)}|
+
+        assert_raise ArgumentError, message, fn ->
+          rendered_to_string(~H"<.map id='m' follow={@follow} />")
+        end
+      end
+    end
+  end
+
   describe "map/1 projection (#68)" do
     @interpolated %{
       "type" => ["interpolate", ["linear"], ["zoom"], 10, "vertical-perspective", 12, "mercator"]

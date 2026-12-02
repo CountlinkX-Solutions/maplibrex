@@ -74,6 +74,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `transition_heading` that is not a non-empty string, or a
   `transition_max_distance` that is not a positive number, raises an
   `ArgumentError` when the component renders.
+- `follow` on `<.map>`: the id of a marker on the map, which the camera
+  keeps at the centre as it moves, until the user takes the map back
+  ([#139]). With a marker that has `transition`, the camera moves with it
+  on every frame, so the map travels with the vehicle instead of jumping
+  from one report to the next. The zoom, bearing and pitch stay as they
+  are, and the user zooming (the wheel, a pinch, a double-click, the zoom
+  keys and buttons), rotating or tilting the map keeps following, with the
+  marker at the centre while they do. The user dragging the map, panning
+  it with the arrow keys, a box zoom or the geolocate control ends
+  following, and so do a new `center` or `bounds` and a camera command
+  with a centre or bounds; the map then pushes `map:follow_ended`, with
+  the marker's id and a `"reason"`, `"user"` or `"command"`, so that the
+  LiveView can clear its `follow`. When following starts, the camera glides
+  onto the marker over half a second, or jumps when the marker is off
+  screen or the map has not loaded yet; under `prefers-reduced-motion:
+  reduce` it jumps, with the marker. A marker not on the map yet is
+  followed when it comes; while it is away, or dragged by the user, the
+  camera stays where it is. A new `follow` follows that marker, and `nil`
+  stops following; neither pushes the event. Without `follow`, as in
+  0.5.0. A `follow` that is not a non-empty string, `nil` or `false`
+  raises an `ArgumentError` when the component renders.
 
 ### Changed
 
@@ -2050,6 +2071,7 @@ First public release.
 [#136]: https://github.com/CountlinkX-Solutions/maplibrex/issues/136
 [#137]: https://github.com/CountlinkX-Solutions/maplibrex/issues/137
 [#138]: https://github.com/CountlinkX-Solutions/maplibrex/issues/138
+[#139]: https://github.com/CountlinkX-Solutions/maplibrex/issues/139
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1

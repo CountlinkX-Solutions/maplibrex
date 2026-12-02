@@ -327,6 +327,73 @@ defmodule MaplibreX.Components.Map do
   else. A map removed before its curtain is gone leaves no timer or listener
   behind. The curtain pushes no event of its own: `map:loaded` and the
   others are pushed when they would be without it.
+
+  ## Following a marker
+
+  A map given `follow`, the id of a `<.marker>` on it, keeps that marker at
+  its centre as it moves, until the user takes the map back. With a marker
+  that has `transition` (see "Moving over a time" in
+  `MaplibreX.Components.Marker`), the camera moves with it on every frame,
+  so that the map travels with the vehicle instead of jumping from one
+  report to the next:
+
+      <.map id="map" follow={@followed && "vehicle-\#{@followed}"} events={["map:follow_ended"]}>
+        <.marker
+          :for={v <- @vehicles}
+          id={"vehicle-\#{v.id}"}
+          map_id="map"
+          lng_lat={v.lng_lat}
+          transition={5_000}
+        />
+      </.map>
+
+      def handle_event("map:follow_ended", _params, socket) do
+        {:noreply, assign(socket, :followed, nil)}
+      end
+
+  * When following starts, the camera glides onto the marker over half a
+    second, or jumps to it when the marker is off screen or the map has not
+    loaded yet. The zoom, bearing and pitch stay as they are.
+  * The user zooming (the mouse wheel, a pinch, a double-click, the zoom
+    keys or buttons), rotating or tilting the map keeps following: the
+    marker stays at the centre while they do, so a zoom is about the marker.
+  * The user dragging the map, with the mouse or one finger, panning it with
+    the arrow keys, zooming to a box (shift and drag), or the geolocate
+    control moving it takes the map back: following ends, and the map
+    pushes `map:follow_ended` with
+    `%{"mapId" => id, "markerId" => marker_id, "reason" => "user"}`.
+  * The LiveView moving the centre ends following too, with
+    `"reason" => "command"`: a new `center` or `bounds`, or a camera command
+    with a centre or bounds: `fly_to/4` or `jump_to/4` with a `center`,
+    `fit_bounds/3`, or the same pushed from the server. A new `zoom`,
+    `bearing` or `pitch`, and the commands that only zoom or turn the map,
+    keep following. A new `follow` in the same render as a new `center`
+    wins: the map then follows the marker.
+  * Once following has ended, the map follows again only when `follow`
+    changes. Render `nil` when `map:follow_ended` arrives, as above, and the
+    marker's id again to follow it. A map that does not ask for
+    `map:follow_ended` is not told, and rendering the same `follow` again
+    then does nothing.
+  * A new `follow` moves the camera to that marker, and `nil` stops
+    following where the camera is. Neither pushes `map:follow_ended`.
+  * A marker that is not on the map yet is followed as soon as it is. A
+    marker that leaves the map (removed, or given another `map_id`) leaves
+    the camera where it is, and is followed again if a marker with that id
+    comes back. While the user drags the followed marker itself, the camera
+    stays still, and centres the marker where it is dropped.
+  * For visitors who ask for less motion (`prefers-reduced-motion: reduce`),
+    markers jump, and the camera jumps with them.
+  * With `fly`, the opening flight gives way to following, as it does to a
+    camera command.
+  * While the camera follows a marker that keeps moving, the map pushes
+    `map:moved` when the camera stops, as after any move.
+
+  While it follows a marker, the map keeps the centre of every camera
+  change on it through MapLibre's camera update function
+  (`transformCameraUpdate`). One your own JavaScript set on the map is
+  kept: it runs first, and is the map's again when following stops. A
+  camera move your own JavaScript makes keeps the marker at the centre too:
+  render `follow={nil}` to move the map elsewhere.
   """
 
   use Phoenix.Component
@@ -337,7 +404,7 @@ defmodule MaplibreX.Components.Map do
   @type bounds :: {center(), center()} | list(center())
 
   # The events this component can push; `events` takes these names (#45).
-  @events ~w(map:moved map:clicked map:loaded map:zoom_changed map:error)
+  @events ~w(map:moved map:clicked map:loaded map:zoom_changed map:error map:follow_ended)
 
   @doc false
   def __events__, do: @events
@@ -423,6 +490,13 @@ defmodule MaplibreX.Components.Map do
     `"Loading map"` unless given); see "Loading curtain" in the module
     documentation. Off by default. Read when the map mounts only: a change
     after mount does nothing
+  * `follow` - The id of a `<.marker>` on this map, which the camera keeps
+    at the centre as it moves, until the user drags the map. `nil` or
+    `false`, the default, follows nothing, so `@followed && "vehicle-1"`
+    can be given as it is. A new value after mount follows that marker
+    instead, or stops following. Any other value than a non-empty string
+    raises an `ArgumentError`. See "Following a marker" in the module
+    documentation
   * `debug` - Log MaplibreX's lifecycle messages (`[MaplibreX] ...`) in the
     browser console. Defaults to `false`. Debug output is for the whole
     page, every map and component on it: it is on while any map on the
@@ -447,6 +521,11 @@ defmodule MaplibreX.Components.Map do
   * `map:loaded` - Fired when the map finishes loading
   * `map:zoom_changed` - Fired when zoom level changes
   * `map:error` - Fired when an error occurs
+  * `map:follow_ended` - Fired when following the marker `follow` names
+    ends while `follow` still names it: the user took the map
+    (`"reason" => "user"`), or a camera command moved its centre
+    (`"reason" => "command"`). See "Following a marker" in the module
+    documentation
 
   ## Slots
 
@@ -485,6 +564,11 @@ defmodule MaplibreX.Components.Map do
   attr :curtain, :any,
     default: nil,
     doc: "`true`, or a map of `:timeout` and `:label`; read at mount only"
+
+  attr :follow, :any,
+    default: nil,
+    doc:
+      "the id of a marker on the map, which the camera keeps at the centre; `nil` or `false` for none"
 
   attr :debug, :boolean,
     default: false,
@@ -532,6 +616,7 @@ defmodule MaplibreX.Components.Map do
       |> maybe_put(:fly, fly_config(assigns.fly, assigns.id))
       |> maybe_put(:projection, projection_config(assigns.projection, assigns.id))
       |> maybe_put(:curtain, curtain && Map.take(curtain, [:timeout]))
+      |> maybe_put(:follow, follow!(assigns))
       # Only when asked for: MapHook reads a missing key as no debug output (#21).
       |> maybe_put(:debug, if(assigns.debug, do: true))
 
@@ -725,6 +810,18 @@ defmodule MaplibreX.Components.Map do
   # The configured default under `key`, only when the attribute is not given.
   defp put_default(config, key, nil, default), do: maybe_put(config, key, default.())
   defp put_default(config, _key, _given, _default), do: config
+
+  # `follow` (#139): the id of the marker the camera follows, a non-empty
+  # string; nil or false for none, so that `@followed && "vehicle-..."` can
+  # be given as it is. `attr` checks the type of a literal only.
+  defp follow!(%{follow: follow}) when follow in [nil, false], do: nil
+  defp follow!(%{follow: id}) when is_binary(id) and id != "", do: id
+
+  defp follow!(assigns) do
+    raise ArgumentError,
+          ~s(<.map id="#{assigns.id}">: follow must be the id of a marker on the map, a non-empty string, ) <>
+            "or nil or false, got: #{inspect(assigns.follow)}"
+  end
 
   # `projection` as MapHook takes it (#68): nil for none, which leaves the
   # projection to the style; a name as a string; a map as given, MapLibre's
