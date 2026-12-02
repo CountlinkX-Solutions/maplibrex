@@ -66,8 +66,9 @@ jobs:
       fail-fast: false
       matrix:
         # MaplibreX declares maplibre-gl as a peer dependency across both
-        # majors, so both have to type-check, the deck.gl code included:
-        # @deck.gl/maplibre supports both.
+        # majors, so both have to type-check, the deck.gl and Terra Draw code
+        # included: @deck.gl/maplibre and terra-draw-maplibre-gl-adapter
+        # support both.
         maplibre: ['5', '6']
     steps:
       - uses: actions/checkout@v4
@@ -94,17 +95,17 @@ jobs:
         run: npm install --no-save maplibre-gl@${{ matrix.maplibre }}
         working-directory: assets
 
-      # The type check covers the deck.gl code only with the deck.gl packages
-      # installed (they are devDependencies), and the major under test only if
-      # the pin took. Show what is installed, and fail on a missing package or
-      # another maplibre-gl major.
+      # The type check covers the deck.gl and Terra Draw code only with their
+      # packages installed (they are devDependencies), and the major under
+      # test only if the pin took. Show what is installed, and fail on a
+      # missing package or another maplibre-gl major.
       - name: Check the packages under type check
         run: |
           node -e '
             const { readFileSync } = require("node:fs");
             const major = process.argv[1];
             const version = (name) => JSON.parse(readFileSync(`node_modules/${name}/package.json`, "utf8")).version;
-            for (const name of ["maplibre-gl", "@deck.gl/core", "@deck.gl/layers", "@deck.gl/aggregation-layers", "@deck.gl/maplibre"]) {
+            for (const name of ["maplibre-gl", "@deck.gl/core", "@deck.gl/layers", "@deck.gl/aggregation-layers", "@deck.gl/maplibre", "terra-draw", "terra-draw-maplibre-gl-adapter"]) {
               console.log(`${name} ${version(name)}`);
             }
             if (!version("maplibre-gl").startsWith(`${major}.`)) {
@@ -155,6 +156,11 @@ jobs:
           fi
           grep -q 'from"maplibre-gl"' "$bundle" \
             || { echo "::error::maplibre-gl is not an external import."; exit 1; }
+          # Terra Draw is imported when a <.draw> mounts: by name, never inlined.
+          for package in terra-draw terra-draw-maplibre-gl-adapter; do
+            grep -q "import(\"$package\")" "$bundle" \
+              || { echo "::error::$package is not an external import."; exit 1; }
+          done
 
       # maplibrex/map-manager loads where maplibre-gl cannot, such as a Node
       # test (#115): it must import nothing, maplibre-gl least of all.

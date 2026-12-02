@@ -32,7 +32,7 @@ end
 - **Declarative** — components and assigns, not imperative JS glue.
 - **Reactive** — the map follows your assigns; the events you ask for flow back
   into `handle_event/3`.
-- **Small** — the published bundle is about 112 KB (34 KB gzipped). MapLibre GL is a
+- **Small** — the published bundle is about 118 KB (36 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
 - **Complete** — 34 components covering layers, sources, your own icons for
   symbol layers, controls, 3D terrain and sky, deck.gl, custom WebGL layers and
@@ -129,7 +129,7 @@ in its `phx-hook` attribute:
 
 `AttributionControlHook`, `BackgroundLayerHook`, `CircleLayerHook`,
 `ControlButtonHook`, `ControlGroupHook`, `ControlHook`, `CustomLayerHook`,
-`DeckGlLayerHook`, `FillExtrusionLayerHook`, `FillLayerHook`,
+`DeckGlLayerHook`, `DrawHook`, `FillExtrusionLayerHook`, `FillLayerHook`,
 `FlowLayerHook`, `FullscreenControlHook`, `GeoJSONLayerHook`,
 `GeolocateControlHook`, `HeatmapLayerHook`, `HillshadeLayerHook`,
 `ImageHook`, `ImageSourceHook`, `LineLayerHook`, `MapHook`, `MarkerHook`,

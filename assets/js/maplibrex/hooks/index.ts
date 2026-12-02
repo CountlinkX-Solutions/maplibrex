@@ -31,6 +31,7 @@ export { TerrainHook } from './terrain-hook';
 export { TerrainControlHook } from './terrain-control-hook';
 export { SkyHook } from './sky-hook';
 export { DeckGlLayerHook } from './deckgl-layer-hook';
+export { DrawHook } from './draw-hook';
 export { CustomLayerHook } from './custom-layer-hook';
 export { FlowLayerHook } from './flow-layer-hook';
 export { ControlHook } from './control-hook';
