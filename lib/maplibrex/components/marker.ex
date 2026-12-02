@@ -151,6 +151,55 @@ defmodule MaplibreX.Components.Marker do
   The ring comes and goes with `v.alert`, and the marker stays as it is.
   With Tailwind, `motion-safe:animate-ping` on the ring animates it only
   for visitors who have not asked for less motion.
+
+  ## Moving over a time
+
+  A marker given `transition` moves to a new `lng_lat` over that many
+  milliseconds instead of jumping there, and turns to a new `rotation` the
+  short way (from 350° to 10° it turns through 0°) over the same time. For
+  a live fleet whose vehicles report their position every few seconds,
+  make `transition` the reporting interval: each marker reaches a report as
+  the next one arrives, so it keeps moving, one report behind its vehicle.
+
+      <.marker
+        :for={v <- @vehicles}
+        id={"vehicle-\#{v.id}"}
+        map_id="my-map"
+        lng_lat={v.lng_lat}
+        rotation={v.heading}
+        transition={5_000}
+        transition_max_distance={2_000}
+      >
+        <img src="/images/truck.svg" alt={v.name} width="32" height="32" />
+      </.marker>
+
+  * The path is a straight line on the map between two reports, at a
+    steady speed, the short way round across the antimeridian: the browser
+    knows only the positions it is given, so a vehicle that turns a corner
+    between two reports cuts it. Following the road is map matching, which
+    is the server's work: send the matched positions.
+  * A position that arrives during a move starts a new move from where the
+    marker is then: no jump, and no waiting for the move in progress.
+  * A move longer than `transition_max_distance` metres on the ground is a
+    jump, so that a vehicle that reappears far away, after a tunnel or a
+    lost signal, does not fly across the map. Without it, every move is
+    animated.
+  * For visitors who ask their system for less motion
+    (`prefers-reduced-motion: reduce`), markers jump, as without
+    `transition`. A change to that setting applies while the page is open:
+    turning it on ends the moves in progress at their positions.
+  * The first position of a marker, and its position on a map rendered
+    again with the same id, are set at once. A map style change does not
+    interrupt a move.
+  * The marker is not rebuilt to move: its popup moves with it, and a
+    marker with content moves as the pin does.
+  * A drag by the user stops a move. A `lng_lat` that arrives during the
+    drag is not applied, as without `transition`; the next one moves the
+    marker from where it was dropped.
+  * The moves run on the browser's animation frames, one loop for all the
+    markers of the page, and nothing runs while no marker moves. A hidden
+    tab draws no frames; once it is shown again, each marker is where the
+    time elapsed puts it.
   """
 
   use Phoenix.Component
@@ -179,7 +228,18 @@ defmodule MaplibreX.Components.Marker do
     `"#3FB1CE"`. A marker with a slot ignores it
   * `scale` - Scale of the default pin. Defaults to `1`. A marker with a
     slot ignores it
-  * `rotation` - Marker rotation in degrees. Defaults to `0`
+  * `rotation` - Marker rotation in degrees, clockwise. Defaults to `0`.
+    With `transition`, a new rotation turns the short way over that time
+  * `transition` - How long the marker takes to move to a new `lng_lat`,
+    in milliseconds: instead of jumping, it goes from where it is drawn to
+    the new position in a straight line, and turns to a new `rotation`
+    the short way, over that time (see Moving over a time in the module
+    docs). `nil` (the default) or `0` jumps, as before. Anything but a
+    non-negative integer raises an `ArgumentError`
+  * `transition_max_distance` - The longest move, in metres on the ground:
+    a marker sent further than this jumps there, so that a vehicle that
+    reappears far away does not fly across the map. `nil` (the default)
+    for no limit. Anything but a positive number raises an `ArgumentError`
   * `draggable` - Whether the marker can be dragged. Defaults to `false`
   * `anchor` - Marker anchor point. One of: `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, etc.
   * `offset` - Pixel offset as `[x, y]`
@@ -229,10 +289,13 @@ defmodule MaplibreX.Components.Marker do
   marker without a slot, rebuilds the marker in place (position, popup,
   content and drag state are kept), and `draggable`, `offset`, `rotation`,
   `pitch_alignment` and `rotation_alignment` update live. The slot's
-  content follows its assigns without a rebuild.
+  content follows its assigns without a rebuild. A new `lng_lat` or
+  `rotation` applies at once, or over `transition`; a rebuild during a
+  move goes on with it, from where the marker was.
   While the user drags the marker, a rebuild waits until the drag ends and a
   new `lng_lat` is not applied: the drop position arrives with
-  `marker:drag_end`.
+  `marker:drag_end`. A drag stops a move in progress, and the marker turns
+  at once to its `rotation`.
 
   The popup follows `popup_text` and `popup_html` too: giving one after mount
   adds the popup, a new value replaces its content (an open popup stays open,
@@ -266,6 +329,14 @@ defmodule MaplibreX.Components.Marker do
     default: nil,
     doc:
       "the offset of the popup's tip from the marker's position: a number, [x, y], or a map of anchor to [x, y]"
+
+  attr :transition, :integer,
+    default: nil,
+    doc: "how long a move to a new lng_lat or rotation takes, in milliseconds; nil or 0 jumps"
+
+  attr :transition_max_distance, :any,
+    default: nil,
+    doc: "the longest move, in metres on the ground: a longer one jumps; nil for no limit"
 
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
@@ -303,6 +374,8 @@ defmodule MaplibreX.Components.Marker do
       |> maybe_put(:anchor, assigns.anchor)
       |> maybe_put(:offset, assigns.offset)
       |> maybe_put(:popup, popup_config)
+      |> maybe_put(:transition, transition!(assigns))
+      |> maybe_put(:transitionMaxDistance, transition_max_distance!(assigns))
 
     assigns =
       assigns
@@ -365,6 +438,32 @@ defmodule MaplibreX.Components.Marker do
           ~s(<.marker id="#{assigns[:id]}">: popup_offset must be a number, a point [x, y], ) <>
             "or a map of anchor (#{Enum.join(@popup_anchors, ", ")}) to [x, y], " <>
             "got: #{inspect(assigns.popup_offset)}"
+  end
+
+  # `transition` (#136): how long a move takes, in milliseconds, a
+  # non-negative integer; nil for none. `attr` checks the type of a literal
+  # only.
+  defp transition!(%{transition: nil}), do: nil
+  defp transition!(%{transition: ms}) when is_integer(ms) and ms >= 0, do: ms
+
+  defp transition!(assigns) do
+    raise ArgumentError,
+          ~s(<.marker id="#{assigns[:id]}">: transition must be a non-negative integer of milliseconds, ) <>
+            "or nil, got: #{inspect(assigns.transition)}"
+  end
+
+  # `transition_max_distance` (#136): the longest move, in metres on the
+  # ground, a positive number; nil for no limit.
+  defp transition_max_distance!(%{transition_max_distance: nil}), do: nil
+
+  defp transition_max_distance!(%{transition_max_distance: metres})
+       when is_number(metres) and metres > 0,
+       do: metres
+
+  defp transition_max_distance!(assigns) do
+    raise ArgumentError,
+          ~s(<.marker id="#{assigns[:id]}">: transition_max_distance must be a positive number of metres, ) <>
+            "or nil, got: #{inspect(assigns.transition_max_distance)}"
   end
 
   # The marker's popup, with `content` as its `text` or `html`.

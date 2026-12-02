@@ -2773,6 +2773,31 @@ describe('Marker popups', () => {
     expect(second.isOpen()).toBe(false);
     expect(marker.getPopup()).toBeUndefined();
   });
+
+  it('move with their marker, as `Marker.setLngLat` moves them in maplibre-gl 6.5.0 (#136)', () => {
+    const marker = new Marker().setLngLat([1, 2]);
+    const popup = new Popup();
+    marker.setPopup(popup);
+
+    marker.setLngLat([3, 4]);
+
+    expect(popup.getLngLat()?.toArray()).toEqual([3, 4]);
+  });
+});
+
+describe('Marker rotation, as maplibre-gl 6.5.0 keeps it (#136)', () => {
+  afterEach(resetEnvironment);
+
+  it('is the `rotation` option, or 0, and what setRotation gives, fractions included', () => {
+    expect(new Marker().getRotation()).toBe(0);
+    const marker = new Marker({ rotation: 15 });
+    expect(marker.getRotation()).toBe(15);
+
+    marker.setRotation(352.5);
+    expect(marker.getRotation()).toBe(352.5);
+    marker.setRotation(undefined);
+    expect(marker.getRotation()).toBe(0);
+  });
 });
 
 describe('Marker DOM, as maplibre-gl 6.5.0 builds it (#122)', () => {

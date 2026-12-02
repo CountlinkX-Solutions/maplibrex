@@ -2275,15 +2275,21 @@ export class Marker extends Emitter {
   map?: FakeMap;
   private dragState: 'inactive' | 'pending' | 'active' = 'inactive';
 
+  /** Degrees, as MapLibre keeps it: `rotation || 0`, fractions included. */
+  rotation: number;
+
   constructor(public options: Record<string, any> = {}) {
     super();
     this.draggable = !!options.draggable;
+    this.rotation = options.rotation || 0;
     this.element = options.element ?? document.createElement('div');
     Marker.instances.push(this);
   }
 
+  /** As in MapLibre, the marker's popup moves with it (`Marker.setLngLat`, maplibre-gl 5 and 6). */
   setLngLat = vi.fn((lngLat: [number, number]) => {
     this.lngLat = lngLat;
+    this.popup?.setLngLat(lngLat);
     return this;
   });
   getLngLat = () => ({ lng: this.lngLat[0], lat: this.lngLat[1], toArray: () => [...this.lngLat] });
@@ -2357,7 +2363,11 @@ export class Marker extends Emitter {
     }
     return this;
   });
-  setRotation = vi.fn(() => this);
+  setRotation = vi.fn((rotation?: number) => {
+    this.rotation = rotation || 0;
+    return this;
+  });
+  getRotation = () => this.rotation;
   setDraggable = vi.fn((draggable: boolean) => {
     this.draggable = draggable;
     return this;

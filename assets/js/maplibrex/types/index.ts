@@ -109,6 +109,10 @@ export interface MarkerConfig extends MaplibreXConfig {
   popup?: PopupConfig;
   offset?: [number, number];
   anchor?: 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  /** How long a move to a new `lngLat` or `rotation` takes, in milliseconds (#136); none, or 0: it jumps. */
+  transition?: number | null;
+  /** The longest move, in metres on the ground: a longer one jumps (#136). None: no limit. */
+  transitionMaxDistance?: number | null;
 }
 
 /**
