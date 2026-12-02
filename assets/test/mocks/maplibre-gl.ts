@@ -1039,7 +1039,9 @@ export class FakeMap extends Emitter {
    * Test-only: the ids of the images added or removed, in order. MapLibre
    * marks them changed (`Style._afterImageUpdated`) and reloads the tiles
    * that asked for them (`_updateTilesForChangedImages`), so a symbol that
-   * names an image shows it once it is added.
+   * names an image shows it once it is added. `_afterImageUpdated` also
+   * fires `data`, which the map fires as `styledata`, synchronously: before
+   * `addImage` or `removeImage` returns (5.x and 6.x).
    */
   imageChanges: string[] = [];
   /** Test-only: the `loadImage` requests not answered yet; see `respondToImageRequest`. */
@@ -1063,6 +1065,7 @@ export class FakeMap extends Emitter {
     const record: FakeStyleImage = { data: pixelsOf(image), pixelRatio, sdf, version: 0, userImage: element ? undefined : image };
     this.images.set(id, record);
     this.imageChanges.push(id);
+    this.emit('styledata', { type: 'styledata', dataType: 'style' });
     record.userImage?.onAdd?.(this, id);
     return this;
   });
@@ -1101,8 +1104,9 @@ export class FakeMap extends Emitter {
       return;
     }
     this.images.delete(id);
-    this.imageChanges.push(id);
     image.userImage?.onRemove?.();
+    this.imageChanges.push(id);
+    this.emit('styledata', { type: 'styledata', dataType: 'style' });
   });
 
   /** MapLibre's `loadImage`: a request the test answers (`respondToImageRequest`) or fails (`failImageRequest`). */
