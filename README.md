@@ -34,7 +34,7 @@ end
   into `handle_event/3`.
 - **Small** — the published bundle is about 120 KB (37 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
-- **Complete** — 35 components covering layers, sources, your own icons for
+- **Complete** — 36 components covering layers, sources, your own icons for
   symbol layers, controls, drawing and editing shapes, 3D terrain and sky,
   deck.gl, custom WebGL layers and flows (wind, ocean currents). A map
   can also open with a camera flight (`fly`), stay behind a loading curtain
@@ -145,7 +145,7 @@ in its `phx-hook` attribute:
 `ImageHook`, `ImageSourceHook`, `LineLayerHook`, `MapHook`, `MarkerHook`,
 `NavigationControlHook`, `PopupHook`, `RasterDEMSourceHook`,
 `RasterLayerHook`, `RasterTileSourceHook`, `ScaleControlHook`, `SkyHook`,
-`SymbolLayerHook`, `TerrainControlHook`, `TerrainHook`,
+`SymbolLayerHook`, `TerrainControlHook`, `TerrainHook`, `TrailHook`,
 `VectorTileSourceHook`, `VideoSourceHook`, `ZoomRangeHook`.
 
 `DrawHooks`, from `maplibrex/draw`, adds `DrawHook`, the hook of `<.draw>`,
@@ -354,7 +354,8 @@ that map is on it. Warnings and errors are always logged.
 
 **Layers** — `geojson_layer`, `circle_layer`, `line_layer`, `fill_layer`,
 `symbol_layer`, `heatmap_layer`, `fill_extrusion_layer`, `background_layer`,
-`hillshade_layer`, `raster_layer`
+`hillshade_layer`, `raster_layer`, and `trail`, the line of where a marker has
+just been
 
 **Sources** — `vector_tile_source`, `raster_tile_source`, `raster_dem_source`,
 `image_source`, `video_source`
@@ -377,7 +378,7 @@ Every component is documented with attributes, events and examples on
 
 Components find their map through `map_id`, so they can sit anywhere in the
 same LiveView as their `<.map>`, or be nested in it. The layer and source
-components, `geojson_layer`, `custom_layer`, `flow_layer`, `image`, `terrain`
+components, `geojson_layer`, `trail`, `custom_layer`, `flow_layer`, `image`, `terrain`
 and `sky` can come before or after their map and their source: each appears as soon as
 the map can take it, follows its assigns, and comes back after a map style
 change. A layer or source component whose id is already on the map, from the
@@ -393,8 +394,11 @@ marker at its centre as it moves, until the user drags the map. A `geojson_layer
 only the features that changed in new `data`, and takes the changed features
 alone from the server with `layer:update_data`; given `transition`, its point
 features move to their new positions over that time too, a heading property
-turning with them. All of these also come back on a `<.map>` that is removed
-and rendered again under the same id (behind `:if`, say). `deckgl_layer` too
+turning with them. A `trail` keeps, in the browser, the last positions of a
+marker and draws them as a line that grows behind it as it moves, bounded by a
+number of positions or an age and broken where the marker jumps. All of these
+also come back on a `<.map>` that is removed and rendered again under the same
+id (behind `:if`, say). `deckgl_layer` too
 can come before or after its map, follows its assigns and comes back on a map
 rendered again under its id; several on one map draw in the order of the
 template. `draw` lets the user draw and edit shapes, which reach your

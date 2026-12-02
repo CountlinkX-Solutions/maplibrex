@@ -191,6 +191,7 @@ Each component keeps these on the map registered under its `map_id`;
 | --- | --- |
 | `map` | the map, registered under `<id>` |
 | `geojson_layer` | a GeoJSON source `<id>-source`, and a layer `<id>` that draws it |
+| `trail` | a GeoJSON source `<id>-source`, and a line layer `<id>` that draws it |
 | `circle_layer`, `line_layer`, `fill_layer`, `symbol_layer`, `heatmap_layer`, `fill_extrusion_layer`, `hillshade_layer`, `raster_layer` | a layer `<id>`, which draws the source `source_id` (not its own) |
 | `background_layer` | a layer `<id>` |
 | `vector_tile_source`, `raster_tile_source`, `raster_dem_source`, `image_source`, `video_source` | a source `<id>` |

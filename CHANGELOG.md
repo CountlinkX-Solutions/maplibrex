@@ -95,6 +95,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stops following; neither pushes the event. Without `follow`, as in
   0.5.0. A `follow` that is not a non-empty string, `nil` or `false`
   raises an `ArgumentError` when the component renders.
+- `<.trail>`, the last positions of a moving `<.marker>` drawn as a line
+  ([#140]): `<.trail id="truck-trail" map_id="map" marker="truck" />`. The
+  trail is kept in the browser, from where the map draws the marker, so the
+  LiveView sends only the marker's new positions and never the history.
+  With `transition` the line grows under the marker on every frame of a
+  move; without it, it joins the positions the marker jumped to. The frames
+  of one straight move are one segment, so `max_points` (100 by default)
+  counts the positions where the marker turned, stopped or jumped. `max_age`
+  keeps only the path of the last that many seconds, the tail shortening
+  while the marker moves and one segment at a time while it stands still.
+  `max_distance` breaks the line at a longer step, as where a marker
+  jumps past its `transition_max_distance`, instead of drawing a line
+  across the map. The line is styled with the usual `paint` and `layout`,
+  `filter`, `min_zoom`, `max_zoom` and `before_id`; its source has line
+  metrics, so a `"line-gradient"` can fade it towards its tail. It keeps
+  its line through a map style change, starts empty when the page loads,
+  and goes when the marker goes. A missing `marker`, a `max_points` that is
+  not an integer of 2 or more, or a `max_age` or `max_distance` that is not
+  a positive number, raises an `ArgumentError` when the component renders.
 
 ### Changed
 
@@ -2072,6 +2091,7 @@ First public release.
 [#137]: https://github.com/CountlinkX-Solutions/maplibrex/issues/137
 [#138]: https://github.com/CountlinkX-Solutions/maplibrex/issues/138
 [#139]: https://github.com/CountlinkX-Solutions/maplibrex/issues/139
+[#140]: https://github.com/CountlinkX-Solutions/maplibrex/issues/140
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1
