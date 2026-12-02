@@ -22,13 +22,17 @@
  *   to MapLibre, and puts the centre on the marker in every frame MapLibre
  *   draws through the map's camera update function (`transformCameraUpdate`),
  *   which MapLibre calls with each camera change and which may override
- *   it. A zoom about the pointer zooms about the marker, then. When the
- *   gesture or animation ends, the camera glides back onto the marker,
+ *   it. A zoom about the pointer zooms about the marker, then. When a
+ *   gesture or an animation ends, the camera glides back onto the marker,
  *   which may have moved while no frame of it was drawn (a rotation held
- *   still, say). A wheel zoom is busy only while it draws: MapLibre counts
- *   it as zooming for 200 milliseconds after its last frame, and the
- *   camera follows the marker again once it has drawn no frame for
- *   `WHEEL_QUIET`.
+ *   still, say).
+ * - A wheel zoom is busy only while it draws: it draws a frame on every
+ *   frame until its last, and MapLibre counts it as active and zooming for
+ *   200 milliseconds after that, with no frame to come, then ends it on a
+ *   frame of its own (see `wheelDrawing` and `cameraBusy`). From the frame
+ *   after its last, the camera is put on the marker on every frame again,
+ *   at once: the zoom's frames had the marker at the centre, so there is
+ *   no gap to glide over.
  * - A glide closes the gap between the centre and the marker: it moves the
  *   camera with the marker and takes the gap off over `GLIDE_DURATION`, so
  *   that the gap never grows while the marker moves on.
@@ -74,13 +78,6 @@ export type FollowEndReason = 'user' | 'command';
 /** How long the camera takes to glide onto the marker, in milliseconds. */
 export const GLIDE_DURATION = 500;
 
-/**
- * How long a wheel zoom MapLibre still counts as active may go without a
- * frame before the camera follows the marker again, in milliseconds: some
- * six frames, which a zoom under way does not miss.
- */
-const WHEEL_QUIET = 100;
-
 /** The event data of the camera's own moves, by which its listeners know them. */
 const OWN_MOVE = { maplibrexFollow: true };
 
@@ -120,6 +117,19 @@ function setCameraUpdate(map: maplibregl.Map, update: CameraUpdate | null): void
   const holder = map as unknown as CameraUpdateHolder;
   if (typeof holder.setTransformCameraUpdate === 'function') holder.setTransformCameraUpdate(update);
   else holder.transformCameraUpdate = update;
+}
+
+/**
+ * Whether the wheel zoom draws frames now: its handler's own `_active`,
+ * true from the first turn of the wheel to the zoom's last frame
+ * (`ScrollZoomHandler`, maplibre-gl 5.24, 6.5 and 6.20). Its `isActive()`
+ * says more: it stays true for 200 milliseconds after that last frame,
+ * while the zoom's end waits on a timeout, with no frame to come. A
+ * maplibre-gl without `_active` is taken at its `isActive()`.
+ */
+function wheelDrawing(wheel: maplibregl.Map['scrollZoom']): boolean {
+  const drawing = (wheel as unknown as { _active?: unknown })._active;
+  return typeof drawing === 'boolean' ? drawing : wheel.isActive();
 }
 
 /** What the follow reads of MapLibre's move events. */
@@ -180,8 +190,8 @@ export class FollowCamera {
   private glide?: { gap: [number, number]; start: number; stop: () => void };
   /** Whether the camera was held back from the marker while MapLibre moved it. */
   private behind = false;
-  /** When MapLibre last drew a frame of a camera move of its own. */
-  private lastMove = -Infinity;
+  /** Whether the last frame MapLibre drew of a camera move of its own was a wheel zoom's, until another move starts or it ends. */
+  private wheelMoved = false;
   /** Whether the map's camera update function is the follow's. */
   private pinned = false;
   /** The camera update function the map had before. */
@@ -319,23 +329,24 @@ export class FollowCamera {
 
   /**
    * Whether MapLibre moves the camera now with frames of its own, which a
-   * jump would stop: an animation, or a gesture under way. A wheel zoom
-   * only while it draws: once its last frame is drawn, MapLibre counts it
-   * as zooming for 200 milliseconds more, with no frame to come
-   * (`ScrollZoomHandler`: inactive but `_zooming` in maplibre-gl 5 and 6.5,
-   * still active in 6.20), and the marker would drift off the centre
-   * meanwhile. A jump then ends nothing early: maplibre-gl 5 and 6.5 reset
-   * that count and keep the wheel's next turn, and 6.20's jumps leave the
-   * gesture handlers alone.
+   * jump would stop: an animation, a gesture under way, or a gesture let go
+   * whose end or inertia MapLibre starts on its next frame. A wheel zoom
+   * only while it draws (`wheelDrawing`): after its last frame MapLibre
+   * still counts it as active and zooming for 200 milliseconds, then as
+   * moving until its next frame fires `zoomend` and `moveend` (maplibre-gl
+   * 6.20), all with no frame of the zoom to come, and the marker would
+   * drift off the centre meanwhile. A jump then ends nothing early:
+   * maplibre-gl 5 and 6.5 end the zoom there and keep the wheel's next turn,
+   * and 6.20's jumps leave the gesture handlers alone.
    */
   private cameraBusy(): boolean {
     if (!this.map.isMoving()) return false;
     if (HANDLERS.some((name) => this.map[name].isActive())) return true;
     const wheel = this.map.scrollZoom;
-    if (wheel.isActive() || wheel.isZooming()) {
-      return wheel.isActive() && performance.now() - this.lastMove < WHEEL_QUIET;
-    }
-    return true;
+    if (wheel.isActive()) return wheelDrawing(wheel);
+    // Moving still, with no handler active: a wheel zoom's end, when the
+    // last frame was the zoom's; else an animation, or a gesture's end.
+    return !this.wheelMoved;
   }
 
   /** Whether `lngLat` is on the map's canvas. */
@@ -358,13 +369,14 @@ export class FollowCamera {
   /**
    * Put the centre where it is to be, keeping the zoom (on a globe a centre
    * alone would change it), unless MapLibre moves the camera now. Held back
-   * meanwhile, the camera glides back onto the marker once it can.
+   * meanwhile, the camera glides back onto the marker once it can; not by a
+   * wheel zoom, whose next frame puts the marker at the centre.
    */
   private readonly apply = (): void => {
     const centre = this.centre();
     if (!centre || !this.pinned) return;
     if (this.cameraBusy()) {
-      this.behind = true;
+      if (!wheelDrawing(this.map.scrollZoom)) this.behind = true;
       return;
     }
     if (this.behind) {
@@ -425,6 +437,7 @@ export class FollowCamera {
   /** The arrow keys pan the map, and the geolocate control takes it to the user. */
   private readonly onMoveStart = (event?: MoveEvent): void => {
     if (event?.maplibrexFollow) return;
+    this.wheelMoved = false;
     if (event?.geolocateSource || isKeyboardPan(event?.originalEvent)) this.end('user');
   };
 
@@ -434,12 +447,14 @@ export class FollowCamera {
 
   /** A frame of a camera move of MapLibre's own: a gesture's or an animation's. */
   private readonly onMove = (event?: MoveEvent): void => {
-    if (!event?.maplibrexFollow) this.lastMove = performance.now();
+    if (!event?.maplibrexFollow) this.wheelMoved = this.map.scrollZoom.isActive();
   };
 
   /** A gesture or an animation ended: the camera glides back onto the marker, which went on meanwhile. */
   private readonly onMoveEnd = (event?: MoveEvent): void => {
-    if (event?.maplibrexFollow || !this.pinned || this.glide || this.cameraBusy()) return;
+    if (event?.maplibrexFollow) return;
+    this.wheelMoved = false;
+    if (!this.pinned || this.glide || this.cameraBusy()) return;
     const centre = this.centre();
     const { lng, lat } = this.map.getCenter();
     if (this.behind || (centre && (lng !== centre[0] || lat !== centre[1]))) {

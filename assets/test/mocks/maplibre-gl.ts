@@ -168,12 +168,18 @@ export class FakeHandler {
   active = false;
   /**
    * Test-only, for `scrollZoom`: a wheel zoom whose last frame has been
-   * drawn, which MapLibre counts as zooming for 200 ms more
-   * (`ScrollZoomHandler._zooming`), its `zoomend` and `moveend` fired.
+   * drawn, which MapLibre still counts as active and zooming for 200 ms,
+   * with no frame to come (`ScrollZoomHandler`: `_active` false, its
+   * finish timeout pending; maplibre-gl 5.24, 6.5 and 6.20). Its
+   * `zoomend` and `moveend` come after that.
    */
   settling = false;
+  /** A handler's own `_active`: for `scrollZoom`, whether it has a frame to draw. */
+  get _active(): boolean {
+    return this.active;
+  }
   isEnabled = (): boolean => this.enabled;
-  isActive = (): boolean => this.active;
+  isActive = (): boolean => this.active || this.settling;
   /** `ScrollZoomHandler.isZooming`. */
   isZooming = (): boolean => this.active || this.settling;
   enable = vi.fn(() => {
