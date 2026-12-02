@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
+Live tracking. A `<.marker>` and the points of a `<.geojson_layer>` move to
+their new positions over a time instead of jumping; a layer gives MapLibre
+only the features that changed, and a LiveView can push only those; the
+map's camera follows a marker; `<.trail>` draws where a vehicle has been;
+and a guide covers tracking a fleet in real time. An application written
+for 0.5.0 needs no changes. One thing can look different: in a
+`<.geojson_layer>` whose features have ids, features that change are now
+drawn after the others, which decides which of two overlapping features is
+on top unless a sort key does (see Changed).
+
 ### Added
 
 - `transition` on `<.marker>`: how long, in milliseconds, the marker takes
@@ -2119,7 +2131,8 @@ First public release.
 [#139]: https://github.com/CountlinkX-Solutions/maplibrex/issues/139
 [#140]: https://github.com/CountlinkX-Solutions/maplibrex/issues/140
 [#141]: https://github.com/CountlinkX-Solutions/maplibrex/issues/141
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...v0.4.0
