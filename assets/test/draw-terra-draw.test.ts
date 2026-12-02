@@ -56,10 +56,17 @@ async function settle(): Promise<void> {
   await new Promise((resolve) => requestAnimationFrame(resolve));
 }
 
-async function mountDraw(extra: Record<string, unknown> = {}): Promise<MountedHook> {
-  const mounted = mountHook(DrawHook, { id: 'geo', mapId: 'map', mode: null, modes: ALL_MODES, ...extra });
+async function mountDraw(extra: Record<string, unknown> = {}, features?: unknown[]): Promise<MountedHook> {
+  const attributes = features ? { 'data-features': JSON.stringify(features) } : undefined;
+  const mounted = mountHook(DrawHook, { id: 'geo', mapId: 'map', mode: null, modes: ALL_MODES, ...extra }, '', { attributes });
   await settle();
   return mounted;
+}
+
+/** The features of the source `<id>-<kind>` Terra Draw draws with, by id, as the map has them. */
+function drawn(map: FakeMap, kind: 'polygon' | 'linestring' | 'point'): Record<string, any> {
+  const features: any[] = map.getSource(`geo-${kind}`)!.data.features;
+  return Object.fromEntries(features.filter((feature) => !feature.properties.selectionPoint).map((feature) => [String(feature.id), feature]));
 }
 
 /** The pushes the component made, as [event, payload]. */
@@ -216,5 +223,59 @@ describe('<.draw> with Terra Draw (#121)', () => {
 
     expect(pushes(mounted).slice(1)).toEqual([['draw:deleted', { draw_id: 'geo', feature }]]);
     expect(error).not.toHaveBeenCalled();
+  });
+
+  describe('features, the shapes the LiveView gives', () => {
+    const point = { type: 'Feature', id: 42, geometry: { type: 'Point', coordinates: [0.1, -0.2] }, properties: {} };
+    const depot = {
+      type: 'Feature',
+      id: 'depot',
+      geometry: { type: 'Point', coordinates: [0.2, -0.1] },
+      properties: { mode: 'circle', radius: 1000, name: 'Depot' }
+    };
+
+    it("shows them under the LiveView's ids, a circle given as its centre and radius among them", async () => {
+      const map = mapForDrawing();
+      await mountDraw({}, [point, depot]);
+
+      expect(drawn(map, 'point')['42']).toMatchObject({ id: 42, geometry: point.geometry });
+      const circle = drawn(map, 'polygon').depot;
+      expect(circle.geometry.coordinates[0]).toHaveLength(65);
+      expect(circle.properties).toMatchObject({ mode: 'circle', center: [0.2, -0.1], radius: 1000, name: 'Depot' });
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it('pushes the edit of one with its id unchanged, an integer', async () => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw({ mode: 'select' }, [point]);
+
+      click(map, 100, 200);
+      pointer(map, 'pointerdown', 100, 200);
+      for (const x of [110, 120, 130, 140, 150]) pointer(map, 'pointermove', x, 200);
+      pointer(map, 'pointerup', 150, 200);
+
+      const [[event, payload]] = pushes(mounted);
+      expect(event).toBe('draw:updated');
+      expect(payload.feature).toMatchObject({ id: 42, geometry: { type: 'Point', coordinates: [0.15, -0.2] } });
+    });
+
+    it("logs a feature Terra Draw cannot draw, with its id and Terra Draw's reason, and shows the others", async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const map = mapForDrawing();
+      // Terra Draw draws no polygon of fewer than 4 positions.
+      const sliver = {
+        type: 'Feature',
+        id: 'sliver',
+        geometry: { type: 'Polygon', coordinates: [[[0, 0], [1, 1], [0, 0]]] },
+        properties: { mode: 'polygon' }
+      };
+
+      await mountDraw({}, [sliver, point]);
+
+      expect(warn).toHaveBeenCalledWith('[MaplibreX] <.draw id="geo"> cannot show 1 shape:', [
+        expect.objectContaining({ id: 'sliver', valid: false, reason: expect.any(String) })
+      ]);
+      expect(Object.keys(drawn(map, 'point'))).toEqual(['42']);
+    });
   });
 });

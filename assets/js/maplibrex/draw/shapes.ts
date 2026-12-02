@@ -19,6 +19,8 @@
 
 import type { Feature, Polygon, Position } from 'geojson';
 
+import { COORDINATE_DECIMALS, distance, fromMercator, round, toMercator } from './geo';
+
 /** The properties Terra Draw keeps on a feature to draw it (its COMMON_PROPERTIES and SELECT_PROPERTIES, but `mode`). */
 const DRAWING_PROPERTIES = [
   'selected',
@@ -37,15 +39,6 @@ const DRAWING_PROPERTIES = [
   'marker',
   'radiusKilometers'
 ];
-
-/** The radius of the sphere Terra Draw measures distances on, in metres (its `haversineDistanceKilometers`). */
-const EARTH_RADIUS = 6371e3;
-
-/** The radius of the sphere of Web Mercator (EPSG:3857), in metres. */
-const MERCATOR_RADIUS = 6378137;
-
-/** The decimals Terra Draw keeps in coordinates (its adapters' default `coordinatePrecision`). */
-const COORDINATE_DECIMALS = 9;
 
 /** A GeoJSON feature as `<.draw>` pushes it. */
 export type Shape = Feature & { properties: Record<string, any> };
@@ -84,31 +77,4 @@ function circleOf(ring: Position[]): { center: Position; radius: number } | unde
 
   const total = points.reduce((sum, point) => sum + distance(center, point), 0);
   return { center, radius: round(total / points.length, 2) };
-}
-
-function toMercator([lng, lat]: Position): [number, number] {
-  return [
-    (MERCATOR_RADIUS * lng * Math.PI) / 180,
-    MERCATOR_RADIUS * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
-  ];
-}
-
-function fromMercator(x: number, y: number): Position {
-  return [
-    ((x / MERCATOR_RADIUS) * 180) / Math.PI,
-    ((2 * Math.atan(Math.exp(y / MERCATOR_RADIUS)) - Math.PI / 2) * 180) / Math.PI
-  ];
-}
-
-/** The great-circle distance between two points, in metres. */
-function distance([lng1, lat1]: Position, [lng2, lat2]: Position): number {
-  const radians = Math.PI / 180;
-  const a =
-    Math.sin(((lat2 - lat1) * radians) / 2) ** 2 +
-    Math.cos(lat1 * radians) * Math.cos(lat2 * radians) * Math.sin(((lng2 - lng1) * radians) / 2) ** 2;
-  return 2 * EARTH_RADIUS * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function round(value: number, decimals: number): number {
-  return Number(value.toFixed(decimals));
 }
