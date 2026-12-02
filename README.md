@@ -34,9 +34,9 @@ end
   into `handle_event/3`.
 - **Small** — the published bundle is about 118 KB (36 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
-- **Complete** — 34 components covering layers, sources, your own icons for
-  symbol layers, controls, 3D terrain and sky, deck.gl, custom WebGL layers and
-  flows (wind, ocean currents). A map
+- **Complete** — 35 components covering layers, sources, your own icons for
+  symbol layers, controls, drawing and editing shapes, 3D terrain and sky,
+  deck.gl, custom WebGL layers and flows (wind, ocean currents). A map
   can also open with a camera flight (`fly`), stay behind a loading curtain
   (`curtain`) until its first render is complete, and be drawn as a globe
   (`projection`).
@@ -83,8 +83,14 @@ npm install --prefix assets @deck.gl/core @deck.gl/layers \
                             @deck.gl/aggregation-layers @deck.gl/maplibre
 ```
 
-If you skip them, step 3 adds the esbuild flag that lets the build succeed
-without them.
+Only if you plan to use `<.draw>`, Terra Draw and its MapLibre adapter:
+
+```bash
+npm install --prefix assets terra-draw terra-draw-maplibre-gl-adapter
+```
+
+If you skip either, step 3 adds the esbuild flag that lets the build succeed
+without it.
 
 #### Which MapLibre GL version?
 
@@ -171,17 +177,19 @@ generates. Only the esbuild profile changes; the tailwind profile below it has
 the same `NODE_PATH` line and keeps it.
 
 If you did not install the deck.gl packages, also add `--external:@deck.gl/*`
-at the end of the profile's `args`:
+at the end of the profile's `args`, and if you did not install Terra Draw,
+`--external:terra-draw*`:
 
 ```elixir
     args:
-      ~w(js/app.js --bundle ... --alias:@=. --external:@deck.gl/*),
+      ~w(js/app.js --bundle ... --alias:@=. --external:@deck.gl/* --external:terra-draw*),
 ```
 
-MaplibreX imports deck.gl when a `<.deckgl_layer>` mounts, and esbuild
-resolves that import at build time: with neither the packages nor this flag
-the build stops with `Could not resolve "@deck.gl/core"`. With the packages
-installed, leave the flag out; esbuild then includes deck.gl in `app.js`.
+MaplibreX imports deck.gl when a `<.deckgl_layer>` mounts, and Terra Draw
+when a `<.draw>` does, and esbuild resolves those imports at build time:
+with neither the packages nor the flag the build stops with
+`Could not resolve "@deck.gl/core"`, or `"terra-draw"`. With the packages
+installed, leave the flag out; esbuild then includes them in `app.js`.
 
 With a `path:` dependency there is no `deps/maplibrex` for `NODE_PATH` to find.
 Import the bundle by its path instead, relative to `assets/js/app.js`. For
@@ -335,6 +343,8 @@ to draw
 
 **3D & terrain** — `terrain`, `sky`
 
+**Drawing** — `draw`
+
 **Advanced** — `deckgl_layer`, `custom_layer`, `flow_layer`
 
 Every component is documented with attributes, events and examples on
@@ -355,7 +365,9 @@ leaves them alone. All of these also come back on a `<.map>` that is removed
 and rendered again under the same id (behind `:if`, say). `deckgl_layer` too
 can come before or after its map, follows its assigns and comes back on a map
 rendered again under its id; several on one map draw in the order of the
-template.
+template. `draw` lets the user draw and edit shapes, which reach your
+LiveView as GeoJSON; it too can come before or after its map, and its shapes
+come back after a map style change and on a map rendered again under its id.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on
@@ -364,7 +376,7 @@ the map.
 ## Events
 
 The events a component is asked for (see below) arrive in your LiveView as
-ordinary `handle_event/3` calls. The map, markers and layers push these:
+ordinary `handle_event/3` calls. The map, markers, layers and drawings push these:
 
 | Event | Payload |
 | --- | --- |
@@ -376,6 +388,7 @@ ordinary `handle_event/3` calls. The map, markers and layers push these:
 | `marker:clicked` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
 | `marker:drag_start` / `marker:dragging` / `marker:drag_end` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
 | `layer:feature_clicked` / `layer:feature_mouseenter` / `layer:feature_mouseleave` | `%{"layer_id" => id, "feature" => feature}` (no `feature` on `mouseleave`; `"features"` and `"lngLat"` instead of `"feature"` for `fill_extrusion_layer`) |
+| `draw:created` / `draw:updated` / `draw:deleted` | `%{"draw_id" => id, "feature" => feature}`: the shape drawn, edited or deleted, a circle with its `"center"` and `"radius"` in metres |
 
 `map:moved` is debounced by 150 ms so continuous panning does not flood the
 socket.
