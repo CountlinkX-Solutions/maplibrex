@@ -57,10 +57,14 @@ import {
   ImageHook
 } from './maplibrex/hooks';
 import { explainMissingHooks } from './maplibrex/core/missing-hooks';
+import { listenForUnmountedLayerUpdates } from './maplibrex/hooks/geojson-layer-hook';
 
 // A <.draw> whose hook, from maplibrex/draw, the application did not add
 // gets a message that says what to add (#121).
 explainMissingHooks();
+// A `layer:update_data` push for a <.geojson_layer> that is not mounted is
+// refused with a message (#137), also before any geojson layer mounts.
+listenForUnmountedLayerUpdates();
 
 /**
  * Hooks object to be passed to LiveSocket

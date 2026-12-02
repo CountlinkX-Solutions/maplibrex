@@ -14,10 +14,24 @@ defmodule MaplibreX.ReadmeTest do
   @readme File.read!(@readme_path)
 
   # The text under `heading`, up to the next heading of its level or above.
+  # A line of a fenced code block, such as an Elixir comment, is no heading.
   defp section(heading) do
     [_, rest] = String.split(@readme, heading <> "\n", parts: 2)
     level = heading |> String.split(" ") |> hd() |> String.length()
-    rest |> String.split(Regex.compile!("^[#]{1,#{level}} ", "m"), parts: 2) |> hd()
+    heading? = Regex.compile!("^[#]{1,#{level}} ")
+
+    rest
+    |> String.split("\n")
+    |> Enum.reduce_while({[], false}, fn line, {lines, fenced} ->
+      cond do
+        String.starts_with?(line, "```") -> {:cont, {[line | lines], not fenced}}
+        not fenced and Regex.match?(heading?, line) -> {:halt, {lines, fenced}}
+        true -> {:cont, {[line | lines], fenced}}
+      end
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+    |> Enum.join("\n")
   end
 
   # The component modules, by the name of their component.

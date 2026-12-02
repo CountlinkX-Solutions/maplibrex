@@ -39,6 +39,15 @@
  * filter, the data) changes: whichever changed last wins. A `null` value
  * resets the property to its default.
  *
+ * `layer:update_data` (#137), from the server only, with `layer_id` and
+ * any of `add`, `update` (whole features) and `remove` (ids), changes the
+ * features of those ids in the data the layer shows (core/feature-changes.ts),
+ * kept as the data a command set: new data from the server replaces it,
+ * pushes included. A push the layer cannot apply (its data is a URL, or
+ * has features without ids of their own; a payload it does not take) is
+ * refused with a log line, as is one for a layer no mounted hook has
+ * (`listenForUnmountedLayerUpdates`).
+ *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
  * names, or all with `"all"`):
@@ -61,7 +70,10 @@ import { type InPlaceUpdate, type InPlaceUpdates, ManagedSource, type SourceSpec
 import { listenForCommands } from '../core/dom-commands';
 import { isEqual } from '../core/managed-item';
 import { type ElementData, readData } from '../core/element-data';
+import { type FeatureCollection, indexFeatures } from '../core/feature-diff';
+import { idPlace, noChanges, readChanges, withChanges } from '../core/feature-changes';
 import { FeatureWriter } from '../core/feature-writer';
+import { sharedState } from '../core/shared-state';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
 import { cursorFor, featureListenersFor } from './layer-hook';
@@ -148,6 +160,44 @@ function inPlaceUpdates(writer: FeatureWriter): InPlaceUpdates {
 }
 
 const sourceIdOf = (config: GeoJSONLayerConfig) => `${config.id}-source`;
+
+/** The server command that changes part of the data (#137). */
+const UPDATE_DATA = 'layer:update_data';
+
+/**
+ * The elements of the mounted layers, with their layer ids, and whether the
+ * page listens for pushes to a layer none has: one for the page, whatever
+ * the copies of the bundle on it (core/shared-state.ts).
+ */
+const updates = sharedState('geojsonLayerUpdates', () => ({ listening: false, layers: new Map<Element, string>() }));
+
+function refuseUpdate(layerId: string | undefined, reason: string): void {
+  const layer = layerId === undefined ? '' : ` for layer "${layerId}"`;
+  console.error(`[MaplibreX] ${UPDATE_DATA}${layer} refused: ${reason}.`);
+}
+
+/**
+ * Refuse, with a log line, each `layer:update_data` for a layer that no
+ * mounted hook has: LiveView dispatches a push on the window too
+ * (`phx:layer:update_data`), whatever hooks handle it. Once for the page.
+ */
+export function listenForUnmountedLayerUpdates(): void {
+  if (typeof window === 'undefined' || updates.listening) return;
+  updates.listening = true;
+  window.addEventListener(`phx:${UPDATE_DATA}`, (event) => {
+    const layerId = (event as CustomEvent<{ layer_id?: unknown } | null>).detail?.layer_id;
+    if (typeof layerId !== 'string') {
+      refuseUpdate(undefined, 'its payload has no layer_id, the id of the <.geojson_layer> to update');
+      return;
+    }
+    for (const [el, id] of updates.layers) {
+      // An element gone from the page without its hook's `destroyed()` holds no layer.
+      if (!el.isConnected) updates.layers.delete(el);
+      else if (id === layerId) return;
+    }
+    refuseUpdate(layerId, 'no <.geojson_layer> with that id is mounted on the page');
+  });
+}
 
 /** The attribute the component renders its data in (#47). */
 const DATA_ATTRIBUTE = 'data-geojson';
@@ -307,6 +357,34 @@ export const GeoJSONLayerHook: LiveViewHook = {
           apply(payload);
         });
       }
+
+      // Part of the data, from the server (#137): kept as the data a command set.
+      const updateData = (payload: unknown) => {
+        const promoteId = state.config.source.promoteId;
+        const current = commanded.data ? commanded.data.value : state.data.value;
+        if (typeof current === 'string') {
+          refuseUpdate(layerId, 'its data is a URL, which the browser fetches; update_data changes data given as a FeatureCollection');
+          return;
+        }
+        if (!indexFeatures(current, promoteId)) {
+          refuseUpdate(layerId, `its data is not a FeatureCollection in which every feature has an id of its own (${idPlace(promoteId)})`);
+          return;
+        }
+        const changes = readChanges(payload, promoteId);
+        if (typeof changes === 'string') {
+          refuseUpdate(layerId, changes);
+          return;
+        }
+        if (noChanges(changes)) return;
+        commanded.data = { value: withChanges(current as FeatureCollection, changes, promoteId) };
+        source.update(desiredSource(state.config, state.data, commanded));
+      };
+      this.handleEvent(UPDATE_DATA, (payload: any) => {
+        if (payload?.layer_id !== layerId || this._maplibrex_geojson_layer !== state) return;
+        updateData(payload);
+      });
+      listenForUnmountedLayerUpdates();
+      updates.layers.set(this.el, layerId);
       // Dispatched to this element, so meant for this layer whatever their `layer_id`.
       state.stopCommands = listenForCommands(
         this.el,
@@ -347,6 +425,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
     const state = this._maplibrex_geojson_layer;
     if (!state) return;
     this._maplibrex_geojson_layer = undefined;
+    updates.layers.delete(this.el);
 
     try {
       state.stopCommands();

@@ -389,7 +389,8 @@ can come before or after their map and follow their assigns; a map style change
 leaves them alone. A marker given `transition` moves to a new position over that
 many milliseconds instead of jumping there, as a vehicle of a live fleet does
 between two reports. A `geojson_layer` whose features have ids gives the map
-only the features that changed in new `data`. All of these also come back on a `<.map>` that is removed
+only the features that changed in new `data`, and takes the changed features
+alone from the server with `layer:update_data`. All of these also come back on a `<.map>` that is removed
 and rendered again under the same id (behind `:if`, say). `deckgl_layer` too
 can come before or after its map, follows its assigns and comes back on a map
 rendered again under its id; several on one map draw in the order of the
@@ -492,6 +493,16 @@ push_event(socket, "map:fly_to", %{id: "detail", center: [-3.7, 40.4], zoom: 12}
 ```
 
 `id` is optional, so payloads without it behave exactly as before.
+
+A `<.geojson_layer>` takes `layer:update_data`, with only the features that
+changed, so that a live fleet sends a vehicle's new position rather than the
+whole collection:
+
+```elixir
+push_event(socket, "layer:update_data", %{layer_id: "fleet", update: [vehicle_feature]})
+```
+
+See "Updating part of the data" in `MaplibreX.Components.GeoJSONLayer`.
 
 ## JavaScript API
 
