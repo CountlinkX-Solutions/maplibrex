@@ -17,6 +17,19 @@
  * to the marker, one no longer rendered is removed (closed if open), new text
  * or HTML replaces its content in place, and a change to its options builds a
  * new popup, open if the old one was.
+ *
+ * Content (#122). A marker whose element has a slot (its
+ * `[data-marker-content]` child) is drawn as that slot instead of MapLibre's
+ * default pin: the slot's own elements are shown in the marker's element,
+ * moved there while the marker is on the map, as a popup shows its slot
+ * (#66; see core/slot-content.ts), so LiveView keeps patching them in place
+ * and they follow the marker's moves, rebuilds and maps without being
+ * copied. The hook brings the slot home in `beforeUpdate` and shows it again
+ * in `updated`. Each marker gets an element of its own, holding the slot's
+ * body: MapLibre and this hook attach listeners to a marker's element that
+ * stay on it after `remove()`. `color` and `scale` draw the default pin, so
+ * they mean nothing to a marker with content; a slot that comes or goes
+ * rebuilds the marker.
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
@@ -28,9 +41,20 @@ import { logger } from '../core/logger';
 import { isEqual } from '../core/managed-item';
 import { given } from '../core/options';
 import { type EventPusher, push } from '../core/push';
+import { SlotContent, type SlotElements } from '../core/slot-content';
 import { throttle } from '../utils/debounce';
 
 type PopupConfig = NonNullable<MarkerConfig['popup']>;
+
+/** The elements a marker's slot is shown in, and held at home with (#122). */
+const SLOT_ELEMENTS: SlotElements = { body: 'maplibrex-marker-body', placeholder: 'maplibrex-marker-placeholder' };
+
+/** What the hook keeps on its context, across the maps it follows. */
+interface MarkerHookContext {
+  el: HTMLElement;
+  /** The slot, and where it is shown, while the element has one (#122). */
+  _maplibrex_marker_content?: SlotContent;
+}
 
 interface MarkerHookState {
   marker: maplibregl.Marker;
@@ -41,6 +65,8 @@ interface MarkerHookState {
   map: maplibregl.Map;
   config: MarkerConfig;
   popup?: maplibregl.Popup;
+  /** Whether the marker is drawn as the slot (#122) rather than as the default pin. */
+  withContent: boolean;
   /** A recreation requested during a drag, waiting for it to end. */
   recreateOnDragEnd?: boolean;
 }
@@ -122,29 +148,62 @@ function readConfig(el: HTMLElement): MarkerConfig | undefined {
   return config ? JSON.parse(config) : undefined;
 }
 
+function readSlot(el: HTMLElement): HTMLElement | null {
+  return el.querySelector<HTMLElement>(':scope > [data-marker-content]');
+}
+
+/**
+ * After a LiveView patch, show the patched slot again; or, when the slot
+ * came, went or was replaced, take on the element's slot as it is now.
+ * Returns whether it did the latter: the marker is then to be rebuilt.
+ */
+function syncContent(hook: MarkerHookContext): boolean {
+  const content = hook._maplibrex_marker_content;
+  const slot = readSlot(hook.el);
+  if (slot === (content?.slot ?? null)) {
+    content?.release();
+    return false;
+  }
+  content?.dispose();
+  hook._maplibrex_marker_content = slot ? new SlotContent(hook.el, slot, SLOT_ELEMENTS) : undefined;
+  return true;
+}
+
 /**
  * Builds a marker from `config`, adds it to the map and wires its events.
+ * With `content`, the marker is drawn as the slot (#122), in an element of
+ * its own; otherwise MapLibre draws its default pin, from `color` and
+ * `scale`.
  *
  * Shared by mount and by recreation: MapLibre cannot change a marker's color,
- * scale or anchor in place. The drag listeners are always attached because
- * MapLibre only fires them while the marker is draggable, which can change
- * after mount.
+ * scale, anchor or element in place. The drag listeners are always attached
+ * because MapLibre only fires them while the marker is draggable, which can
+ * change after mount.
  */
 function createMarker(
   hook: EventPusher,
   map: maplibregl.Map,
   config: MarkerConfig,
   popup: maplibregl.Popup | undefined,
-  lngLat: [number, number] = config.lngLat
+  lngLat: [number, number] = config.lngLat,
+  content?: SlotContent
 ): Pick<MarkerHookState, 'marker' | 'isDragging' | 'dispose'> {
   const markerOptions: maplibregl.MarkerOptions = {
-    color: config.color || '#3FB1CE',
-    scale: config.scale || 1,
     rotation: config.rotation || 0,
     draggable: config.draggable || false,
     pitchAlignment: config.pitchAlignment || 'auto',
     rotationAlignment: config.rotationAlignment || 'auto'
   };
+
+  if (content) {
+    // The slot moves into the body once MapLibre puts the element on the map.
+    const element = document.createElement('div');
+    element.appendChild(content.body);
+    markerOptions.element = element;
+  } else {
+    markerOptions.color = config.color || '#3FB1CE';
+    markerOptions.scale = config.scale || 1;
+  }
 
   if (config.anchor) {
     markerOptions.anchor = config.anchor;
@@ -203,19 +262,26 @@ function createMarker(
 }
 
 /**
- * Replaces the marker with one built from `config` at `lngLat`. MapLibre's
- * remove() also closes the marker's popup, so an open one is reopened.
+ * Replaces the marker with one built from `config` at `lngLat`, drawn as
+ * `content` if given. MapLibre's remove() also closes the marker's popup, so
+ * an open one is reopened. MapLibre gives a popup without an offset the one
+ * that suits the marker it is first set on (above the default pin, or at an
+ * element's offset) and keeps it: a marker of the other kind gets a new
+ * popup.
  */
 function recreateMarker(
   hook: EventPusher,
   state: MarkerHookState,
   config: MarkerConfig,
-  lngLat: [number, number]
+  lngLat: [number, number],
+  content: SlotContent | undefined
 ): void {
   const popupWasOpen = state.popup?.isOpen() ?? false;
   state.dispose();
   state.marker.remove();
-  const next = createMarker(hook, state.map, config, state.popup, lngLat);
+  if (state.popup && config.popup && !!content !== state.withContent) state.popup = createPopup(config.popup);
+  state.withContent = !!content;
+  const next = createMarker(hook, state.map, config, state.popup, lngLat, content);
   state.marker = next.marker;
   state.isDragging = next.isDragging;
   state.dispose = next.dispose;
@@ -235,6 +301,9 @@ export const MarkerHook: LiveViewHook = {
         return;
       }
 
+      const slot = readSlot(el);
+      if (slot) this._maplibrex_marker_content = new SlotContent(el, slot, SLOT_ELEMENTS);
+
       // Right away when the map is registered, otherwise once it is, with
       // the config the element carries by then; and so on each map
       // registered in place of a removed one (#82).
@@ -243,11 +312,12 @@ export const MarkerHook: LiveViewHook = {
         const current = readConfig(el) ?? config;
         const lngLat = left && isEqual(current.lngLat, left.config.lngLat) ? left.lngLat : current.lngLat;
         const popup = current.popup ? createPopup(current.popup) : undefined;
-        const { marker, isDragging, dispose } = createMarker(this, map, current, popup, lngLat);
+        const content: SlotContent | undefined = this._maplibrex_marker_content;
+        const { marker, isDragging, dispose } = createMarker(this, map, current, popup, lngLat, content);
         if (popup && left?.popupOpen) marker.togglePopup();
         left = undefined;
 
-        const state: MarkerHookState = { marker, isDragging, dispose, map, config: current, popup };
+        const state: MarkerHookState = { marker, isDragging, dispose, map, config: current, popup, withContent: !!content };
         this._maplibrex_marker = state;
         logger.debug(`[MaplibreX] Marker "${current.id}" created`);
 
@@ -269,7 +339,21 @@ export const MarkerHook: LiveViewHook = {
     }
   },
 
+  // LiveView is about to patch the element: the slot must be where it rendered it (#122).
+  beforeUpdate(this: any) {
+    (this as MarkerHookContext)._maplibrex_marker_content?.hold();
+  },
+
   updated(this: any) {
+    let contentChanged: boolean;
+    try {
+      // Show the patched slot again first, whether or not the marker is on a map.
+      contentChanged = syncContent(this);
+    } catch (error) {
+      console.error('[MaplibreX] Error updating marker content:', error);
+      return;
+    }
+
     const state: MarkerHookState | undefined = (this as any)._maplibrex_marker;
     if (!state) return;
 
@@ -281,6 +365,7 @@ export const MarkerHook: LiveViewHook = {
       const newConfig: MarkerConfig = JSON.parse(configStr);
       const oldConfig = state.config;
       const dragging = state.isDragging();
+      const content: SlotContent | undefined = this._maplibrex_marker_content;
 
       // While the user drags the marker, the pointer owns its position: a
       // position sent meanwhile is not applied (the drop is pushed with
@@ -290,31 +375,32 @@ export const MarkerHook: LiveViewHook = {
         (newConfig.lngLat[0] !== oldConfig.lngLat[0] ||
           newConfig.lngLat[1] !== oldConfig.lngLat[1]);
 
-      // Color, scale and anchor are construction-time options in MapLibre, so
-      // a change means building a new marker. Position, popup, draggable state
-      // and listeners carry over.
+      // Color, scale, anchor and element are construction-time options in
+      // MapLibre, so a change means building a new marker. Position, popup,
+      // draggable state and listeners carry over. Color and scale only draw
+      // the default pin: a marker with content ignores them.
       const needsRecreate =
-        newConfig.color !== oldConfig.color ||
-        newConfig.scale !== oldConfig.scale ||
-        newConfig.anchor !== oldConfig.anchor;
+        contentChanged ||
+        newConfig.anchor !== oldConfig.anchor ||
+        (!content && (newConfig.color !== oldConfig.color || newConfig.scale !== oldConfig.scale));
 
       if (needsRecreate && !dragging) {
         const lngLat = lngLatChanged
           ? newConfig.lngLat
           : (state.marker.getLngLat().toArray() as [number, number]);
-        recreateMarker(this, state, newConfig, lngLat);
+        recreateMarker(this, state, newConfig, lngLat, content);
       } else {
         // Removing the marker mid-drag would drop the map listener MapLibre
         // fires `dragend` from: the drag would stop and `marker:drag_end`
         // never be pushed. Recreate once the drag is over, from the config
-        // current by then. MapLibre runs `once` listeners after `on` ones,
-        // so `marker:drag_end` is pushed first.
+        // and the slot current by then. MapLibre runs `once` listeners after
+        // `on` ones, so `marker:drag_end` is pushed first.
         if (needsRecreate && !state.recreateOnDragEnd) {
           state.recreateOnDragEnd = true;
           state.marker.once('dragend', () => {
             state.recreateOnDragEnd = false;
             const droppedAt = state.marker.getLngLat().toArray() as [number, number];
-            recreateMarker(this, state, state.config, droppedAt);
+            recreateMarker(this, state, state.config, droppedAt, this._maplibrex_marker_content);
           });
         }
 
@@ -357,9 +443,13 @@ export const MarkerHook: LiveViewHook = {
     // Removes the marker from its map, or, while it waits for one, stops waiting.
     const stopFollowing: (() => void) | undefined = this._maplibrex_marker_follow;
     this._maplibrex_marker_follow = undefined;
+    const content: SlotContent | undefined = this._maplibrex_marker_content;
+    this._maplibrex_marker_content = undefined;
 
     try {
       stopFollowing?.();
+      // The slot goes with the element, which LiveView has taken out.
+      content?.dispose();
     } catch (error) {
       console.error('[MaplibreX] Error destroying marker:', error);
     }

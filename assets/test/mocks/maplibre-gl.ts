@@ -2054,19 +2054,26 @@ export const MARKER_POPUP_OFFSET = {
   right: [-MARKER_RADIUS, (MARKER_HEIGHT - MARKER_RADIUS) * -1]
 };
 
+/**
+ * MapLibre's `Marker`. Its element (#122) is the one given as `element`, or
+ * a `div` of its own (MapLibre draws the default pin in it); `addTo` takes
+ * the marker off the map it was on and appends the element to the new map's
+ * canvas container, and `remove` takes the element out of the document.
+ */
 export class Marker extends Emitter {
   static instances: Marker[] = [];
   lngLat: [number, number] = [0, 0];
   popup?: Popup;
   draggable: boolean;
   removed = false;
-  element = document.createElement('div');
+  element: HTMLElement;
   map?: FakeMap;
   private dragState: 'inactive' | 'pending' | 'active' = 'inactive';
 
   constructor(public options: Record<string, any> = {}) {
     super();
     this.draggable = !!options.draggable;
+    this.element = options.element ?? document.createElement('div');
     Marker.instances.push(this);
   }
 
@@ -2076,7 +2083,10 @@ export class Marker extends Emitter {
   });
   getLngLat = () => ({ lng: this.lngLat[0], lat: this.lngLat[1], toArray: () => [...this.lngLat] });
   addTo = vi.fn((map: FakeMap) => {
+    if (this.map) this.remove();
     this.map = map;
+    this.removed = false;
+    map.getCanvasContainer().appendChild(this.element);
     return this;
   });
 
@@ -2152,12 +2162,14 @@ export class Marker extends Emitter {
   setRotationAlignment = vi.fn(() => this);
   getElement = () => this.element;
   // Like MapLibre, removing a marker drops its map listeners (cutting short a
-  // drag in progress, without `dragend`) and closes its popup.
+  // drag in progress, without `dragend`), takes its element out and closes
+  // its popup.
   remove = vi.fn(() => {
     this.map?.off('mousemove', this.onMove);
     this.map?.off('mouseup', this.onUp);
     this.map = undefined;
     this.removed = true;
+    this.element.remove();
     this.popup?.remove();
     return this;
   });
