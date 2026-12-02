@@ -388,7 +388,8 @@ several in one corner, keep the order of the template. Markers and popups too
 can come before or after their map and follow their assigns; a map style change
 leaves them alone. A marker given `transition` moves to a new position over that
 many milliseconds instead of jumping there, as a vehicle of a live fleet does
-between two reports. All of these also come back on a `<.map>` that is removed
+between two reports. A `geojson_layer` whose features have ids gives the map
+only the features that changed in new `data`. All of these also come back on a `<.map>` that is removed
 and rendered again under the same id (behind `:if`, say). `deckgl_layer` too
 can come before or after its map, follows its assigns and comes back on a map
 rendered again under its id; several on one map draw in the order of the

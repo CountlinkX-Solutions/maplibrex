@@ -215,14 +215,17 @@ changes it, and leaves it on the map when it goes.
 A component applies its attributes. It changes a property of its layer when
 the rendered value of that property changes (to MapLibre's default when
 the attribute leaves it out), and `geojson_layer` gives its source new data
-when `data` changes. After a style change, and on a map rendered again
+when `data` changes (only what changed, when its features have ids: see
+"Updating part of the data" in `MaplibreX.Components.GeoJSONLayer`). After a style change, and on a map rendered again
 under its id, it puts its layer and source back from its attributes (and,
 for `geojson_layer`, from the commands it was given).
 
 So a value your code sets on a component's layer or source, with
 `setPaintProperty`, `setLayoutProperty`, `setFilter` or `setData`, lasts
 until the next render that changes that property, or the next style
-change. A change that has to last belongs in the attributes, or, for
+change. Data your code gives a `geojson_layer`'s source (`setData` or
+`updateData`) leaves the layer not knowing what the source holds, so its
+next new data goes whole, not as a difference. A change that has to last belongs in the attributes, or, for
 `geojson_layer`, in its commands (see `MaplibreX.Components.GeoJSONLayer`),
 which your JavaScript can dispatch too, and which last through style
 changes. To take a component's layer or source off the map, remove the
@@ -232,8 +235,9 @@ component.
 
 Feature state is your application's: no component sets it, and none puts
 it back. MapLibre keeps it with the source. New data, which `geojson_layer`
-gives its source with `setData`, keeps the state of each feature id; a
-source added again starts with none. A component's source is added again:
+gives its source with `setData`, or, for features with ids, as what changed
+with `updateData`, keeps the state of each feature id; a source added again
+starts with none. A component's source is added again:
 
 * on each style change made through the map
   (`MaplibreX.Components.Map.set_style/2`, `map:set_style`, a new `style`

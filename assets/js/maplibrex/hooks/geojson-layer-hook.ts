@@ -9,10 +9,13 @@
  * once no other layer uses it (#18). A source or layer with its id that was
  * already on the map is taken over and left there (#46).
  *
- * New data goes to the source with `setData` and new cluster radius or max
- * zoom with `setClusterOptions`; any other source change (turning clustering
- * off, cluster properties, `generateId`, `promoteId`, #108) replaces the
- * source under the layer.
+ * New data goes to the source through the layer's FeatureWriter
+ * (core/feature-writer.ts): as what changed (`updateData`) when the features
+ * have ids of their own, otherwise whole (`setData`), as before 0.6.0
+ * (#137). New cluster radius or max zoom go with `setClusterOptions`; any
+ * other source change (turning clustering off, cluster properties,
+ * `generateId`, `promoteId`, #108) replaces the source under the layer, with
+ * all of the data.
  *
  * The data is in its own attribute, `data-geojson`, apart from the rest of the
  * config in `data-config` (#47), so that LiveView sends it again only when it
@@ -58,6 +61,7 @@ import { type InPlaceUpdate, type InPlaceUpdates, ManagedSource, type SourceSpec
 import { listenForCommands } from '../core/dom-commands';
 import { isEqual } from '../core/managed-item';
 import { type ElementData, readData } from '../core/element-data';
+import { FeatureWriter } from '../core/feature-writer';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
 import { cursorFor, featureListenersFor } from './layer-hook';
@@ -109,6 +113,8 @@ interface GeoJSONLayerHookState {
   data: ElementData;
   commanded: Commanded;
   source: ManagedSource;
+  /** Gives the source its data; what #138 and #140 build on. */
+  writer: FeatureWriter;
   layer: ManagedLayer;
   /** Every click and hover listener of the layer, made once; those it asks for are on the map. */
   listeners: Record<string, LayerListener>;
@@ -120,17 +126,26 @@ interface GeoJSONLayerHookContext extends HookContext {
   _maplibrex_geojson_layer?: GeoJSONLayerHookState;
 }
 
-const CLUSTER_OPTIONS: InPlaceUpdate = {
-  method: 'setClusterOptions',
-  args: (spec) => [{ cluster: spec.cluster, clusterMaxZoom: spec.clusterMaxZoom, clusterRadius: spec.clusterRadius }]
-};
+const clusterOptionsOf = (spec: SourceSpec) => ({
+  cluster: spec.cluster,
+  clusterMaxZoom: spec.clusterMaxZoom,
+  clusterRadius: spec.clusterRadius
+});
 
-const GEOJSON_UPDATES: InPlaceUpdates = {
-  data: { method: 'setData', args: (spec) => [spec.data] },
-  cluster: CLUSTER_OPTIONS,
-  clusterMaxZoom: CLUSTER_OPTIONS,
-  clusterRadius: CLUSTER_OPTIONS
-};
+/** What the source takes in place: new data and new cluster options, both through `writer`. */
+function inPlaceUpdates(writer: FeatureWriter): InPlaceUpdates {
+  const clusterOptions: InPlaceUpdate = {
+    method: 'setClusterOptions',
+    args: (spec) => [clusterOptionsOf(spec)],
+    apply: (source, spec) => writer.clusterOptions(source, clusterOptionsOf(spec))
+  };
+  return {
+    data: { method: 'setData', args: (spec) => [spec.data], apply: (source, spec) => writer.write(source, spec) },
+    cluster: clusterOptions,
+    clusterMaxZoom: clusterOptions,
+    clusterRadius: clusterOptions
+  };
+}
 
 const sourceIdOf = (config: GeoJSONLayerConfig) => `${config.id}-source`;
 
@@ -224,25 +239,46 @@ export const GeoJSONLayerHook: LiveViewHook = {
       const commanded: Commanded = { paint: {}, layout: {} };
       let sourceLoaded = false;
 
+      let managed: ManagedSource | undefined;
+      const writer = new FeatureWriter(() => managed?.ownSource());
       const source = new ManagedSource(mapId, sourceId, desiredSource(config, data, commanded), {
         label: `GeoJSON source "${sourceId}"`,
-        inPlace: GEOJSON_UPDATES,
+        inPlace: inPlaceUpdates(writer),
+        onAdd: (added, spec) => writer.added(added, spec),
         listeners: {
           sourcedata: (e, map) => {
+            // Data that waited for MapLibre to be done with the last goes now.
+            try {
+              writer.flush();
+            } catch (error) {
+              console.error(`[MaplibreX] Error updating GeoJSON source "${sourceId}":`, error);
+            }
             // The `sourcedata` of a removal carries the source id too.
             if (sourceLoaded || !e.isSourceLoaded || !map.getSource(sourceId)) return;
             sourceLoaded = true;
             push(this, 'layer:source_loaded', { layer_id: layerId, layerId, sourceId });
-          }
+          },
+          sourcedataloading: (e) => writer.loading(e)
         }
       });
+      managed = source;
       const listeners = featureListeners(this, layerId);
       const layer = new ManagedLayer(mapId, layerId, desiredLayer(config, commanded), {
         label: `GeoJSON layer "${layerId}"`,
         listeners: featureListenersFor(this, listeners),
         cursor: cursorFor(this, config.cursor)
       });
-      const state: GeoJSONLayerHookState = { config, configText, data, commanded, source, layer, listeners, stopCommands: () => {} };
+      const state: GeoJSONLayerHookState = {
+        config,
+        configText,
+        data,
+        commanded,
+        source,
+        writer,
+        layer,
+        listeners,
+        stopCommands: () => {}
+      };
       this._maplibrex_geojson_layer = state;
 
       const updateLayer = () => layer.update(desiredLayer(state.config, commanded));

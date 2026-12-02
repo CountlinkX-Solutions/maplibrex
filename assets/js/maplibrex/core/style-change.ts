@@ -240,6 +240,11 @@ export function announceStyleChanges(map: Map, isComing: () => boolean): void {
   announcers.set(map, isComing);
 }
 
+/** Whether a style change is in progress on `map`, or announced to an item that asked to wait for it. */
+export function isStyleChanging(map: Map): boolean {
+  return changes.has(map);
+}
+
 /**
  * If a style change is in progress on `map`, or, with `includeAnnounced`,
  * announced, call `callback` once it has settled (see the module comment) and

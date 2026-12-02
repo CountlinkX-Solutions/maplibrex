@@ -6,7 +6,8 @@
  * that source is added again. These tests pin when that happens, with the
  * source of a geojson_layer, `<id>-source`:
  *
- * - new data goes to the same source (`setData`): the state stays;
+ * - new data goes to the same source (`setData`, or `updateData` for
+ *   features with ids, #137): the state stays;
  * - a style change, diffed in or rebuilt: the style the map takes is the one
  *   asked for (core/style-change.ts passes it to MapLibre as it is), which
  *   does not have the component's source, so MapLibre removes it and the
@@ -63,11 +64,23 @@ afterEach(() => {
 });
 
 describe("feature state on a geojson_layer's source", () => {
-  it('stays through new data, which goes to the same source', () => {
+  it('stays through new data, which goes to the same source: what changed, by id (#137)', () => {
     const { map, m } = selectedOnMap();
     const source = map.getSource(SOURCE);
 
     m.update(config(), (el) => el.setAttribute('data-geojson', JSON.stringify({ ...DATA, features: [point(1)] })));
+
+    expect(source.updateData).toHaveBeenCalledTimes(1);
+    expect(map.getSource(SOURCE)).toBe(source);
+    expect(map.getFeatureState(QUAKE)).toEqual(SELECTED);
+  });
+
+  it('stays through new data without ids, which goes whole to the same source', () => {
+    const { map, m } = selectedOnMap();
+    const source = map.getSource(SOURCE);
+    const { id: _id, ...unnamed } = point(1);
+
+    m.update(config(), (el) => el.setAttribute('data-geojson', JSON.stringify({ ...DATA, features: [unnamed] })));
 
     expect(source.setData).toHaveBeenCalledTimes(1);
     expect(map.getSource(SOURCE)).toBe(source);

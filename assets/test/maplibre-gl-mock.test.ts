@@ -2660,6 +2660,81 @@ describe('FakeMap sources', () => {
   });
 });
 
+// The geojson source's `updateData` changes its data as MapLibre changes
+// the data it keeps (#137): checked against MapLibre's own functions, which
+// the installed maplibre-gl ships (`src/source/geojson_source_diff.ts`).
+describe('FakeMap geojson updateData', () => {
+  afterEach(resetEnvironment);
+
+  const point = (x: number) => ({ type: 'Point', coordinates: [x, 0] });
+  const feature = (id: unknown, x: number, properties: Record<string, unknown> = {}) => ({
+    type: 'Feature',
+    ...(id === undefined ? {} : { id }),
+    geometry: point(x),
+    properties
+  });
+  const DATA = {
+    type: 'FeatureCollection',
+    features: [feature(1, 1, { a: 1, b: 2 }), feature('two', 2, { a: 1 }), feature(3, 3)]
+  };
+
+  it.each([
+    ['removes, then adds, then updates', { remove: [3], add: [feature(4, 4)], update: [{ id: 'two', newGeometry: point(9) }] }],
+    ['replaces a feature added with an id that is there', { add: [feature(1, 7, { c: 3 })] }],
+    [
+      'removes, adds and changes properties',
+      { update: [{ id: 1, removeProperties: ['b'], addOrUpdateProperties: [{ key: 'a', value: 5 }, { key: 'z', value: null }] }] }
+    ],
+    ['removes all properties', { update: [{ id: 1, removeAllProperties: true }] }],
+    ['ignores an update of an id that is not there, or one that changes nothing', { update: [{ id: 99, newGeometry: point(9) }, { id: 1 }] }],
+    ['removes everything, then adds', { removeAll: true, add: [feature(5, 5)] }]
+  ])("%s, as MapLibre's applySourceDiff does", async (_what, diff) => {
+    const { applySourceDiff, toUpdateable } = await import('../node_modules/maplibre-gl/src/source/geojson_source_diff.ts');
+    const map = new FakeMap();
+    map.addSource('s', { type: 'geojson', data: DATA });
+    const expected = toUpdateable(JSON.parse(JSON.stringify(DATA)))!;
+    applySourceDiff(expected, JSON.parse(JSON.stringify(diff)));
+
+    const source = map.getSource('s');
+    await source.updateData(diff);
+
+    expect(source.data).toEqual({ type: 'FeatureCollection', features: [...expected.values()] });
+    expect(source.serialize().data).toEqual(source.data);
+  });
+
+  it('finds the features by the property promoteId names', () => {
+    const map = new FakeMap();
+    map.addSource('s', {
+      type: 'geojson',
+      promoteId: 'uuid',
+      data: { type: 'FeatureCollection', features: [feature(undefined, 1, { uuid: 'a' }), feature(undefined, 2, { uuid: 'b' })] }
+    });
+
+    map.getSource('s').updateData({ remove: ['a'], update: [{ id: 'b', newGeometry: point(5) }] });
+
+    expect(map.getSource('s').data.features).toEqual([feature(undefined, 5, { uuid: 'b' })]);
+  });
+
+  it("refuses data without an id on every feature, MapLibre's error, which it fires as an error event", () => {
+    const map = new FakeMap();
+    map.addSource('s', { type: 'geojson', data: { type: 'FeatureCollection', features: [feature(undefined, 1)] } });
+
+    expect(() => map.getSource('s').updateData({ remove: [1] })).toThrow(
+      'GeoJSONSource "s": GeoJSON data is not compatible with updateData'
+    );
+  });
+
+  it('is loaded unless the test says its worker is busy', () => {
+    const map = new FakeMap();
+    map.addSource('s', { type: 'geojson', data: DATA });
+    const source = map.getSource('s');
+
+    expect(source.loaded()).toBe(true);
+    source.workerBusy = true;
+    expect(source.loaded()).toBe(false);
+  });
+});
+
 // MapLibre keeps feature state with the source: in the `TileManager` the
 // style creates for it when it is added (maplibre-gl 6.5.0
 // `tile/tile_manager.ts`), which `Style.removeSource` deletes.
