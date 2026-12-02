@@ -55,4 +55,5 @@ defmodule MaplibreX.Components do
   defdelegate zoom_range(assigns), to: MaplibreX.Components.ZoomRange
   defdelegate control_button(assigns), to: MaplibreX.Components.ControlButton
   defdelegate control_group(assigns), to: MaplibreX.Components.ControlGroup
+  defdelegate image(assigns), to: MaplibreX.Components.Image
 end

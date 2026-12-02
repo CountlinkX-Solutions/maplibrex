@@ -34,8 +34,9 @@ end
   into `handle_event/3`.
 - **Small** — the published bundle is about 112 KB (34 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
-- **Complete** — 33 components covering layers, sources, controls, 3D terrain
-  and sky, deck.gl, custom WebGL layers and flows (wind, ocean currents). A map
+- **Complete** — 34 components covering layers, sources, your own icons for
+  symbol layers, controls, 3D terrain and sky, deck.gl, custom WebGL layers and
+  flows (wind, ocean currents). A map
   can also open with a camera flight (`fly`), stay behind a loading curtain
   (`curtain`) until its first render is complete, and be drawn as a globe
   (`projection`).
@@ -325,6 +326,8 @@ that map is on it. Warnings and errors are always logged.
 **Sources** — `vector_tile_source`, `raster_tile_source`, `raster_dem_source`,
 `image_source`, `video_source`
 
+**Images** — `image`, an icon of your own for symbol layers to draw
+
 **Controls** — `navigation_control`, `scale_control`, `fullscreen_control`,
 `geolocate_control`, `attribution_control`, `terrain_control`, `control`,
 `control_button`, `control_group`, `zoom_range`
@@ -338,8 +341,8 @@ Every component is documented with attributes, events and examples on
 
 Components find their map through `map_id`, so they can sit anywhere in the
 same LiveView as their `<.map>`, or be nested in it. The layer and source
-components, `geojson_layer`, `custom_layer`, `flow_layer`, `terrain` and `sky`
-can come before or after their map and their source: each appears as soon as
+components, `geojson_layer`, `custom_layer`, `flow_layer`, `image`, `terrain`
+and `sky` can come before or after their map and their source: each appears as soon as
 the map can take it, follows its assigns, and comes back after a map style
 change. A layer or source component whose id is already on the map, from the
 map style or your own code, takes that layer or source over for its updates and

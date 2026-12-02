@@ -39,6 +39,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   animations. So in browsers with `Node.moveBefore` an animation in the
   content keeps running through re-renders; in the others it starts over
   each time LiveView re-renders the marker.
+- `<.image>` puts an image of the application's on the map for symbol
+  layers to draw ([#123]): `<.image id="truck" map_id="map" url="/images/truck.png" />`
+  registers it under its `id` (MapLibre's `map.addImage`), and a layer
+  names it in `icon-image`, as it names an image of the style's sprite.
+  A PNG, JPEG or WebP image is loaded by MapLibre's own loader; an SVG,
+  which has no size in pixels for the map, takes `width` and `height`, and
+  the browser draws it at that size (an SVG URL without them raises an
+  `ArgumentError`). `sdf` makes one icon that layers paint with
+  `icon-color`, and `pixel_ratio` sets how many pixels of the image make
+  one CSS pixel. Until the image has loaded, a transparent placeholder
+  holds its name, so a layer that names it shows it once it is in and
+  MapLibre reports nothing missing; the component does not listen to
+  `styleimagemissing`, which stays the application's. The image comes back
+  after a style change, before the layers that name it are drawn, and on a
+  map rendered again under its id, without loading again. `url`, `width`,
+  `height`, `sdf` and `pixel_ratio` follow the assigns (the image is updated
+  in place when its size and options stay, and replaced otherwise, the old
+  one shown while a new `url` loads), and removing the component removes
+  the image. An image that cannot be loaded is logged once and pushed as
+  `image:error` when asked for. An image with the same name already on the
+  map, from the style's sprite or other code, is taken over, as layers and
+  sources are. `MapHooks` has a new key, `ImageHook`.
 
 ## [0.4.1] - 2026-12-01
 
@@ -1814,6 +1836,7 @@ First public release.
 [#114]: https://github.com/CountlinkX-Solutions/maplibrex/issues/114
 [#115]: https://github.com/CountlinkX-Solutions/maplibrex/issues/115
 [#122]: https://github.com/CountlinkX-Solutions/maplibrex/issues/122
+[#123]: https://github.com/CountlinkX-Solutions/maplibrex/issues/123
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...HEAD
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...v0.4.0

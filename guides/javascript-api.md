@@ -189,6 +189,7 @@ Each component keeps these on the map registered under its `map_id`;
 | `background_layer` | a layer `<id>` |
 | `vector_tile_source`, `raster_tile_source`, `raster_dem_source`, `image_source`, `video_source` | a source `<id>` |
 | `custom_layer`, `flow_layer` | a custom layer `<id>` |
+| `image` | an image `<id>` (`map.addImage`), which symbol layers name in `icon-image`: no source or layer |
 | `deckgl_layer` | a deck.gl layer `<id>`, in a deck.gl overlay that the map's `deckgl_layer`s share; deck.gl adds MapLibre layers of its own for it, under ids of its own |
 | `terrain` | the map's terrain, from the source `source_id`: no source or layer |
 | `sky` | the map's sky: no source or layer |
@@ -196,9 +197,9 @@ Each component keeps these on the map registered under its `map_id`;
 | the control components | a control: no source or layer |
 | `zoom_range` | nothing: it listens to the map's zoom |
 
-A component whose layer or source id is already on the map, from the map's
-style or from your code, takes that layer or source over: it changes it,
-and leaves it on the map when it goes.
+A component whose layer, source or image id is already on the map, from the
+map's style or from your code, takes that layer, source or image over: it
+changes it, and leaves it on the map when it goes.
 
 ## Working with what the components manage
 

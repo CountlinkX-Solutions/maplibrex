@@ -68,7 +68,8 @@ defmodule MaplibreX.EventsAttrTest do
      @media_source},
     {C.VideoSource, :video_source,
      %{id: "s", map_id: "map", urls: ["https://video.example.com/a.mp4"], coordinates: @corners},
-     @media_source}
+     @media_source},
+    {C.Image, :image, %{id: "truck", map_id: "map", url: "/images/truck.png"}, ~w(image:error)}
   ]
 
   # The `data-config` of the first element in `html`, decoded.
