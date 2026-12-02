@@ -10,8 +10,9 @@
  *
  * The select mode lets the user select a shape of one of the drawing modes
  * set up, move it, and delete it with the Delete key. A polygon or a line
- * has vertices the user can drag, delete (right click) and add (from the
- * midpoints of its edges); dragging a vertex of a rectangle resizes it from
+ * has vertices the user can drag, delete (right click) and add, by clicking
+ * or dragging the midpoint of an edge: a drag adds the vertex and moves it,
+ * in one gesture (#155); dragging a vertex of a rectangle resizes it from
  * the opposite corner, and one of a circle resizes it around its centre,
  * keeping it round: a circle stays a circle, so its centre and radius stay
  * meaningful (draw/shapes.ts).
@@ -31,8 +32,12 @@ type TerraDrawModes = ConstructorParameters<TerraDrawModule['TerraDraw']>[0]['mo
 type SelectFlags = NonNullable<ConstructorParameters<TerraDrawModule['TerraDrawSelectMode']>[0]>['flags'];
 type ModeFlags = NonNullable<SelectFlags>[string];
 
-/** What the user can do with a vertex of a polygon or a line, in the select mode. */
-const VERTICES = { draggable: true, midpoints: true, deletable: true };
+/**
+ * What the user can do with a vertex of a polygon or a line, in the select
+ * mode. Terra Draw's `midpoints: true` adds a vertex on a click only, one
+ * with no pointer movement at all; `draggable` lets a drag add it too.
+ */
+const VERTICES = { draggable: true, midpoints: { draggable: true }, deletable: true };
 
 /** What the select mode lets the user do with a shape of each drawing mode; see the module comment. */
 const SELECT_FLAGS: Record<Exclude<DrawModeName, 'select'>, ModeFlags> = {
