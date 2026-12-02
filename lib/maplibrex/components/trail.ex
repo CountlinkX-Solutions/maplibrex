@@ -1,12 +1,13 @@
 defmodule MaplibreX.Components.Trail do
   @moduledoc """
-  A trail of the last positions of a moving marker, drawn as a line.
+  A trail of the last positions of a moving marker, or of each moving
+  point of a `<.geojson_layer>`, drawn as a line.
 
   A fleet map shows where each vehicle has just been: a line behind it,
   growing at the head as it moves and shortening at the tail. The trail is
-  kept in the browser, from the positions the map draws the marker at: the
-  LiveView sends only the marker's new `lng_lat`, as it does without a
-  trail, and never the history.
+  kept in the browser, from the positions the map draws the vehicle at: the
+  LiveView sends only the new positions, as it does without a trail, and
+  never the history.
 
   ## Examples
 
@@ -49,6 +50,25 @@ defmodule MaplibreX.Components.Trail do
         paint={%{"line-color" => "#2563eb", "line-width" => 2}}
       />
 
+  The trail of each vehicle of a fleet drawn as a layer, which gives each
+  of its points a trail of its own:
+
+      <.geojson_layer
+        id="fleet"
+        map_id="map"
+        type="circle"
+        data={@fleet}
+        promote_id="vehicle_id"
+        transition={5_000}
+      />
+      <.trail
+        id="fleet-trail"
+        map_id="map"
+        layer="fleet"
+        max_points={50}
+        paint={%{"line-color" => "#2563eb", "line-width" => 2}}
+      />
+
   ## How the trail grows
 
   * The trail follows where the marker is drawn, not only the positions it
@@ -66,6 +86,25 @@ defmodule MaplibreX.Components.Trail do
     mounted again after a reconnect, from where the marker is then. It
     starts when the marker comes on the map, whichever of the two is
     rendered first.
+
+  ## Following the points of a layer
+
+  With `layer`, the id of a `<.geojson_layer>`, the trail keeps the last
+  positions of each Point feature of that layer that has an id of its own
+  (its `"id"`, or the `promote_id` property), each as a line of its own,
+  following the rules above:
+
+  * It follows the points where the layer draws them: on each frame of a
+    move with the layer's `transition`, for new `data` and for
+    `layer:update_data` pushes alike, and at once without it.
+  * A point that comes gets a trail; the trail of a point that goes, or
+    stops being a Point, goes with it.
+  * Features without an id of their own (see "Updating part of the data"
+    in `MaplibreX.Components.GeoJSONLayer`), and features of other
+    geometries, have no trail. A new `promote_id` or `generate_id` on the
+    layer starts every trail again.
+  * The trails of a clustered layer follow its points as the data has
+    them, whether or not a cluster hides them.
 
   ## Bounds and breaks
 
@@ -90,9 +129,10 @@ defmodule MaplibreX.Components.Trail do
 
   ## Lifetime
 
-  * The trail is removed with the marker: when the `<.marker>` it follows is
+  * The trail is removed with what it follows: when the `<.marker>` is
     removed, its line goes, and a marker of the same id rendered again starts
-    a new one. A new `marker` attribute starts a new trail for that marker.
+    a new one; when the `<.geojson_layer>` is removed, all of its trails go.
+    A new `marker` or `layer` attribute starts again for what it names.
   * A map style change keeps the trail: its source and layer come back with
     the line they had.
   * New `max_points`, `max_age` or `max_distance` apply at once: positions
@@ -102,31 +142,44 @@ defmodule MaplibreX.Components.Trail do
   ## What it puts on the map
 
   The component owns a GeoJSON source, `"<id>-source"`, and a line layer
-  `"<id>"` that draws it, like a `<.geojson_layer type="line">`. The trail
-  is a feature whose `"id"` is the marker's id: a LineString from the
-  oldest position to the newest, a MultiLineString once `max_distance`
-  breaks it, and no feature while it has fewer than two positions. The
+  `"<id>"` that draws it, like a `<.geojson_layer type="line">`. Each trail
+  is a feature whose `"id"` is the id of what it follows, the marker's or
+  the point's: a LineString from the oldest position to the newest, a
+  MultiLineString once `max_distance` breaks it, and no feature while it
+  has fewer than two positions. Its properties are empty: style all the
+  trails of a layer alike, or pick some by `["id"]`, in a `filter` or a
+  `"match"` expression. The
   source has `lineMetrics` on, so that a `"line-gradient"` paint, which
   goes from `0` at the tail to `1` at the head of each piece
   (`["line-progress"]`), can fade the line towards its tail.
 
-  Each frame of a move gives the source the line again. That is little for
-  a trail of a few hundred positions, but a page of many trails moving at
-  once does that work for each of them.
+  Each frame of a move gives the source the lines that changed: only those,
+  with MapLibre's `updateData`, while they are fewer than half of the
+  trails, and all of them otherwise, as `<.geojson_layer>` does with its
+  data. A layer whose points all move at once gives its trail source all of
+  its lines on every frame MapLibre can take. Measured in Chromium 159 with
+  software WebGL (SwiftShader), maplibre-gl 6.20.0: 300 points moving at
+  once, each with a short trail, had their trails drawn again about 60
+  times a second, with the page at 60 frames a second. Longer trails cost
+  MapLibre more for each of those writes, so keep `max_points` low for a
+  large fleet.
   """
 
   use Phoenix.Component
 
   @doc """
-  Renders the trail of a marker.
+  Renders the trail of a marker, or of the points of a GeoJSON layer.
 
   ## Attributes
 
   * `id` (required) - Unique identifier: the layer's id, and, with
     `-source` after it, its source's
   * `map_id` (required) - ID of the map to draw the trail on
-  * `marker` (required) - The `id` of the `<.marker>` whose positions the
-    trail keeps
+  * `marker` - The `id` of the `<.marker>` whose positions the trail keeps
+  * `layer` - The `id` of the `<.geojson_layer>` whose points' positions
+    the trail keeps, a line for each point with an id, instead of a
+    marker's (see "Following the points of a layer" in the module docs).
+    Give `marker` or `layer`, not both
   * `max_points` - The most positions the trail keeps, the marker's own
     included: an integer of 2 or more. Defaults to `100`
   * `max_age` - How many seconds of the path the trail shows: older
@@ -138,19 +191,23 @@ defmodule MaplibreX.Components.Trail do
     `"line-width"`, `"line-opacity"`, `"line-gradient"`, ...)
   * `layout` - Layout properties of the line layer (`"line-cap"`,
     `"line-join"`, `"visibility"`, ...)
-  * `filter` - Filter expression on the trail's feature, whose id is the
-    marker's (`["id"]`)
+  * `filter` - Filter expression on the trails, whose ids (`["id"]`) are
+    those of what they follow
   * `min_zoom` - Minimum zoom level to show the trail
   * `max_zoom` - Maximum zoom level to show the trail
   * `before_id` - ID of the layer to put the trail under
 
-  A `marker` that is missing or empty, a `max_points` that is not an
+  Neither or both of `marker` and `layer`, a `max_points` that is not an
   integer of 2 or more, and a `max_age` or `max_distance` that is not a
   positive number raise an `ArgumentError`.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
   attr :marker, :string, default: nil, doc: "the id of the <.marker> to follow"
+
+  attr :layer, :string,
+    default: nil,
+    doc: "the id of the <.geojson_layer> whose points to follow, instead of a marker"
 
   attr :max_points, :integer,
     default: 100,
@@ -174,11 +231,11 @@ defmodule MaplibreX.Components.Trail do
       %{
         id: assigns.id,
         mapId: assigns.map_id,
-        marker: marker!(assigns),
         maxPoints: max_points!(assigns),
         paint: assigns.paint,
         layout: assigns.layout
       }
+      |> Map.merge(followed!(assigns))
       |> maybe_put(:maxAge, positive!(assigns, :max_age, "seconds"))
       |> maybe_put(:maxDistance, positive!(assigns, :max_distance, "metres"))
       |> maybe_put(:filter, assigns.filter)
@@ -193,14 +250,31 @@ defmodule MaplibreX.Components.Trail do
     """
   end
 
-  # `marker`: the id of the marker to follow, a non-empty string.
-  defp marker!(%{marker: id}) when is_binary(id) and id != "", do: id
+  # What the trail follows: `marker`, the id of a marker, or `layer`, the id
+  # of a geojson layer; a non-empty string, one of the two.
+  defp followed!(assigns) do
+    case {given(assigns.marker), given(assigns.layer)} do
+      {marker, nil} when marker != nil ->
+        %{marker: marker}
 
-  defp marker!(assigns) do
-    raise ArgumentError,
-          ~s(<.trail id="#{assigns.id}">: marker must be the id of the <.marker> to follow, ) <>
-            "a non-empty string, got: #{inspect(assigns.marker)}"
+      {nil, layer} when layer != nil ->
+        %{layer: layer}
+
+      {nil, nil} ->
+        raise ArgumentError,
+              ~s(<.trail id="#{assigns.id}">: give it marker, the id of the <.marker> to follow, ) <>
+                "or layer, the id of the <.geojson_layer> whose points to follow, got: " <>
+                "marker=#{inspect(assigns.marker)} and layer=#{inspect(assigns.layer)}"
+
+      _both ->
+        raise ArgumentError,
+              ~s(<.trail id="#{assigns.id}">: give it marker or layer, not both, ) <>
+                "got: marker=#{inspect(assigns.marker)} and layer=#{inspect(assigns.layer)}"
+    end
   end
+
+  defp given(id) when is_binary(id) and id != "", do: id
+  defp given(_other), do: nil
 
   # `max_points`: an integer of 2 or more; a line needs two positions.
   defp max_points!(%{max_points: count}) when is_integer(count) and count >= 2, do: count
