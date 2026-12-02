@@ -152,6 +152,9 @@ defmodule MaplibreX.MixProject do
           MaplibreX.Components.ImageSource,
           MaplibreX.Components.VideoSource
         ],
+        Images: [
+          MaplibreX.Components.Image
+        ],
         "3D & Terrain": [
           MaplibreX.Components.Terrain,
           MaplibreX.Components.Sky
