@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
+What an application needs to track a fleet and manage geofences on the map.
+`<.draw>` lets the user draw and edit shapes and sends them to the LiveView
+as GeoJSON; `<.marker>` is drawn as its slot content, animated or not;
+`<.image>` gives symbol layers the application's own icons and a built-in
+pulsing one; and a guide covers sources served from a PMTiles archive. An
+application written for 0.4.1 needs no changes.
+
 ### Added
 
 - `popup_offset` on `<.marker>`: how far from the marker's position the
@@ -1947,7 +1956,8 @@ First public release.
 [#123]: https://github.com/CountlinkX-Solutions/maplibrex/issues/123
 [#125]: https://github.com/CountlinkX-Solutions/maplibrex/issues/125
 [#131]: https://github.com/CountlinkX-Solutions/maplibrex/issues/131
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.2.1...v0.3.0

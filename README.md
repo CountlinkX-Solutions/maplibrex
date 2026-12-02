@@ -55,7 +55,7 @@ JavaScript with esbuild and its CSS with Tailwind.
 ```elixir
 def deps do
   [
-    {:maplibrex, "~> 0.4.1"}
+    {:maplibrex, "~> 0.5.0"}
   ]
 end
 ```
