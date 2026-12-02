@@ -11,11 +11,12 @@
  *
  * The drawing. Terra Draw keeps the shapes it draws in a store of its own,
  * which `stop()` clears, and draws them with GeoJSON sources and layers it
- * adds to the map's style when it starts. The hook keeps the shapes too, as
- * it last pushed them (draw/shapes.ts): those the user finished drawing and
- * has not deleted. Each time Terra Draw starts, a new Terra Draw with a new
- * adapter for the map, it is given those shapes and the current mode. So the
- * drawing comes back
+ * adds to the map's style when it starts. The hook keeps the shapes too
+ * (draw/shapes.ts): those the user finished drawing and has not deleted, as
+ * it last pushed them, and those of `features`, as it last reconciled them
+ * (below). Each time Terra Draw starts, a new Terra Draw with a new adapter
+ * for the map, it is given those shapes and the current mode. So the drawing
+ * comes back
  *
  * - after a style change the map hook makes (core/style-change.ts): Terra
  *   Draw stops before MapLibre takes the new style in, while its sources and
@@ -27,14 +28,36 @@
  *   are missing from it, and it starts again;
  * - on a map rendered again under the component's map id;
  * - after a change to `modes`, which Terra Draw takes only when it is
- *   created (draw/modes.ts). A shape of a mode no longer set up is kept, and
- *   not shown, with a warning, until its mode is set up again.
+ *   created (draw/modes.ts). Every drawing mode is set up, so a shape of a
+ *   mode `modes` does not have is shown, and the select mode does not edit
+ *   it.
  *
  * A shape the user is drawing when Terra Draw starts again is not finished,
  * and is lost; a selected shape comes back unselected.
  *
  * `mode` is set on the running Terra Draw as it changes, without starting it
  * again. `id` and `mapId` are read at mount.
+ *
+ * Features. The component renders `features`, the shapes the LiveView gives,
+ * in `data-features`, which LiveView sends again only when they change; the
+ * hook reads them then (draw/features.ts) and reconciles the drawing with
+ * them, through Terra Draw's API, which pushes nothing. `features` is the
+ * truth for the ids it names: a feature whose shape the drawing does not
+ * hold is added or replaced, and one whose id `features` named and no
+ * longer does is removed. A shape whose id `features` never named, one the
+ * user drew, is left alone; once `features` names it, it is the LiveView's
+ * like the others. Ids are the LiveView's own, integers or strings, which
+ * Terra Draw takes through the hook's id strategy.
+ *
+ * Edits in progress. A shape the user is dragging is not reconciled until
+ * the drag ends, so it never jumps under the pointer. Its edit is then
+ * pushed, and, for a shape of `features`, the shape is reconciled once the
+ * LiveView has answered the push (LiveView 1.1 and later say when), against
+ * `features` as they are then: the shape stays as the user left it if the
+ * LiveView took the edit into `features`, and goes back to the LiveView's
+ * version if not. A deletion the same way: the shape comes back unless the
+ * LiveView took it out of `features`. Without the event in `events`, that
+ * is at once: such a shape cannot be changed by the user.
  *
  * Events. A shape the user finishes is pushed as `draw:created`; an edit in
  * the select mode, once it ends (the drag of a shape or a vertex is
@@ -43,9 +66,9 @@
  * last pushed. Each payload is `{draw_id, feature}`. A vertex inserted at the
  * midpoint of an edge pushes nothing: the shape is the same, and the next
  * edit pushes it with the new vertex. Shapes Terra Draw is given or takes
- * away through its API (when it starts again, or `features` in a later
- * version) push nothing. As for every component, only the events in `events`
- * are pushed (core/push.ts).
+ * away through its API (when it starts again, and for `features`) push
+ * nothing. As for every component, only the events in `events` are pushed
+ * (core/push.ts).
  *
  * The cursor. Terra Draw sets a cursor over the map's canvas as its modes
  * change and the pointer moves over shapes. It goes through the canvas's
@@ -60,10 +83,12 @@ import type { HookContext, LiveViewHook } from '../types';
 import { claimCursor, releaseCursor } from '../core/canvas-cursor';
 import { logger } from '../core/logger';
 import { followMap, type MapDetach } from '../core/map-manager';
-import { push } from '../core/push';
+import { type ElementData, readData } from '../core/element-data';
+import { push, type PushOutcome } from '../core/push';
 import { afterStyleChange, beforeStyleChanges } from '../core/style-change';
 import { isStyleReady } from '../core/style-ready';
 import { createModes, type DrawModeName, isDrawMode, STATIC_MODE } from '../draw/modes';
+import { drawIds, normalizeFeature, sameShape } from '../draw/features';
 import { type Shape, shapeOf } from '../draw/shapes';
 import { loadTerraDraw, type TerraDrawModules } from '../utils/terra-draw-lazy-loader';
 
@@ -81,6 +106,9 @@ interface DrawConfig {
 type TerraDraw = InstanceType<TerraDrawModules['terraDraw']['TerraDraw']>;
 type FeatureId = Parameters<TerraDraw['getSnapshotFeature']>[0];
 
+/** The attribute the component renders `features` in, apart from `data-config`. */
+const FEATURES_ATTRIBUTE = 'data-features';
+
 /** The edits that end with Terra Draw's `finish` event and change a shape; see the module comment. */
 const EDITS = new Set(['dragFeature', 'dragCoordinate', 'dragCoordinateResize', 'deleteCoordinate', 'edit']);
 
@@ -93,8 +121,22 @@ interface Session {
 }
 
 class Drawing {
-  /** The shapes the user has drawn and not deleted, by id, as last pushed. */
+  /**
+   * The shapes the drawing holds, by id: those the user drew and has not
+   * deleted, as last pushed, and those of `features`, as the hook last
+   * reconciled them. What each Terra Draw it starts is given.
+   */
   private readonly shapes = new Map<FeatureId, Shape>();
+  /** `features`, the shapes the LiveView gives, by id, as the hook holds them (draw/features.ts). */
+  private given = new Map<FeatureId, Shape>();
+  /** The `data-features` they were read from. */
+  private givenData?: ElementData;
+  /** The ids `features` named at the last reconciliation: the LiveView's, which it adds, changes and removes. */
+  private readonly owned = new Set<FeatureId>();
+  /** The shapes the user is editing now: dragged, not yet let go. */
+  private readonly editing = new Set<FeatureId>();
+  /** The shapes whose edit or deletion was pushed, until the LiveView has answered it. */
+  private readonly answering = new Set<FeatureId>();
   private modules?: TerraDrawModules;
   /** The map followed, once it is there. */
   private map?: MapLibreMap;
@@ -110,7 +152,9 @@ class Drawing {
   constructor(
     private readonly hook: HookContext,
     private config: DrawConfig
-  ) {}
+  ) {
+    this.readFeatures();
+  }
 
   /** Load Terra Draw, then follow the map. */
   async mount(): Promise<void> {
@@ -127,6 +171,7 @@ class Drawing {
   update(config: DrawConfig): void {
     const previous = this.config;
     this.config = config;
+    this.readFeatures();
 
     if (previous.modes.join() !== config.modes.join()) {
       const map = this.map;
@@ -143,6 +188,90 @@ class Drawing {
     this.stopFollowing();
   }
 
+  /**
+   * Read `features` from the element, when LiveView sent them again, and
+   * reconcile the drawing with them.
+   */
+  private readFeatures(): void {
+    const data = readData(this.hook.el, FEATURES_ATTRIBUTE, [], this.givenData);
+    if (data === this.givenData) return;
+    this.givenData = data;
+
+    const given = new Map<FeatureId, Shape>();
+    for (const feature of Array.isArray(data.value) ? data.value : []) {
+      try {
+        const shape = normalizeFeature(feature);
+        given.set(shape.id as FeatureId, shape);
+      } catch (error) {
+        console.warn(
+          `[MaplibreX] <.draw id="${this.config.id}"> cannot draw feature ${JSON.stringify((feature as { id?: unknown })?.id)}:`,
+          error
+        );
+      }
+    }
+    this.given = given;
+    this.reconcile();
+  }
+
+  /**
+   * Make the drawing show `features` (or, given `only`, those of these ids):
+   * add a feature the drawing does not hold, replace one whose shape is not
+   * the one given, and remove one whose id `features` named and no longer
+   * does. A shape whose id `features` never named, one the user drew, is
+   * left alone. A shape the user is editing, or whose edit the LiveView has
+   * not answered yet, is reconciled once it has: see `edited`. Pushes
+   * nothing: what changes is what the LiveView asked for.
+   */
+  private reconcile(only?: Iterable<FeatureId>): void {
+    const ids = only ? [...only] : [...new Set([...this.given.keys(), ...this.owned])];
+    const removed: FeatureId[] = [];
+    const added: Shape[] = [];
+
+    for (const id of ids) {
+      if (this.editing.has(id) || this.answering.has(id)) continue;
+      const wanted = this.given.get(id);
+      if (!wanted) {
+        if (!this.owned.delete(id)) continue;
+        this.shapes.delete(id);
+        removed.push(id);
+        continue;
+      }
+
+      this.owned.add(id);
+      const current = this.shapes.get(id);
+      if (current && sameShape(current, wanted)) continue;
+      this.shapes.set(id, wanted);
+      removed.push(id);
+      added.push(wanted);
+    }
+
+    const draw = this.session?.started ? this.session.draw : undefined;
+    if (!draw) return;
+    const present = removed.filter((id) => draw.hasFeature(id));
+    if (present.length > 0) draw.removeFeatures(present);
+    this.show(draw, added);
+  }
+
+  /**
+   * The user's edit or deletion of the shape `id` was pushed, with
+   * `outcome`. A shape of `features` is the LiveView's: once it has
+   * answered, it is reconciled with `features` as they are then, which hold
+   * the edit if the LiveView took it, and the shape as it was if not. When
+   * the event was not pushed (the component does not push it), that is at
+   * once. A LiveView that says nothing of its answer (before 1.1) leaves the
+   * edit until `features` changes.
+   */
+  private edited(id: FeatureId, outcome: PushOutcome): void {
+    if (outcome === false) {
+      this.reconcile([id]);
+    } else if (outcome !== true) {
+      this.answering.add(id);
+      void outcome.then(() => {
+        this.answering.delete(id);
+        if (!this.destroyed) this.reconcile([id]);
+      });
+    }
+  }
   private attach(map: MapLibreMap): MapDetach {
     this.map = map;
     const onStyleData = () => this.styleChanged(map);
@@ -216,7 +345,8 @@ class Drawing {
 
       const draw = new terraDraw.TerraDraw({
         adapter: mapAdapter,
-        modes: createModes(terraDraw, config.modes.filter(isDrawMode))
+        modes: createModes(terraDraw, config.modes.filter(isDrawMode)),
+        idStrategy: drawIds
       });
       session.draw = draw;
       draw.on('finish', (id, context) => this.finished(session, id, context.action));
@@ -224,7 +354,7 @@ class Drawing {
 
       draw.start();
       registered = true;
-      this.restore(draw);
+      this.show(draw, [...this.shapes.values()]);
       session.started = true;
       this.setMode(session);
       logger.debug(`[MaplibreX] Drawing "${config.id}" started on map "${config.mapId}"`);
@@ -241,22 +371,22 @@ class Drawing {
     }
   }
 
-  /** Give `draw` the shapes drawn so far; those of a mode not set up are kept, not shown. */
-  private restore(draw: TerraDraw): void {
-    if (this.shapes.size === 0) return;
-    const shapes = [...this.shapes.values()] as Parameters<TerraDraw['addFeatures']>[0];
-    const refused = draw.addFeatures(shapes).filter((result) => !result.valid);
+  /** Give `draw` `shapes`; one Terra Draw refuses (an invalid geometry) is logged, with its id and why. */
+  private show(draw: TerraDraw, shapes: Shape[]): void {
+    if (shapes.length === 0) return;
+    const refused = draw
+      .addFeatures(shapes as Parameters<TerraDraw['addFeatures']>[0])
+      .filter((result) => !result.valid);
     if (refused.length > 0) {
       const count = refused.length === 1 ? '1 shape' : `${refused.length} shapes`;
-      console.warn(
-        `[MaplibreX] <.draw id="${this.config.id}"> does not show ${count} it cannot draw with its modes, until they are set up again:`,
-        refused
-      );
+      console.warn(`[MaplibreX] <.draw id="${this.config.id}"> cannot show ${count}:`, refused);
     }
   }
 
   private setMode(session: Session): void {
     const { mode, modes } = this.config;
+    // Terra Draw gives up a drag when its mode changes: no edit is in progress then.
+    this.editing.clear();
     try {
       session.draw?.setMode(mode && modes.includes(mode) ? mode : STATIC_MODE);
     } catch (error) {
@@ -273,6 +403,7 @@ class Drawing {
     const session = this.session;
     if (!session) return;
     this.session = undefined;
+    this.editing.clear();
     releaseCursor(session);
 
     try {
@@ -286,6 +417,7 @@ class Drawing {
   /** Terra Draw's `finish`: the user finished drawing the shape `id`, or an edit of it. */
   private finished(session: Session, id: FeatureId, action: string): void {
     if (session !== this.session) return;
+    this.editing.delete(id);
     const created = action === 'draw';
     if (!created && !EDITS.has(action)) return;
 
@@ -293,20 +425,31 @@ class Drawing {
     if (!feature) return;
     const shape = shapeOf(feature);
     this.shapes.set(id, shape);
-    push(this.hook, created ? 'draw:created' : 'draw:updated', { draw_id: this.config.id, feature: shape });
+    const outcome = push(this.hook, created ? 'draw:created' : 'draw:updated', { draw_id: this.config.id, feature: shape });
+    if (!created) this.edited(id, outcome);
   }
 
-  /** Terra Draw's `change`: the shapes `ids` were deleted, for `type` `"delete"`. */
+  /**
+   * Terra Draw's `change`, by the user (not through the API): the shapes
+   * `ids` were deleted, for `type` `"delete"`, or are being edited, for a
+   * change of their geometry before the edit's `finish`.
+   */
   private changed(session: Session, ids: FeatureId[], type: string, context?: object): void {
-    if (session !== this.session || type !== 'delete') return;
-    if (context && (context as { origin?: unknown }).origin === 'api') return;
+    const { origin, target } = (context ?? {}) as { origin?: unknown; target?: unknown };
+    if (session !== this.session || origin === 'api') return;
+
+    if (type === 'update' && target === 'geometry') {
+      for (const id of ids) if (this.shapes.has(id)) this.editing.add(id);
+      return;
+    }
+    if (type !== 'delete') return;
 
     for (const id of ids) {
       const shape = this.shapes.get(id);
       // A guide point, or a shape that was never finished.
       if (!shape) continue;
       this.shapes.delete(id);
-      push(this.hook, 'draw:deleted', { draw_id: this.config.id, feature: shape });
+      this.edited(id, push(this.hook, 'draw:deleted', { draw_id: this.config.id, feature: shape }));
     }
   }
 }

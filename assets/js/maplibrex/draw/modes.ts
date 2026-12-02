@@ -48,14 +48,23 @@ export function isDrawMode(name: unknown): name is DrawModeName {
   return (DRAW_MODES as readonly unknown[]).includes(name);
 }
 
+/** The drawing modes, every one of which is set up: see `createModes`. */
+const DRAWING_MODES = DRAW_MODES.filter((name): name is Exclude<DrawModeName, 'select'> => name !== 'select');
+
 /**
- * Terra Draw's modes for `names`, in their order, with `terraDraw`'s classes:
- * the select mode edits the shapes of the drawing modes among `names`.
+ * Terra Draw's modes for a drawing whose `modes` are `names`, with
+ * `terraDraw`'s classes: every drawing mode, so that every shape shows,
+ * whatever mode it was drawn or given in, and the select mode when `names`
+ * has it, which edits the shapes of the drawing modes among `names` only. A
+ * shape of another mode is shown, and cannot be selected (Terra Draw's
+ * select mode leaves the modes it has no flags for alone). The component
+ * draws only in a mode of `names`.
  */
 export function createModes(terraDraw: TerraDrawModule, names: readonly DrawModeName[]): TerraDrawModes {
-  const drawing = names.filter((name): name is Exclude<DrawModeName, 'select'> => name !== 'select');
+  const editable = names.filter((name): name is Exclude<DrawModeName, 'select'> => name !== 'select');
+  const modes: DrawModeName[] = names.includes('select') ? [...DRAWING_MODES, 'select'] : [...DRAWING_MODES];
 
-  return names.map((name) => {
+  return modes.map((name) => {
     switch (name) {
       case 'polygon':
         return new terraDraw.TerraDrawPolygonMode();
@@ -69,7 +78,7 @@ export function createModes(terraDraw: TerraDrawModule, names: readonly DrawMode
         return new terraDraw.TerraDrawPointMode();
       case 'select':
         return new terraDraw.TerraDrawSelectMode({
-          flags: Object.fromEntries(drawing.map((mode) => [mode, SELECT_FLAGS[mode]]))
+          flags: Object.fromEntries(editable.map((mode) => [mode, SELECT_FLAGS[mode]]))
         });
     }
   });

@@ -56,15 +56,20 @@ const fake = vi.hoisted(() => {
     readonly store = new Map<string, any>();
     /** The features given to each `addFeatures` call. */
     readonly added: any[][] = [];
+    /** The ids given to each `removeFeatures` call. */
+    readonly removed: unknown[][] = [];
+    /** The id strategy it was given: which ids it takes, and the ids of what the user draws. */
+    readonly idStrategy?: { isValidId: (id: unknown) => boolean; getId: () => unknown };
     enabled = false;
     mode = 'static';
     /** Whether the source was still on the map when Terra Draw stopped. */
     stoppedWithSource?: boolean;
     private readonly listeners: Record<string, Listener[]> = { finish: [], change: [] };
 
-    constructor(options: { adapter: FakeAdapter; modes: any[] }) {
+    constructor(options: { adapter: FakeAdapter; modes: any[]; idStrategy?: FakeTerraDraw['idStrategy'] }) {
       this.adapter = options.adapter;
       this.modes = options.modes;
+      this.idStrategy = options.idStrategy;
       FakeTerraDraw.instances.push(this);
     }
 
@@ -112,12 +117,35 @@ const fake = vi.hoisted(() => {
     addFeatures(features: any[]): { id: string; valid: boolean; reason?: string }[] {
       this.added.push(structuredClone(features));
       return features.map((feature) => {
+        if (this.idStrategy && !this.idStrategy.isValidId(feature.id)) {
+          return { id: feature.id, valid: false, reason: 'Feature has an invalid id' };
+        }
         const valid = this.modeNames.includes(feature.properties.mode);
         if (valid) this.store.set(feature.id, structuredClone(feature));
         return valid
           ? { id: feature.id, valid }
           : { id: feature.id, valid, reason: `${feature.properties.mode} mode is not in the list of instantiated modes` };
       });
+    }
+
+    hasFeature(id: unknown): boolean {
+      return this.store.has(id as string);
+    }
+
+    /** Terra Draw's `removeFeatures`: a deletion through the API, whose change says so. */
+    removeFeatures(ids: unknown[]): void {
+      this.removed.push([...ids]);
+      for (const id of ids) {
+        if (!this.store.has(id as string)) throw new Error(`No feature with id ${id}, can not delete`);
+        this.store.delete(id as string);
+      }
+      this.emit('change', ids, 'delete', { origin: 'api' });
+    }
+
+    /** The user drags the feature `id` in the select mode, to `geometry`, and has not let go yet. */
+    drag(id: unknown, geometry: unknown): void {
+      this.store.get(id as string).geometry = structuredClone(geometry);
+      this.emit('change', [id], 'update', { target: 'geometry' });
     }
 
     getSnapshotFeature(id: string): any {
@@ -133,15 +161,15 @@ const fake = vi.hoisted(() => {
     }
 
     /** The user ends an edit (`action`) of the feature `id`, which leaves it with `geometry`. */
-    finishEdit(id: string, geometry: unknown, action: string): void {
-      this.store.get(id).geometry = structuredClone(geometry);
-      this.emit('change', [id], 'update');
+    finishEdit(id: unknown, geometry: unknown, action: string): void {
+      this.store.get(id as string).geometry = structuredClone(geometry);
+      this.emit('change', [id], 'update', { target: 'geometry' });
       this.emit('finish', id, { action, mode: 'select' });
     }
 
     /** The feature `id` is deleted: by the user, or through the API with `{ origin: 'api' }`. */
-    deleteFeature(id: string, context?: object): void {
-      this.store.delete(id);
+    deleteFeature(id: unknown, context?: object): void {
+      this.store.delete(id as string);
       this.emit('change', [id], 'delete', context);
     }
 
@@ -191,10 +219,19 @@ function drawConfig(extra: Record<string, unknown> = {}) {
 /** Let Terra Draw's import, and what waits for it, settle. */
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-async function mountDraw(extra: Record<string, unknown> = {}): Promise<MountedHook> {
-  const mounted = mountHook(DrawHook, drawConfig(extra));
+async function mountDraw(
+  extra: Record<string, unknown> = {},
+  { features, pushEvent }: { features?: unknown[]; pushEvent?: (...args: unknown[]) => unknown } = {}
+): Promise<MountedHook> {
+  const attributes = features ? { 'data-features': JSON.stringify(features) } : undefined;
+  const mounted = mountHook(DrawHook, drawConfig(extra), '', { attributes, pushEvent: pushEvent as never });
   await flush();
   return mounted;
+}
+
+/** A LiveView patch that gives the component `features`, and `extra` in its config. */
+function giveFeatures(mounted: MountedHook, features: unknown[], extra: Record<string, unknown> = {}): void {
+  mounted.update(drawConfig(extra), (el) => el.setAttribute('data-features', JSON.stringify(features)));
 }
 
 /** The Terra Draw instance started last. */
@@ -308,11 +345,11 @@ describe('<.draw> starts Terra Draw on its map (#121)', () => {
 });
 
 describe('<.draw> modes (#121)', () => {
-  it('sets up the modes in modes, in their order, the line mode under the name "line"', async () => {
+  it('sets up every drawing mode, so that every shape shows, the line mode under the name "line", and the select mode', async () => {
     registerMap();
     await mountDraw();
 
-    expect(terraDraw().modeNames).toEqual(ALL_MODES);
+    expect(terraDraw().modeNames).toEqual(['polygon', 'rectangle', 'circle', 'line', 'point', 'select']);
     expect(terraDraw().modes.map((mode) => mode.kind)).toEqual([
       'polygon',
       'rectangle',
@@ -323,13 +360,17 @@ describe('<.draw> modes (#121)', () => {
     ]);
   });
 
-  it('sets up only the modes in modes, and lets the select mode edit only their shapes', async () => {
+  it('lets the select mode edit only the shapes of the modes in modes, and sets it up only when modes has it', async () => {
     registerMap();
     await mountDraw({ modes: ['polygon', 'circle', 'select'] });
 
-    expect(terraDraw().modeNames).toEqual(['polygon', 'circle', 'select']);
-    const select = terraDraw().modes[2];
+    const select = terraDraw().modes.find((mode) => mode.kind === 'select');
     expect(Object.keys(select.options.flags)).toEqual(['polygon', 'circle']);
+
+    resetEnvironment();
+    registerMap();
+    await mountDraw({ modes: ['polygon', 'circle'] });
+    expect(terraDraw().modeNames).toEqual(['polygon', 'rectangle', 'circle', 'line', 'point']);
   });
 
   it('lets the user move a shape, move its vertices and delete it in the select mode; a circle stays a circle, a rectangle a rectangle', async () => {
@@ -385,25 +426,24 @@ describe('<.draw> modes (#121)', () => {
     expect(FakeTerraDraw.instances).toHaveLength(2);
     expect(first.enabled).toBe(false);
     expect(first.stoppedWithSource).toBe(true);
-    expect(terraDraw().modeNames).toEqual(['polygon', 'select']);
+    expect(terraDraw().modeNames).toEqual(['polygon', 'rectangle', 'circle', 'line', 'point', 'select']);
+    expect(Object.keys(terraDraw().modes.find((mode) => mode.kind === 'select').options.flags)).toEqual(['polygon']);
     expect(terraDraw().added).toEqual([[polygonShape()]]);
     expect(terraDraw().getMode()).toBe('polygon');
     expect(terraDraw().adapter.config.map).toBe(map);
   });
 
-  it('keeps a shape whose mode is no longer set up, with a warning, and shows it again once it is', async () => {
+  it('keeps showing a shape whose mode is no longer in modes; the select mode no longer edits it', async () => {
     registerMap();
     const mounted = await mountDraw();
     terraDraw().finishDrawing(drawnPolygon());
 
-    mounted.update(drawConfig({ modes: ['circle'] }));
-    expect(terraDraw().store.size).toBe(0);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('<.draw id="geo"> does not show 1 shape'), [
-      expect.objectContaining({ valid: false })
-    ]);
+    mounted.update(drawConfig({ modes: ['circle', 'select'] }));
 
-    mounted.update(drawConfig({ modes: ['polygon', 'circle'] }));
     expect([...terraDraw().store.values()]).toEqual([polygonShape()]);
+    const select = terraDraw().modes.find((mode) => mode.kind === 'select');
+    expect(Object.keys(select.options.flags)).toEqual(['circle']);
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
@@ -638,5 +678,216 @@ describe('<.draw> and the cursor (#121)', () => {
     mounted.destroy();
 
     expect(map.getCanvas().style.cursor).toBe('');
+  });
+});
+
+describe('<.draw> features, the shapes the LiveView gives (#121)', () => {
+  const square = (x: number) => ({
+    type: 'Polygon',
+    coordinates: [
+      [
+        [x, 0],
+        [x + 1, 0],
+        [x + 1, 1],
+        [x, 0]
+      ]
+    ]
+  });
+  const fence = (id: unknown, x = 0, properties: Record<string, unknown> = {}) => ({
+    type: 'Feature',
+    id,
+    geometry: square(x),
+    properties: { mode: 'polygon', ...properties }
+  });
+  const depot = {
+    type: 'Feature',
+    id: 'depot',
+    geometry: { type: 'Point', coordinates: [-3.7038, 40.4168] },
+    properties: { mode: 'circle', radius: 500 }
+  };
+
+  /** What Terra Draw holds, by id. */
+  const held = () => Object.fromEntries([...terraDraw().store].map(([id, feature]) => [String(id), feature]));
+
+  /** A pushEvent that records each push and answers it only when `answer()` is called, as LiveView 1.1+ does. */
+  function liveView() {
+    const pushes: [string, any][] = [];
+    const pending: (() => void)[] = [];
+    return {
+      pushes,
+      pushEvent: (event: unknown, payload: unknown) => {
+        pushes.push([event as string, payload]);
+        return new Promise<void>((resolve) => pending.push(resolve));
+      },
+      /** The server answers every push so far; LiveView patches its re-render (`patch`) first. */
+      async answer(patch?: () => void) {
+        patch?.();
+        pending.splice(0).forEach((resolve) => resolve());
+        await flush();
+      }
+    };
+  }
+
+  it("shows the features it is given, under the LiveView's ids, a circle given as its centre and radius among them", async () => {
+    registerMap();
+    const mounted = await mountDraw({}, { features: [fence(42), depot] });
+
+    expect(terraDraw().added).toHaveLength(1);
+    const [polygon, circle] = terraDraw().added[0];
+    expect(polygon).toEqual(fence(42));
+    expect(circle.id).toBe('depot');
+    expect(circle.geometry.type).toBe('Polygon');
+    expect(circle.properties).toEqual({ mode: 'circle', center: [-3.7038, 40.4168], radius: 500 });
+    expect(mounted.hook.pushEvent).not.toHaveBeenCalled();
+  });
+
+  it("gives Terra Draw an id strategy that takes the LiveView's ids, and UUIDs for what the user draws", async () => {
+    registerMap();
+    await mountDraw();
+
+    const { idStrategy } = terraDraw();
+    expect(idStrategy!.isValidId(42)).toBe(true);
+    expect(idStrategy!.isValidId('fence-7')).toBe(true);
+    expect(idStrategy!.isValidId('')).toBe(false);
+    expect(idStrategy!.getId()).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('follows a change to features: adds a new id, updates a changed one, removes one no longer there, and pushes nothing', async () => {
+    registerMap();
+    const mounted = await mountDraw({}, { features: [fence(42), fence(43, 5), depot] });
+
+    giveFeatures(mounted, [fence(42, 2), fence(43, 5), fence('new', 9)]);
+
+    expect(held()).toEqual({ '42': fence(42, 2), '43': fence(43, 5), new: fence('new', 9) });
+    expect(mounted.hook.pushEvent).not.toHaveBeenCalled();
+  });
+
+  it('reads features again only when the LiveView sends them again', async () => {
+    registerMap();
+    const mounted = await mountDraw({ mode: 'polygon' }, { features: [fence(42)] });
+    const calls = terraDraw().added.length;
+
+    mounted.update(drawConfig({ mode: 'select' }));
+
+    expect(terraDraw().added).toHaveLength(calls);
+    expect(terraDraw().removed).toEqual([]);
+  });
+
+  it('leaves a shape the user drew alone, until the LiveView names its id: then the LiveView owns it', async () => {
+    registerMap();
+    const mounted = await mountDraw({ mode: 'polygon' }, { features: [fence(42)] });
+    terraDraw().finishDrawing(drawnPolygon('drawn'));
+
+    giveFeatures(mounted, [fence(42, 3)]);
+    expect(Object.keys(held()).sort()).toEqual(['42', 'drawn']);
+
+    // The LiveView keeps what draw:created delivered: nothing to change.
+    giveFeatures(mounted, [fence(42, 3), polygonShape('drawn')]);
+    expect(terraDraw().removed).toEqual([[42]]);
+    expect(terraDraw().added.flat().map((feature) => feature.id)).not.toContain('drawn');
+    expect(held().drawn).toEqual(drawnPolygon('drawn'));
+
+    giveFeatures(mounted, [fence(42, 3)]);
+    expect(Object.keys(held())).toEqual(['42']);
+  });
+
+  it('keeps an edit in progress: a feature the user is dragging is left alone, and settled once the LiveView has answered the edit', async () => {
+    registerMap();
+    const server = liveView();
+    const mounted = await mountDraw({ mode: 'select' }, { features: [fence(42)], pushEvent: server.pushEvent });
+
+    terraDraw().drag(42, square(1));
+    giveFeatures(mounted, [fence(42, 7)]);
+    expect(held()['42'].geometry).toEqual(square(1));
+
+    terraDraw().finishEdit(42, square(2), 'dragFeature');
+    expect(server.pushes).toEqual([['draw:updated', { draw_id: 'geo', feature: fence(42, 2) }]]);
+
+    // The LiveView takes the edit: its re-render gives it back, and the shape stays.
+    await server.answer(() => giveFeatures(mounted, [fence(42, 2)]));
+    expect(held()['42']).toEqual(fence(42, 2));
+    expect(terraDraw().removed).toEqual([]);
+  });
+
+  it('puts an edited feature back as the LiveView has it when the LiveView does not take the edit', async () => {
+    registerMap();
+    const server = liveView();
+    await mountDraw({ mode: 'select' }, { features: [fence(42)], pushEvent: server.pushEvent });
+
+    terraDraw().finishEdit(42, square(2), 'dragCoordinate');
+    expect(held()['42'].geometry).toEqual(square(2));
+
+    await server.answer();
+
+    expect(held()['42']).toEqual(fence(42));
+  });
+
+  it('puts an edited feature back at once when the component does not push draw:updated: features is the truth', async () => {
+    registerMap();
+    await mountDraw({ mode: 'select', events: ['draw:created'] }, { features: [fence(42)] });
+
+    terraDraw().finishEdit(42, square(2), 'dragFeature');
+
+    expect(held()['42']).toEqual(fence(42));
+  });
+
+  it('brings a feature the user deleted back, unless the LiveView takes it out of features', async () => {
+    registerMap();
+    const server = liveView();
+    const mounted = await mountDraw({ mode: 'select' }, { features: [fence(42), fence(43, 5)], pushEvent: server.pushEvent });
+
+    terraDraw().deleteFeature(42);
+    terraDraw().deleteFeature(43);
+    expect(server.pushes.map(([event, { feature }]) => [event, feature.id])).toEqual([
+      ['draw:deleted', 42],
+      ['draw:deleted', 43]
+    ]);
+
+    // The LiveView deletes 43 and keeps 42.
+    await server.answer(() => giveFeatures(mounted, [fence(42)]));
+
+    expect(held()).toEqual({ '42': fence(42) });
+  });
+
+  it('shows a feature whose mode is not in modes, which the select mode does not edit', async () => {
+    registerMap();
+    await mountDraw({ mode: 'select', modes: ['polygon', 'select'] }, { features: [depot] });
+
+    expect(Object.keys(held())).toEqual(['depot']);
+    const select = terraDraw().modes.find((mode) => mode.kind === 'select');
+    expect(Object.keys(select.options.flags)).toEqual(['polygon']);
+  });
+
+  it('shows the features, with nothing to edit, in no mode', async () => {
+    registerMap();
+    await mountDraw({ mode: null }, { features: [fence(42), depot] });
+
+    expect(Object.keys(held()).sort()).toEqual(['42', 'depot']);
+    expect(terraDraw().getMode()).toBe('static');
+  });
+
+  it('brings the features back after a style change, and on a map rendered again', async () => {
+    const map = registerMap();
+    const mounted = await mountDraw({}, { features: [fence(42)] });
+    giveFeatures(mounted, [fence(42), depot]);
+
+    changeStyle(map as never, DARK_URL);
+    map.respondToStyleRequest(DARK);
+    await flush();
+    expect(Object.keys(held()).sort()).toEqual(['42', 'depot']);
+
+    MapManager.unregister('map', map as never);
+    map.remove();
+    registerMap();
+    expect(Object.keys(held()).sort()).toEqual(['42', 'depot']);
+  });
+
+  it('shows features given before Terra Draw has loaded, or before the map is there', async () => {
+    const mounted = mountHook(DrawHook, drawConfig(), '', { attributes: { 'data-features': JSON.stringify([fence(42)]) } });
+    giveFeatures(mounted, [fence(42), fence(43, 5)]);
+    await flush();
+    registerMap();
+
+    expect(Object.keys(held()).sort()).toEqual(['42', '43']);
   });
 });
