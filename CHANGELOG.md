@@ -149,6 +149,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   animation, a colour not in hexadecimal, a `size` outside 1 to 512 and a
   `period` that is not a number over 0 raise an `ArgumentError`.
 
+### Documentation
+
+- A PMTiles guide, in the HexDocs extras ([#120]): a map can read its tiles
+  from a PMTiles archive, one static file, with no tile server and no
+  change to MaplibreX. The application installs `pmtiles`, registers its
+  protocol in `app.js` (`addProtocol("pmtiles", new Protocol().tile)`, from
+  `maplibre-gl` and `pmtiles`), and gives a `pmtiles://` URL to the `url` of
+  `<.vector_tile_source>` or `<.raster_tile_source>`, or to a source of the
+  map's `style`. The protocol registered in `app.js` is the one the
+  components' maps use, as MaplibreX imports the application's
+  `maplibre-gl`. The guide covers an archive served from the application's
+  `priv/static`, for which `Plug.Static` answers range requests, and style
+  changes, after which the components add their sources back and the
+  sources read the archive again. It says what was tested, in Chromium
+  with maplibre-gl 6.20.0 and 5.24.1 and pmtiles 4.5.0, and what was not.
+  The HEEx examples of the guides now compile in the test suite, as those
+  of the README and of the module docs do.
+
 ## [0.4.1] - 2026-12-01
 
 ### Added
@@ -1922,6 +1940,7 @@ First public release.
 [#111]: https://github.com/CountlinkX-Solutions/maplibrex/issues/111
 [#114]: https://github.com/CountlinkX-Solutions/maplibrex/issues/114
 [#115]: https://github.com/CountlinkX-Solutions/maplibrex/issues/115
+[#120]: https://github.com/CountlinkX-Solutions/maplibrex/issues/120
 [#121]: https://github.com/CountlinkX-Solutions/maplibrex/issues/121
 [#122]: https://github.com/CountlinkX-Solutions/maplibrex/issues/122
 [#123]: https://github.com/CountlinkX-Solutions/maplibrex/issues/123
