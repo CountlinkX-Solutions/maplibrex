@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documented ([#155]). Only a click on the midpoint added one, and only a
   click with no pointer movement at all: a drag panned the map, or moved
   the shape or its nearest corner instead. A click still adds a vertex.
+- In the select mode of `<.draw>`, a vertex added by clicking the midpoint
+  of an edge pushes `draw:updated` with the shape as it is then, like any
+  other edit ([#156]). Nothing was pushed: the LiveView learnt of the
+  vertex only with the next edit of the shape, and `features` kept the
+  shape without it. The component now holds the vertex too, so Terra Draw
+  starting again, as after a style change, no longer loses it. Dragging
+  the midpoint pushes once, when the drag ends, with the vertex where it
+  was let go.
 
 ## [0.6.0] - 2026-12-02
 
@@ -2140,6 +2148,7 @@ First public release.
 [#140]: https://github.com/CountlinkX-Solutions/maplibrex/issues/140
 [#141]: https://github.com/CountlinkX-Solutions/maplibrex/issues/141
 [#155]: https://github.com/CountlinkX-Solutions/maplibrex/issues/155
+[#156]: https://github.com/CountlinkX-Solutions/maplibrex/issues/156
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...HEAD
 [0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0

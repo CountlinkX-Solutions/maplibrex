@@ -234,6 +234,26 @@ describe('<.draw> with Terra Draw (#121)', () => {
       click(map, x, y);
 
       dragUp(map, midX, midY);
+      await settle();
+
+      // Not a second time for the vertex added as the drag started (#156).
+      expect(pushes(mounted)).toEqual([
+        ['draw:updated', { draw_id: 'geo', feature: expect.objectContaining({ id: feature.id, geometry: { type: feature.geometry.type, coordinates } }) }]
+      ]);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    // Each shape: where a click selects it, the midpoint of its first edge, and its coordinates once that midpoint is clicked.
+    it.each([
+      ['polygon', square, [200, 200], [200, 100], [[[0.1, -0.1], [0.2, -0.1], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.1]]]],
+      ['line', route, [150, 400], [200, 400], [[0.1, -0.4], [0.2, -0.4], [0.3, -0.4]]]
+    ])('a click on the midpoint of an edge of a %s adds a vertex there, and pushes draw:updated with it (#156)', async (_kind, feature, [x, y], [midX, midY], coordinates) => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw({ mode: 'select', events: 'all' }, [feature]);
+      click(map, x, y);
+
+      click(map, midX, midY);
+      await settle();
 
       expect(pushes(mounted)).toEqual([
         ['draw:updated', { draw_id: 'geo', feature: expect.objectContaining({ id: feature.id, geometry: { type: feature.geometry.type, coordinates } }) }]
