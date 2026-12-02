@@ -1,6 +1,6 @@
 {
   "name": "maplibrex",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "MapLibre GL JS components for Phoenix LiveView",
   "license": "MIT",
   "author": "Yendris Rogelio Cruz Mendoza <admin@countlinkx.com>",
