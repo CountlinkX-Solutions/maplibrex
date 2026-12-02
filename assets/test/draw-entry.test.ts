@@ -60,7 +60,8 @@ describe('the maplibrex entry', () => {
 
 describe('the built files', () => {
   it('maplibrex.js imports no Terra Draw: an application that does not draw needs neither it nor a flag', () => {
-    expect(readFileSync(BUNDLE, 'utf8')).not.toContain('terra-draw');
+    // It names the packages only in the message for a <.draw> whose hook is missing (core/missing-hooks.ts).
+    expect(readFileSync(BUNDLE, 'utf8')).not.toMatch(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']terra-draw/);
   });
 
   it('draw.js imports Terra Draw and its adapter by name, when a drawing mounts, and nothing else', () => {

@@ -158,13 +158,13 @@ jobs:
             || { echo "::error::maplibre-gl is not an external import."; exit 1; }
 
       # Terra Draw is for applications that draw (#121): the bundle never
-      # names it, so an application that does not draw needs neither the
+      # imports it, so an application that does not draw needs neither the
       # packages nor a build flag. maplibrex/draw imports it by name when a
       # <.draw> mounts, and never inlines it.
       - name: Assert Terra Draw is only in maplibrex/draw, and external there
         run: |
-          if grep -q 'terra-draw' priv/static/assets/js/maplibrex.js; then
-            echo "::error::priv/static/assets/js/maplibrex.js names Terra Draw."
+          if grep -Eq '(\bfrom ?|\bimport ?\(? ?)"terra-draw' priv/static/assets/js/maplibrex.js; then
+            echo "::error::priv/static/assets/js/maplibrex.js imports Terra Draw."
             exit 1
           fi
           for package in terra-draw terra-draw-maplibre-gl-adapter; do
