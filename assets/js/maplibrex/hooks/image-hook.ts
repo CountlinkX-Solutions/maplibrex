@@ -7,23 +7,26 @@
  * once the map is registered and its style takes it, in any template order,
  * back after each style change and on a map rendered again under its id,
  * and removed by `destroyed()`. `updated()` gives it the config's `url`,
- * `width`, `height`, `sdf` and `pixelRatio`; `id` and `mapId` are read at
- * mount. An image that cannot be loaded is logged, and pushed as
- * `image:error` when the component asks for it (core/push.ts).
+ * `width`, `height`, `animation`, `sdf` and `pixelRatio`; `id` and `mapId`
+ * are read at mount. An image that cannot be loaded is logged, and pushed
+ * as `image:error` when the component asks for it (core/push.ts). An
+ * `animation` is one of the built-in animated images
+ * (images/animations.ts), drawn each frame.
  */
 
 import type { HookContext, LiveViewHook } from '../types';
 
-import { type ImageSpec, ManagedImage } from '../core/managed-image';
+import { type AnimationSpec, type ImageSpec, ManagedImage } from '../core/managed-image';
 import { push } from '../core/push';
 
-/** The `data-config` `<.image>` renders; `width` and `height` only when given. */
+/** The `data-config` `<.image>` renders: `url` (with `width` and `height` when given) or `animation`. */
 export interface ImageConfig {
   id: string;
   mapId: string;
-  url: string;
+  url?: string;
   width?: number;
   height?: number;
+  animation?: AnimationSpec;
   sdf?: boolean;
   pixelRatio?: number;
 }
@@ -40,8 +43,9 @@ function readConfig(el: HTMLElement): ImageConfig | undefined {
 function specOf(config: ImageConfig): ImageSpec {
   const pixelRatio = config.pixelRatio;
   return {
-    url: config.url,
+    ...(config.url != null ? { url: config.url } : {}),
     ...(config.width != null && config.height != null ? { width: config.width, height: config.height } : {}),
+    ...(config.animation != null ? { animation: config.animation } : {}),
     sdf: config.sdf === true,
     pixelRatio: typeof pixelRatio === 'number' && pixelRatio > 0 ? pixelRatio : 1
   };

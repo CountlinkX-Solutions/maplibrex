@@ -1250,11 +1250,16 @@ export class FakeMap extends Emitter {
    * `render/painter.ts` 510, 624-644 and 729-735, `style/style.ts` 495;
    * 6.5.0: `render/painter.ts` 558, 666 and 831-833). With the terrain off,
    * a loading style draws nothing and throws nothing.
+   *
+   * Before the custom layers, the images symbol layers name get their
+   * render callbacks (`renderImages`); after them, `render` fires, as
+   * MapLibre fires it once a frame is drawn.
    */
   renderFrame(): void {
     if (this.terrain && !this.styleDocumentLoaded) {
       throw new TypeError("Cannot read properties of undefined (reading 'shaderPreludeCode')");
     }
+    this.renderImages();
     const options = this.customLayerOptions();
     const drawn = this.layerOrder
       .map((id) => this.layers.get(id))
@@ -1266,6 +1271,36 @@ export class FakeMap extends Emitter {
       // drawn first in the opaque pass, hide what it draws under them.
       this.gl.enable(this.gl.DEPTH_TEST);
       layer.implementation.render(this.gl, options);
+    }
+    this.emit('render', { type: 'render' });
+  }
+
+  /**
+   * The render callbacks of a frame (#123): each image a symbol layer on
+   * the map names in its `icon-image` (any string in it, expressions
+   * included), when added with a `render` method (a `StyleImageInterface`),
+   * gets one call, and the pixels it then has replace the image's when it
+   * returns true, as MapLibre's tiles do before they draw
+   * (`ImageManager.dispatchRenderCallbacks`, `renderStyleImage`). An image
+   * no layer names gets no call: MapLibre calls it only for a frame that
+   * uses it.
+   */
+  private renderImages(): void {
+    const named = new Set<string>();
+    const collect = (value: unknown): void => {
+      if (typeof value === 'string') named.add(value);
+      else if (Array.isArray(value)) value.forEach(collect);
+    };
+    for (const id of this.layerOrder) {
+      const layer = this.layers.get(id);
+      if (layer?.type === 'symbol') collect(layer.layout?.['icon-image']);
+    }
+    for (const id of named) {
+      const image = this.images.get(id);
+      if (image?.userImage?.render?.()) {
+        image.data = { ...image.data, data: new Uint8Array(image.userImage.data.buffer.slice(0)) };
+        image.version += 1;
+      }
     }
   }
 
