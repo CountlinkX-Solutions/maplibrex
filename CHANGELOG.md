@@ -59,7 +59,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `outline_width`, `point_color`, `point_radius`, `selected_color` and
   `handle_color` style the shapes, and follow their assigns on the drawing
   as it is; each defaults to Terra Draw's look. A selected circle shows
-  four of its handles rather than 64.
+  four of its handles rather than 64. To store a shape the user drew under
+  an id of its own, such as a database's primary key, the LiveView replies
+  to `draw:created` with it, `{:reply, %{id: id}, socket}`, and gives the
+  shape back in `features` under it ([#131]): the shape on the map takes
+  the id before the re-render that names it is shown, so it never shows
+  twice, and its later events carry the new id. A reply id that is not an
+  integer or a non-empty string, or that another shape has, is refused with
+  a warning, and the shape keeps its own. Without a reply, nothing changes.
+  Replies need LiveView 1.1 or later.
 - `<.marker>` takes its content from its slot ([#122]): a marker with a
   slot is drawn as that content instead of MapLibre's default pin. It can
   be any HEEx, such as an `<img>`, an inline SVG, or elements styled and
@@ -1907,6 +1915,7 @@ First public release.
 [#121]: https://github.com/CountlinkX-Solutions/maplibrex/issues/121
 [#122]: https://github.com/CountlinkX-Solutions/maplibrex/issues/122
 [#123]: https://github.com/CountlinkX-Solutions/maplibrex/issues/123
+[#131]: https://github.com/CountlinkX-Solutions/maplibrex/issues/131
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...HEAD
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...v0.4.0

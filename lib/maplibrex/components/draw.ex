@@ -106,7 +106,8 @@ defmodule MaplibreX.Components.Draw do
   id, and the shape as a GeoJSON feature, as it is after the edit, or as it
   was when it was deleted. Its `"id"` is the id `features` gave it,
   unchanged, an integer or a string; a shape the user drew has a UUID, which
-  stays the same through its edits. Its `"properties"` hold `"mode"`,
+  stays the same through its edits, until the LiveView replies to its
+  `draw:created` with an id of its own (see Features). Its `"properties"` hold `"mode"`,
   the mode it was drawn in (`"polygon"`, `"rectangle"`, `"circle"`,
   `"line"` or `"point"`), and, for a circle, its centre and its radius in
   metres, which a geofence is often stored as:
@@ -165,9 +166,27 @@ defmodule MaplibreX.Components.Draw do
   and one whose id `features` no longer names is removed; none of that pushes
   an event. A shape the user drew keeps its id, and stays on the map as long
   as `features` has never named that id; once `features` names it, it
-  follows `features` like the others. So to keep a shape the user drew, put
-  it in `features` under the id `draw:created` gave it: given back under
-  another id, such as a new database id, it shows twice.
+  follows `features` like the others.
+
+  To store a shape the user drew under an id of its own, such as the
+  primary key the database gives it, the LiveView replies to `draw:created`
+  with that id and gives the shape back in `features` under it:
+
+  ```elixir
+  def handle_event("draw:created", %{"feature" => feature}, socket) do
+    geofence = Geofences.create!(feature)
+    stored = Map.put(feature, "id", geofence.id)
+    {:reply, %{id: geofence.id}, update(socket, :geofences, &[stored | &1])}
+  end
+  ```
+
+  The shape on the map takes that id before the re-render that names it is
+  shown, so it never shows twice, and its later events carry the new id.
+  Without the reply (`{:noreply, socket}`), the shape keeps its id, and given
+  back under another one, it shows twice. An id the reply gives that is not
+  an integer or a non-empty string, or that another shape has, is refused,
+  with a warning in the browser console, and the shape keeps its own.
+  Replies need LiveView 1.1 or later.
 
   The user edits the shapes of `features` as any other, in the select mode.
   A shape being dragged is left as it is until the drag ends, whatever
@@ -324,7 +343,7 @@ defmodule MaplibreX.Components.Draw do
   @draw_modes ~w(polygon circle select)
 
   def mount(_params, _session, socket) do
-    # Each geofence as a GeoJSON feature, under the id draw:created gave it.
+    # Each geofence as a GeoJSON feature, under its database id.
     {:ok, assign(socket, mode: nil, geofences: Geofences.list_features())}
   end
 
@@ -332,13 +351,15 @@ defmodule MaplibreX.Components.Draw do
     {:noreply, assign(socket, :mode, if(socket.assigns.mode == mode, do: nil, else: mode))}
   end
 
+  # The reply gives the shape on the map its database id: it never shows twice.
   def handle_event("draw:created", %{"feature" => feature}, socket) do
-    Geofences.save!(feature)
-    {:noreply, update(socket, :geofences, &(&1 ++ [feature]))}
+    geofence = Geofences.create!(feature)
+    stored = Map.put(feature, "id", geofence.id)
+    {:reply, %{id: geofence.id}, update(socket, :geofences, &(&1 ++ [stored]))}
   end
 
   def handle_event("draw:updated", %{"feature" => feature}, socket) do
-    Geofences.save!(feature)
+    Geofences.update!(feature)
     {:noreply, update(socket, :geofences, &put_feature(&1, feature))}
   end
 
@@ -347,7 +368,7 @@ defmodule MaplibreX.Components.Draw do
   end
 
   def handle_event("delete_fence", %{"id" => id}, socket) do
-    {:noreply, delete_fence(socket, id)}
+    {:noreply, delete_fence(socket, String.to_integer(id))}
   end
 
   defp delete_fence(socket, id) do
@@ -360,14 +381,14 @@ defmodule MaplibreX.Components.Draw do
   end
   ```
 
-  The ids here are the UUIDs `draw:created` gives, which `phx-value-id`
-  sends back as they are; with integer ids, convert the `"id"` a button
-  sends. A geofence stored as a centre and a radius is given as one:
+  The ids here are the database's, integers, which the events give back as
+  they are, and `phx-value-id` sends as a string, which `delete_fence`
+  converts. A geofence stored as a centre and a radius is given as one:
 
   ```elixir
   %{
     "type" => "Feature",
-    "id" => fence.feature_id,
+    "id" => fence.id,
     "geometry" => %{"type" => "Point", "coordinates" => [fence.lng, fence.lat]},
     "properties" => %{"mode" => "circle", "radius" => fence.radius, "name" => fence.name}
   }

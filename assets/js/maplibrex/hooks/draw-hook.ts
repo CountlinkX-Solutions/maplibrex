@@ -47,7 +47,9 @@
  * longer does is removed. A shape whose id `features` never named, one the
  * user drew, is left alone; once `features` names it, it is the LiveView's
  * like the others. Ids are the LiveView's own, integers or strings, which
- * Terra Draw takes through the hook's id strategy.
+ * Terra Draw takes through the hook's id strategy. A shape the user drew
+ * takes the id the LiveView replies to its `draw:created` with, before the
+ * re-render that names it is reconciled (`created`, #131).
  *
  * Edits in progress. A shape the user is dragging is not reconciled until
  * the drag ends, so it never jumps under the pointer. Its edit is then
@@ -141,6 +143,13 @@ class Drawing {
   private readonly editing = new Set<FeatureId>();
   /** The shapes whose edit or deletion was pushed, until the LiveView has answered it. */
   private readonly answering = new Set<FeatureId>();
+  /**
+   * The shapes whose `draw:created` the LiveView has not answered yet. Its
+   * answer may rename the shape (`renamed`): until then, a shape of
+   * `features` new to the drawing is held back, as it may be this one under
+   * the LiveView's id (#131).
+   */
+  private readonly creating = new Set<FeatureId>();
   private modules?: TerraDrawModules;
   /** The map followed, once it is there. */
   private map?: MapLibreMap;
@@ -258,8 +267,10 @@ class Drawing {
         continue;
       }
 
-      this.owned.add(id);
       const current = this.shapes.get(id);
+      // Possibly the shape just drawn, under the id the LiveView is about to reply with.
+      if (!current && !this.owned.has(id) && this.creating.size > 0) continue;
+      this.owned.add(id);
       if (current && sameShape(current, wanted)) continue;
       this.shapes.set(id, wanted);
       removed.push(id);
@@ -292,6 +303,62 @@ class Drawing {
         if (!this.destroyed) this.reconcile([id]);
       });
     }
+  }
+
+  /**
+   * The shape `id` the user drew was pushed as `draw:created`, with
+   * `outcome`. A LiveView that stores it under an id of its own replies with
+   * that id, `{:reply, %{id: id}, socket}`, and gives it back in `features`
+   * under it (#131). LiveView patches in the re-render that comes with the
+   * reply before it hands the reply over (phoenix_live_view 1.2.15,
+   * `View.pushWithReply`), so meanwhile the shapes of `features` new to the
+   * drawing are held back (`reconcile`); once the reply is in, the shape takes
+   * its id (`rename`) and they are reconciled: the shape is never shown twice.
+   */
+  private created(id: FeatureId, outcome: PushOutcome): void {
+    if (typeof outcome === 'boolean') return;
+    this.creating.add(id);
+    void outcome.then((reply) => {
+      this.creating.delete(id);
+      if (this.destroyed) return;
+      this.rename(id, reply);
+      if (this.creating.size === 0) this.reconcile();
+    });
+  }
+
+  /**
+   * Give the shape `id` the id `reply` names, if it names one: through
+   * Terra Draw's API, which pushes nothing. An id that is not an integer or a
+   * non-empty string, or that another shape has, is refused, with a warning;
+   * the shape keeps its own.
+   */
+  private rename(id: FeatureId, reply: unknown): void {
+    if (reply === null || typeof reply !== 'object' || !('id' in reply)) return;
+    const newId = (reply as { id: unknown }).id;
+    const shape = this.shapes.get(id);
+    // Deleted by the user meanwhile; or nothing to do.
+    if (!shape || newId === id) return;
+
+    const refusal = !drawIds.isValidId(newId)
+      ? 'an id is an integer or a non-empty string'
+      : this.shapes.has(newId as FeatureId)
+        ? 'another shape has it'
+        : undefined;
+    if (refusal) {
+      console.warn(
+        `[MaplibreX] <.draw id="${this.config.id}"> cannot give the shape ${JSON.stringify(id)} the id ` +
+          `${JSON.stringify(newId)} its draw:created was answered with: ${refusal}. It keeps its own.`
+      );
+      return;
+    }
+
+    const renamed = { ...shape, id: newId as FeatureId };
+    this.shapes.delete(id);
+    this.shapes.set(newId as FeatureId, renamed);
+    const draw = this.session?.started ? this.session.draw : undefined;
+    if (!draw) return;
+    if (draw.hasFeature(id)) draw.removeFeatures([id]);
+    this.show(draw, [renamed]);
   }
   private attach(map: MapLibreMap): MapDetach {
     this.map = map;
@@ -447,7 +514,8 @@ class Drawing {
     const shape = shapeOf(feature);
     this.shapes.set(id, shape);
     const outcome = push(this.hook, created ? 'draw:created' : 'draw:updated', { draw_id: this.config.id, feature: shape });
-    if (!created) this.edited(id, outcome);
+    if (created) this.created(id, outcome);
+    else this.edited(id, outcome);
   }
 
   /**

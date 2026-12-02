@@ -992,3 +992,143 @@ describe('<.draw> styles (#121)', () => {
     expect([0, 1, 2].map((index) => selectionPointWidth(handle(7, index)))).toEqual([undefined, undefined, undefined]);
   });
 });
+
+describe('<.draw> a drawn shape takes the id the LiveView replies to draw:created with (#131)', () => {
+  const U = 'f3b1c2d4-0000-4000-8000-0000000000aa';
+  /** What the LiveView stores and gives back: the shape draw:created delivered, under its own id. */
+  const stored = (id: unknown) => ({ ...polygonShape(U), id });
+  const square = { type: 'Polygon', coordinates: [[[5, 5], [6, 5], [6, 6], [5, 5]]] };
+
+  /** What Terra Draw holds, by id. */
+  const held = () => Object.fromEntries([...terraDraw().store].map(([id, feature]) => [String(id), feature]));
+  const addedIds = () => terraDraw().added.flat().map((feature) => feature.id);
+
+  /** A pushEvent that records each push and answers the oldest, as LiveView 1.1+ does: its re-render (`patch`) first, then the reply. */
+  function liveView() {
+    const pushes: [string, any][] = [];
+    const pending: ((reply?: unknown) => void)[] = [];
+    return {
+      pushes,
+      pushEvent: (event: unknown, payload: unknown) => {
+        pushes.push([event as string, payload]);
+        return new Promise((resolve) => pending.push(resolve));
+      },
+      async answer(reply?: unknown, patch?: () => void) {
+        patch?.();
+        pending.shift()!(reply);
+        await flush();
+      }
+    };
+  }
+
+  async function drawOne(features: unknown[] = []) {
+    registerMap();
+    const server = liveView();
+    const mounted = await mountDraw({ mode: 'polygon' }, { features, pushEvent: server.pushEvent });
+    terraDraw().finishDrawing(drawnPolygon(U));
+    expect(server.pushes.map(([event]) => event)).toEqual(['draw:created']);
+    return { mounted, server };
+  }
+
+  it('renames the drawn shape to the integer id of the reply, which the features of the same re-render name: one shape, never two', async () => {
+    const { mounted, server } = await drawOne();
+
+    await server.answer({ id: 42 }, () => giveFeatures(mounted, [stored(42)]));
+
+    expect(Object.keys(held())).toEqual(['42']);
+    expect(held()['42'].geometry).toEqual(drawnPolygon(U).geometry);
+    expect(addedIds().filter((id) => id === 42)).toHaveLength(1);
+    expect(terraDraw().removed).toEqual([[U]]);
+    expect(server.pushes).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('takes a string id too, and a reply whose re-render names it later', async () => {
+    const { mounted, server } = await drawOne();
+
+    await server.answer({ id: 'fence-7' });
+    expect(Object.keys(held())).toEqual(['fence-7']);
+
+    giveFeatures(mounted, [stored('fence-7')]);
+    expect(Object.keys(held())).toEqual(['fence-7']);
+    expect(addedIds().filter((id) => id === 'fence-7')).toHaveLength(1);
+  });
+
+  it('pushes the later edits and the deletion of the shape under its new id', async () => {
+    const { mounted, server } = await drawOne();
+    await server.answer({ id: 42 }, () => giveFeatures(mounted, [stored(42)]));
+
+    terraDraw().finishEdit(42, square, 'dragFeature');
+    terraDraw().deleteFeature(42);
+
+    expect(server.pushes.slice(1).map(([event, { feature }]) => [event, feature.id])).toEqual([
+      ['draw:updated', 42],
+      ['draw:deleted', 42]
+    ]);
+  });
+
+  it('keeps the generated id without a reply, as before: the features naming another id show it too', async () => {
+    const { mounted, server } = await drawOne();
+
+    await server.answer(undefined, () => giveFeatures(mounted, [stored(42)]));
+
+    expect(Object.keys(held()).sort()).toEqual(['42', U]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the generated id when the reply names no id, and says nothing', async () => {
+    const { server } = await drawOne();
+
+    await server.answer({ saved: true });
+
+    expect(Object.keys(held())).toEqual([U]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('refuses an id another shape has, in one log line, and the drawn shape keeps its own', async () => {
+    const { server } = await drawOne([{ ...stored(42), geometry: square }]);
+
+    await server.answer({ id: 42 });
+
+    expect(Object.keys(held()).sort()).toEqual(['42', U]);
+    expect(held()['42'].geometry).toEqual(square);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain(`cannot give the shape "${U}" the id 42`);
+    expect(warn.mock.calls[0][0]).toContain('another shape has it');
+  });
+
+  it.each([[1.5], [''], [null], [{ key: 1 }]])(
+    'refuses an id that is neither an integer nor a non-empty string (%j), in one log line',
+    async (id) => {
+      const { server } = await drawOne();
+
+      await server.answer({ id });
+
+      expect(Object.keys(held())).toEqual([U]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('an id is an integer or a non-empty string');
+    }
+  );
+
+  it('holds back only shapes new to it, and only until the reply: other changes apply at once', async () => {
+    const seven = { ...stored(7), geometry: square };
+    const { mounted, server } = await drawOne([seven]);
+
+    const movedSeven = { ...seven, geometry: { type: 'Polygon', coordinates: [[[8, 8], [9, 8], [9, 9], [8, 8]]] } };
+    giveFeatures(mounted, [movedSeven, stored(8)]);
+    expect(held()['7'].geometry).toEqual(movedSeven.geometry);
+    expect(held()['8']).toBeUndefined();
+
+    await server.answer(undefined);
+    expect(held()['8']).toEqual(stored(8));
+  });
+
+  it('does not bring back a shape the user deleted before the reply', async () => {
+    const { server } = await drawOne();
+    terraDraw().deleteFeature(U);
+
+    await server.answer({ id: 42 });
+
+    expect(held()).toEqual({});
+  });
+});
