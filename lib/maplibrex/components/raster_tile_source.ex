@@ -50,6 +50,23 @@ defmodule MaplibreX.Components.RasterTileSource do
         paint={%{"raster-opacity" => 0.85}}
       />
 
+  ## PMTiles
+
+  With the protocol of the `pmtiles` npm package registered in the
+  application's `app.js`, `url` takes a `pmtiles://` URL, and the source
+  reads its tiles from a PMTiles archive, one static file:
+
+      <.raster_tile_source
+        id="toner"
+        map_id="my-map"
+        url="pmtiles://https://pmtiles.io/stamen_toner(raster)CC-BY+ODbL_z3.pmtiles"
+      />
+
+  The protocol does not tell MapLibre the size of the archive's tiles: give
+  `tile_size` when it is not 512 pixels. The [PMTiles guide](pmtiles.md)
+  has the lines for `app.js`, and serving an archive from the application's
+  `priv/static`.
+
   ## Events
 
   The raster tile source pushes only the events its `events` attribute names, none
@@ -83,7 +100,8 @@ defmodule MaplibreX.Components.RasterTileSource do
 
   * `id` (required) - Unique identifier for the source
   * `map_id` (required) - ID of the map to attach to
-  * `url` - TileJSON URL (either url or tiles must be provided)
+  * `url` - TileJSON URL, or a `pmtiles://` URL (see "PMTiles" in the
+    module documentation) (either url or tiles must be provided)
   * `tiles` - List of tile URL templates (e.g., ["https://a.tile.com/{z}/{x}/{y}.png"])
   * `tile_size` - Size of tiles in pixels (default: 512, common values: 256, 512)
   * `min_zoom` - Minimum zoom level (default: 0)
