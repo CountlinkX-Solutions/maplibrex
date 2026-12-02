@@ -128,6 +128,15 @@ const fake = vi.hoisted(() => {
       });
     }
 
+    /** The options given to each `updateModeOptions` call, as [mode, options]. */
+    readonly modeOptions: [string, any][] = [];
+
+    updateModeOptions(mode: string, options: unknown): void {
+      if (!this.enabled) throw new Error('Terra Draw is not enabled');
+      if (!this.modeNames.includes(mode)) throw new Error('No mode with this name present');
+      this.modeOptions.push([mode, options]);
+    }
+
     hasFeature(id: unknown): boolean {
       return this.store.has(id as string);
     }
@@ -889,5 +898,97 @@ describe('<.draw> features, the shapes the LiveView gives (#121)', () => {
     registerMap();
 
     expect(Object.keys(held()).sort()).toEqual(['42', '43']);
+  });
+});
+
+describe('<.draw> styles (#121)', () => {
+  const styles = {
+    fillColor: '#ff0000',
+    fillOpacity: 0.5,
+    outlineColor: '#880000',
+    outlineWidth: 3,
+    pointColor: '#0000ff',
+    pointRadius: 8,
+    selectedColor: '#ffaa00',
+    handleColor: '#222222'
+  };
+
+  /** The styles the mode of kind `kind` was set up with. */
+  const stylesOf = (kind: string) => terraDraw().modes.find((mode) => mode.kind === kind).options.styles;
+
+  it("gives each mode the styles its shapes take from the component's", async () => {
+    registerMap();
+    await mountDraw({ styles });
+
+    for (const kind of ['polygon', 'rectangle', 'circle']) {
+      expect(stylesOf(kind)).toMatchObject({ fillColor: '#ff0000', fillOpacity: 0.5, outlineColor: '#880000', outlineWidth: 3 });
+    }
+    expect(stylesOf('linestring')).toMatchObject({ lineStringColor: '#880000', lineStringWidth: 3, closingPointColor: '#222222' });
+    expect(stylesOf('point')).toMatchObject({ pointColor: '#0000ff', pointWidth: 8 });
+    expect(stylesOf('select')).toMatchObject({
+      selectedPolygonColor: '#ffaa00',
+      selectedPolygonOutlineColor: '#ffaa00',
+      selectedPolygonFillOpacity: 0.5,
+      selectedPolygonOutlineWidth: 3,
+      selectedLineStringColor: '#ffaa00',
+      selectedLineStringWidth: 3,
+      selectedPointColor: '#ffaa00',
+      selectedPointWidth: 8,
+      selectionPointColor: '#222222',
+      midPointColor: '#222222'
+    });
+  });
+
+  it("leaves Terra Draw's own look for what the component does not style", async () => {
+    registerMap();
+    await mountDraw();
+
+    expect(stylesOf('polygon')).toEqual({ fillColor: undefined, fillOpacity: undefined, outlineColor: undefined, outlineWidth: undefined, closingPointColor: undefined });
+    expect(stylesOf('point')).toEqual({ pointColor: undefined, pointWidth: undefined });
+  });
+
+  it('follows new styles on the drawing as it is: no new Terra Draw, no shape lost, and a style no longer given back to its default', async () => {
+    registerMap();
+    const mounted = await mountDraw({ styles });
+    terraDraw().finishDrawing(drawnPolygon());
+
+    mounted.update(drawConfig({ styles: { fillColor: '#00ff00' } }));
+
+    expect(FakeTerraDraw.instances).toHaveLength(1);
+    expect(terraDraw().store.size).toBe(1);
+    const options = Object.fromEntries(terraDraw().modeOptions);
+    expect(Object.keys(options).sort()).toEqual(['circle', 'line', 'point', 'polygon', 'rectangle', 'select']);
+    expect(options.polygon.styles).toEqual({
+      fillColor: '#00ff00',
+      fillOpacity: undefined,
+      outlineColor: undefined,
+      outlineWidth: undefined,
+      closingPointColor: undefined
+    });
+    expect(options.select.styles.selectedPolygonColor).toBeUndefined();
+  });
+
+  it('sets nothing when the styles have not changed', async () => {
+    registerMap();
+    const mounted = await mountDraw({ styles, mode: 'polygon' });
+
+    mounted.update(drawConfig({ styles, mode: 'select' }));
+
+    expect(terraDraw().modeOptions).toEqual([]);
+  });
+
+  it('shows four of the handles of a selected circle, at its compass points, and every handle of another shape', async () => {
+    registerMap();
+    await mountDraw({ mode: 'select' }, { features: [
+      { type: 'Feature', id: 'c', geometry: { type: 'Point', coordinates: [0, 0] }, properties: { mode: 'circle', radius: 100 } },
+      { type: 'Feature', id: 7, geometry: { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }, properties: {} }
+    ] });
+    const { selectionPointWidth, selectionPointOutlineWidth } = stylesOf('select');
+    const handle = (parent: unknown, index: number) => ({ properties: { selectionPoint: true, selectionPointFeatureId: parent, index } });
+
+    expect([0, 16, 32, 48].map((index) => selectionPointWidth(handle('c', index)))).toEqual([undefined, undefined, undefined, undefined]);
+    expect([1, 15, 33, 63].map((index) => selectionPointWidth(handle('c', index)))).toEqual([0, 0, 0, 0]);
+    expect(selectionPointOutlineWidth(handle('c', 5))).toBe(0);
+    expect([0, 1, 2].map((index) => selectionPointWidth(handle(7, index)))).toEqual([undefined, undefined, undefined]);
   });
 });

@@ -60,26 +60,37 @@ const DRAWING_MODES = DRAW_MODES.filter((name): name is Exclude<DrawModeName, 's
  * select mode leaves the modes it has no flags for alone). The component
  * draws only in a mode of `names`.
  */
-export function createModes(terraDraw: TerraDrawModule, names: readonly DrawModeName[]): TerraDrawModes {
+export function createModes(
+  terraDraw: TerraDrawModule,
+  names: readonly DrawModeName[],
+  stylesOf: (mode: DrawModeName) => Record<string, unknown> = () => ({})
+): TerraDrawModes {
   const editable = names.filter((name): name is Exclude<DrawModeName, 'select'> => name !== 'select');
-  const modes: DrawModeName[] = names.includes('select') ? [...DRAWING_MODES, 'select'] : [...DRAWING_MODES];
 
-  return modes.map((name) => {
+  return modesSetUp(names).map((name) => {
+    // Terra Draw types each mode's styles; draw/styles.ts gives the ones each takes.
+    const styles = stylesOf(name) as any;
     switch (name) {
       case 'polygon':
-        return new terraDraw.TerraDrawPolygonMode();
+        return new terraDraw.TerraDrawPolygonMode({ styles });
       case 'rectangle':
-        return new terraDraw.TerraDrawRectangleMode();
+        return new terraDraw.TerraDrawRectangleMode({ styles });
       case 'circle':
-        return new terraDraw.TerraDrawCircleMode();
+        return new terraDraw.TerraDrawCircleMode({ styles });
       case 'line':
-        return new terraDraw.TerraDrawLineStringMode({ modeName: 'line' });
+        return new terraDraw.TerraDrawLineStringMode({ modeName: 'line', styles });
       case 'point':
-        return new terraDraw.TerraDrawPointMode();
+        return new terraDraw.TerraDrawPointMode({ styles });
       case 'select':
         return new terraDraw.TerraDrawSelectMode({
-          flags: Object.fromEntries(editable.map((mode) => [mode, SELECT_FLAGS[mode]]))
+          flags: Object.fromEntries(editable.map((mode) => [mode, SELECT_FLAGS[mode]])),
+          styles
         });
     }
   });
+}
+
+/** The modes a drawing whose `modes` are `names` sets up, by name: see `createModes`. */
+export function modesSetUp(names: readonly DrawModeName[]): DrawModeName[] {
+  return names.includes('select') ? [...DRAWING_MODES, 'select'] : [...DRAWING_MODES];
 }

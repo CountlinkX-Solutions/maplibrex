@@ -278,4 +278,50 @@ describe('<.draw> with Terra Draw (#121)', () => {
       expect(Object.keys(drawn(map, 'point'))).toEqual(['42']);
     });
   });
+
+  describe('styles', () => {
+    const square = {
+      type: 'Feature',
+      id: 7,
+      geometry: { type: 'Polygon', coordinates: [[[0, 0], [0.05, 0], [0.05, -0.05], [0, 0]]] },
+      properties: {}
+    };
+    const depot = {
+      type: 'Feature',
+      id: 'depot',
+      geometry: { type: 'Point', coordinates: [0.2, -0.1] },
+      properties: { mode: 'circle', radius: 3000 }
+    };
+    const config = (extra: Record<string, unknown>) => ({ id: 'geo', mapId: 'map', mode: 'select', modes: ALL_MODES, events: 'all', ...extra });
+
+    it('draws a polygon in the fill colour given, and in a new one as the attribute changes', async () => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw({ mode: 'select', styles: { fillColor: '#ff0000', fillOpacity: 0.5 } }, [square]);
+      expect(drawn(map, 'polygon')['7'].properties).toMatchObject({ polygonFillColor: '#ff0000', polygonFillOpacity: 0.5 });
+
+      mounted.update(config({ styles: { fillColor: '#00ff00' } }));
+      await settle();
+
+      expect(drawn(map, 'polygon')['7'].properties).toMatchObject({ polygonFillColor: '#00ff00', polygonFillOpacity: 0.3 });
+    });
+
+    it('shows four handles on a selected circle, and every handle of a selected polygon', async () => {
+      const map = mapForDrawing();
+      await mountDraw({ mode: 'select' }, [square, depot]);
+      const handles = () =>
+        (map.getSource('geo-point')!.data.features as any[]).filter((feature) => feature.properties.selectionPoint);
+      const shown = () => handles().filter((feature) => feature.properties.pointWidth > 0);
+
+      click(map, 200, 100);
+      await settle();
+      expect(handles()).toHaveLength(64);
+      expect(shown()).toHaveLength(4);
+
+      click(map, 40, 10);
+      await settle();
+      expect(handles()).toHaveLength(3);
+      expect(shown()).toHaveLength(3);
+    });
+  });
 });
+
