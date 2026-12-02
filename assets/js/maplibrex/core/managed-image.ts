@@ -51,6 +51,13 @@
  * pixels the class has, unless they are drawn at a size, which the pixel
  * ratio changes: those are drawn again first.
  *
+ * MapLibre fires `styledata` from inside `addImage` and `removeImage`
+ * (`Style._afterImageUpdated`, 5.x and 6.x), before they return. The class
+ * makes its changes while managed items ignore map events (`whilePaused`):
+ * otherwise this very image would reconcile in the middle of its own add,
+ * before it has claimed what it added, and take it for an image of the
+ * style's.
+ *
  * An image with its name already on the map, from the style's sprite or
  * other code, is taken over (#46; see ManagedItem): pixels of its size and
  * options go in place, any other change is skipped with a warning, and
@@ -62,7 +69,7 @@ import type { Map, StyleImageMetadata } from 'maplibre-gl';
 
 import { drawImage } from '../images/draw-image';
 import { logger } from './logger';
-import { ManagedItem, isEqual } from './managed-item';
+import { ManagedItem, isEqual, whilePaused } from './managed-item';
 import { isStyleReady } from './style-ready';
 
 /** The image a component wants on the map. */
@@ -205,7 +212,7 @@ export class ManagedImage extends ManagedItem {
   private add(map: Map): void {
     const wanted = this.wanted();
     const options: Partial<StyleImageMetadata> = { sdf: wanted.sdf, pixelRatio: wanted.pixelRatio };
-    map.addImage(this.id, wanted.pixels, options);
+    whilePaused(map, () => map.addImage(this.id, wanted.pixels, options));
     const image = map.getImage(this.id);
     if (!image) {
       this.refused = true;
@@ -253,8 +260,10 @@ export class ManagedImage extends ManagedItem {
         map.triggerRepaint();
         if (owned) this.applied = wanted;
       } else if (owned) {
-        map.removeImage(this.id);
-        this.add(map);
+        whilePaused(map, () => {
+          map.removeImage(this.id);
+          this.add(map);
+        });
       } else {
         // Replacing it would remove an image the component did not add (#46).
         this.skipReplacement('Image', this.label);
@@ -305,7 +314,7 @@ export class ManagedImage extends ManagedItem {
   /** Remove the image from `map` if this class added it and the map is still there. */
   private removeFrom(map: Map): void {
     // A map removed by its own hook has no style left to remove from.
-    if (this.isRegistered(map) && this.owns(map.getImage(this.id))) map.removeImage(this.id);
+    if (this.isRegistered(map) && this.owns(map.getImage(this.id))) whilePaused(map, () => map.removeImage(this.id));
   }
 
   private fail(action: string, error: unknown): void {
