@@ -58,8 +58,10 @@
  * `features` as they are then: the shape stays as the user left it if the
  * LiveView took the edit into `features`, and goes back to the LiveView's
  * version if not. A deletion the same way: the shape comes back unless the
- * LiveView took it out of `features`. Without the event in `events`, that
- * is at once: such a shape cannot be changed by the user.
+ * LiveView took it out of `features`. A shape edited again, or deleted,
+ * before the LiveView has answered is reconciled once, after the answer to
+ * its last push (#157). Without the event in `events`, that is at once:
+ * such a shape cannot be changed by the user.
  *
  * Events. A shape the user finishes is pushed as `draw:created`; an edit in
  * the select mode, once it ends (the drag of a shape or a vertex is
@@ -146,8 +148,11 @@ class Drawing {
   private readonly owned = new Set<FeatureId>();
   /** The shapes the user is editing now: dragged, not yet let go. */
   private readonly editing = new Set<FeatureId>();
-  /** The shapes whose edit or deletion was pushed, until the LiveView has answered it. */
-  private readonly answering = new Set<FeatureId>();
+  /**
+   * The shapes whose edits or deletion were pushed, with how many of those
+   * pushes the LiveView has not answered yet: see `edited`.
+   */
+  private readonly answering = new Map<FeatureId, number>();
   /**
    * The shapes whose `draw:created` the LiveView has not answered yet. Its
    * answer may rename the shape (`renamed`): until then, a shape of
@@ -297,13 +302,24 @@ class Drawing {
    * the event was not pushed (the component does not push it), that is at
    * once. A LiveView that says nothing of its answer (before 1.1) leaves the
    * edit until `features` changes.
+   *
+   * An edit made before the LiveView has answered the previous one waits
+   * for its own answer too: the shape is reconciled once, after the answer
+   * to its last push. The answer to an earlier push comes with `features`
+   * as that edit left them, which would put the shape back to it, and Terra
+   * Draw deselects a shape it takes off and puts back (#157).
    */
   private edited(id: FeatureId, outcome: PushOutcome): void {
     if (outcome === false) {
       this.reconcile([id]);
     } else if (outcome !== true) {
-      this.answering.add(id);
+      this.answering.set(id, (this.answering.get(id) ?? 0) + 1);
       void outcome.then(() => {
+        const left = (this.answering.get(id) ?? 1) - 1;
+        if (left > 0) {
+          this.answering.set(id, left);
+          return;
+        }
         this.answering.delete(id);
         if (!this.destroyed) this.reconcile([id]);
       });

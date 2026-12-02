@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starting again, as after a style change, no longer loses it. Dragging
   the midpoint pushes once, when the drag ends, with the vertex where it
   was let go.
+- In `<.draw>`, a shape of `features` edited a second time before the
+  LiveView answered the first edit stays as the user left it, and
+  selected ([#157]). The answer to the first edit put the shape back as
+  that edit had left it, which also deselected it, and the next answer
+  put it right again. The shape now follows `features` once the LiveView
+  has answered its last edit. A shape deleted while an edit of it waited
+  for its answer no longer comes back meanwhile.
 
 ## [0.6.0] - 2026-12-02
 
@@ -2149,6 +2156,7 @@ First public release.
 [#141]: https://github.com/CountlinkX-Solutions/maplibrex/issues/141
 [#155]: https://github.com/CountlinkX-Solutions/maplibrex/issues/155
 [#156]: https://github.com/CountlinkX-Solutions/maplibrex/issues/156
+[#157]: https://github.com/CountlinkX-Solutions/maplibrex/issues/157
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...HEAD
 [0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0

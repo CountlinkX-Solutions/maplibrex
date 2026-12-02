@@ -784,6 +784,12 @@ describe('<.draw> features, the shapes the LiveView gives (#121)', () => {
         patch?.();
         pending.splice(0).forEach((resolve) => resolve());
         await flush();
+      },
+      /** The server answers the oldest push not answered yet, the same way. */
+      async answerNext(patch?: () => void) {
+        patch?.();
+        pending.shift()?.();
+        await flush();
       }
     };
   }
@@ -867,6 +873,59 @@ describe('<.draw> features, the shapes the LiveView gives (#121)', () => {
     await server.answer(() => giveFeatures(mounted, [fence(42, 2)]));
     expect(held()['42']).toEqual(fence(42, 2));
     expect(terraDraw().removed).toEqual([]);
+  });
+
+  describe('edited again before the LiveView has answered (#157)', () => {
+    it('stays as the user left it, never taken off and put back, which would deselect it', async () => {
+      registerMap();
+      const server = liveView();
+      const mounted = await mountDraw({ mode: 'select' }, { features: [fence(42)], pushEvent: server.pushEvent });
+
+      terraDraw().finishEdit(42, square(1), 'dragCoordinate');
+      terraDraw().finishEdit(42, square(2), 'dragCoordinate');
+
+      // The LiveView takes each edit: each answer comes with its re-render.
+      await server.answerNext(() => giveFeatures(mounted, [fence(42, 1)]));
+      expect(held()['42'].geometry).toEqual(square(2));
+      await server.answerNext(() => giveFeatures(mounted, [fence(42, 2)]));
+
+      expect(held()['42']).toEqual(fence(42, 2));
+      expect(terraDraw().removed).toEqual([]);
+    });
+
+    it('is settled once, after the last answer: back to the LiveView\'s version when it did not take the last edit', async () => {
+      registerMap();
+      const server = liveView();
+      const mounted = await mountDraw({ mode: 'select' }, { features: [fence(42)], pushEvent: server.pushEvent });
+
+      terraDraw().finishEdit(42, square(1), 'dragCoordinate');
+      terraDraw().finishEdit(42, square(2), 'dragCoordinate');
+
+      await server.answerNext(() => giveFeatures(mounted, [fence(42, 1)]));
+      expect(terraDraw().removed).toEqual([]);
+      // The LiveView does not take the second edit: features keep the first.
+      await server.answerNext();
+
+      expect(held()['42']).toEqual(fence(42, 1));
+      expect(terraDraw().removed).toEqual([[42]]);
+    });
+
+    it('a feature the user deleted does not come back with the answer to an edit made before', async () => {
+      registerMap();
+      const server = liveView();
+      const mounted = await mountDraw({ mode: 'select' }, { features: [fence(42)], pushEvent: server.pushEvent });
+
+      terraDraw().finishEdit(42, square(1), 'dragFeature');
+      terraDraw().deleteFeature(42);
+
+      // The LiveView takes the edit, then the deletion.
+      await server.answerNext(() => giveFeatures(mounted, [fence(42, 1)]));
+      expect(held()).toEqual({});
+      await server.answerNext(() => giveFeatures(mounted, []));
+
+      expect(held()).toEqual({});
+      expect(terraDraw().added).toHaveLength(1);
+    });
   });
 
   it('puts an edited feature back as the LiveView has it when the LiveView does not take the edit', async () => {

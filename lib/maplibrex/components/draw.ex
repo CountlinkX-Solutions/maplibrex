@@ -196,10 +196,12 @@ defmodule MaplibreX.Components.Draw do
   has answered, the shape follows `features` again: it stays as the user
   left it if the LiveView put the edit in `features`, and goes back to the
   LiveView's version if not; a deleted shape comes back unless the LiveView
-  took it out. Without the event in `events`, it goes back at once: the user
-  cannot change a shape of `features` the LiveView does not take. (LiveView
-  1.0 does not say when it has answered: there, an edit stays until
-  `features` changes.)
+  took it out. A shape edited again before the LiveView has answered stays
+  as the user left it, and follows `features` once the LiveView has
+  answered its last edit. Without the event in `events`, it goes back at
+  once: the user cannot change a shape of `features` the LiveView does not
+  take. (LiveView 1.0 does not say when it has answered: there, an edit
+  stays until `features` changes.)
 
   With `mode={nil}`, every shape is shown, and none can be drawn or edited:
 
