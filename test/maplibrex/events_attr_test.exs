@@ -19,7 +19,8 @@ defmodule MaplibreX.EventsAttrTest do
   @media_source ~w(source:added source:removed source:error)
   # {module, function, the least each needs to render, the events its hook pushes}
   @components [
-    {C.Map, :map, %{id: "map"}, ~w(map:loaded map:moved map:clicked map:zoom_changed map:error)},
+    {C.Map, :map, %{id: "map"},
+     ~w(map:loaded map:moved map:clicked map:zoom_changed map:error map:follow_ended)},
     {C.Marker, :marker, %{id: "pin", map_id: "map", lng_lat: [0, 0]},
      ~w(marker:clicked marker:drag_start marker:dragging marker:drag_end)},
     {C.Popup, :popup, %{id: "tip", map_id: "map", inner_block: :slot},
