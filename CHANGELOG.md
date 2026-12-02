@@ -7,8 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from 0.4.1
+
+1. If your application does not install Terra Draw, add
+   `--external:terra-draw*` to the `args` of its esbuild profile, next to
+   `--external:@deck.gl/*` ([#121]). The bundle imports Terra Draw for
+   `<.draw>`, and esbuild resolves that import at build time: without the
+   packages or the flag, it stops with `Could not resolve "terra-draw"`.
+
 ### Added
 
+- `<.draw>` lets the user draw and edit shapes on the map, such as the
+  geofences of a fleet, and sends them to the LiveView as GeoJSON
+  ([#121]):
+  `<.draw id="geofences" map_id="map" mode={@mode} modes={[:polygon, :rectangle, :circle, :select]} events={["draw:created", "draw:updated", "draw:deleted"]} />`.
+  It draws with Terra Draw, an optional peer dependency as deck.gl is: an
+  application that uses the component installs `terra-draw` and
+  `terra-draw-maplibre-gl-adapter`, which MaplibreX imports when the first
+  `<.draw>` mounts, and which never end up in its bundle; without them, the
+  component logs an error that names them. The modes are `:polygon`,
+  `:rectangle`, `:circle`, `:line`, `:point` and `:select`, in which the
+  user moves a shape, drags, adds and deletes the corners of a polygon and
+  the points of a line, resizes a rectangle or a circle, which stay a
+  rectangle and a circle, and deletes a shape with the Delete key. `mode`
+  is the mode to draw in, `nil` (the default) for none, and a new value
+  applies to the drawing as it is; `modes` lists the modes to set up, all
+  of them by default. The component has no toolbar: the application sets
+  `mode` from its own buttons, and the component's docs show a toolbar
+  made of `<.control_button>`s in a `<.control_group>`. It pushes
+  `draw:created`, `draw:updated` once an edit ends (not as the pointer
+  moves) and `draw:deleted`, as its `events` ask, each with
+  `%{"draw_id" => id, "feature" => feature}`; the feature of a circle
+  carries its `"center"` and its `"radius"` in metres. The shapes and the
+  mode stay through a map style change and on a map rendered again under
+  the same id, and the drawing's layers go back on top of the others after
+  a style change. Terra Draw's cursor shares the canvas with the cursors of
+  the layers. A `mode` or `modes` the component does not have raises an
+  `ArgumentError` when it renders.
 - `<.marker>` takes its content from its slot ([#122]): a marker with a
   slot is drawn as that content instead of MapLibre's default pin. It can
   be any HEEx, such as an `<img>`, an inline SVG, or elements styled and
@@ -1853,6 +1888,7 @@ First public release.
 [#111]: https://github.com/CountlinkX-Solutions/maplibrex/issues/111
 [#114]: https://github.com/CountlinkX-Solutions/maplibrex/issues/114
 [#115]: https://github.com/CountlinkX-Solutions/maplibrex/issues/115
+[#121]: https://github.com/CountlinkX-Solutions/maplibrex/issues/121
 [#122]: https://github.com/CountlinkX-Solutions/maplibrex/issues/122
 [#123]: https://github.com/CountlinkX-Solutions/maplibrex/issues/123
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...HEAD

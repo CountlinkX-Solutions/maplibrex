@@ -191,6 +191,7 @@ Each component keeps these on the map registered under its `map_id`;
 | `custom_layer`, `flow_layer` | a custom layer `<id>` |
 | `image` | an image `<id>` (`map.addImage`), which symbol layers name in `icon-image`: no source or layer |
 | `deckgl_layer` | a deck.gl layer `<id>`, in a deck.gl overlay that the map's `deckgl_layer`s share; deck.gl adds MapLibre layers of its own for it, under ids of its own |
+| `draw` | Terra Draw's GeoJSON sources `<id>-polygon`, `<id>-linestring` and `<id>-point`, and its layers `<id>-polygon`, `<id>-polygon-outline`, `<id>-linestring`, `<id>-point` and `<id>-point-marker`, which draw them |
 | `terrain` | the map's terrain, from the source `source_id`: no source or layer |
 | `sky` | the map's sky: no source or layer |
 | `marker`, `popup` | a MapLibre `Marker` or `Popup`: no source or layer |

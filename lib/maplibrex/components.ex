@@ -49,6 +49,7 @@ defmodule MaplibreX.Components do
   defdelegate terrain_control(assigns), to: MaplibreX.Components.TerrainControl
   defdelegate sky(assigns), to: MaplibreX.Components.Sky
   defdelegate deckgl_layer(assigns), to: MaplibreX.Components.DeckGlLayer
+  defdelegate draw(assigns), to: MaplibreX.Components.Draw
   defdelegate custom_layer(assigns), to: MaplibreX.Components.CustomLayer
   defdelegate flow_layer(assigns), to: MaplibreX.Components.FlowLayer
   defdelegate control(assigns), to: MaplibreX.Components.Control

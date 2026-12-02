@@ -159,6 +159,9 @@ defmodule MaplibreX.MixProject do
           MaplibreX.Components.Terrain,
           MaplibreX.Components.Sky
         ],
+        Drawing: [
+          MaplibreX.Components.Draw
+        ],
         "Advanced Integrations": [
           MaplibreX.Components.DeckGlLayer,
           MaplibreX.Components.CustomLayer,
