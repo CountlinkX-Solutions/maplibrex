@@ -2775,6 +2775,41 @@ describe('Marker popups', () => {
   });
 });
 
+describe('Marker DOM, as maplibre-gl 6.5.0 builds it (#122)', () => {
+  afterEach(resetEnvironment);
+
+  it('is the element given as `element`, or one of its own', () => {
+    const element = document.createElement('span');
+
+    expect(new Marker({ element }).getElement()).toBe(element);
+    expect(new Marker().getElement()).toBeInstanceOf(HTMLDivElement);
+  });
+
+  it('puts its element in the map\'s canvas container on addTo, and takes it out on remove', () => {
+    const map = new FakeMap();
+    const element = document.createElement('span');
+    const marker = new Marker({ element }).setLngLat([1, 2]);
+    expect(element.parentNode).toBeNull();
+
+    marker.addTo(map);
+    expect(element.parentNode).toBe(map.getCanvasContainer());
+
+    marker.remove();
+    expect(element.parentNode).toBeNull();
+  });
+
+  it('moves its element to the map it is added to next', () => {
+    const first = new FakeMap();
+    const second = new FakeMap();
+    const marker = new Marker().addTo(first);
+
+    marker.addTo(second);
+
+    expect(marker.getElement().parentNode).toBe(second.getCanvasContainer());
+    expect(first.getCanvasContainer().contains(marker.getElement())).toBe(false);
+  });
+});
+
 describe('Popup', () => {
   afterEach(resetEnvironment);
 
