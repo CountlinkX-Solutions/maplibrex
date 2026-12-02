@@ -1,12 +1,14 @@
 /**
- * Popup content - a `<.popup>`'s slot, shown in its MapLibre popup (#66)
+ * Slot content - a component's slot, shown where MapLibre puts it (#66, #122)
  *
- * The popup shows the elements LiveView rendered in the component's slot,
- * not a copy of their HTML, so each exists once in the document: ids are
- * unique, and `phx-click`, forms, labels, `phx-hook` elements and `JS`
- * commands inside work. The slot element (`[data-popup-content]`) is moved
- * into the MapLibre popup while the popup is on the page, and back into the
- * component's element (its "home") otherwise.
+ * A `<.popup>` shows its slot in its MapLibre popup, and a `<.marker>` with
+ * a slot shows it as the marker. Both show the elements LiveView rendered in
+ * the component's slot, not a copy of their HTML, so each exists once in the
+ * document: ids are unique, and `phx-click`, forms, labels, `phx-hook`
+ * elements and `JS` commands inside work. The slot element (the component's
+ * `[data-popup-content]` or `[data-marker-content]` child) is moved into what
+ * MapLibre shows while that is on the page, and back into the component's
+ * element (its "home") otherwise.
  *
  * LiveView patches the slot where it rendered it, so it must be at home for
  * every patch of the component's element. LiveView calls the hook's
@@ -15,43 +17,51 @@
  * brings the slot home in the first, `release()` shows it again in the
  * second. (morphdom indexes by id the children of an element whose update
  * LiveView lets through, after `beforeUpdate`, so a patch of a LiveComponent
- * holding the popup finds the slot's elements too.) A patch that leaves the
- * component's element alone (LiveView's skip of unchanged components) leaves
- * the slot where it is.
+ * holding the component finds the slot's elements too.) A patch that leaves
+ * the component's element alone (LiveView's skip of unchanged components)
+ * leaves the slot where it is.
  *
- * Two custom elements tell where the slot is to be, as soon as the DOM
- * changes, through their connected and disconnected callbacks, which run
- * before the DOM call that moved them returns:
- * - `<maplibrex-popup-body>` is the content given to MapLibre
- *   (`setDOMContent`). MapLibre puts it in the document when the popup is on
- *   the map with a position, and takes it out when the popup closes. It is
- *   also taken out with the map's element, by LiveView, before the map is
- *   removed: the slot then goes home at once, before LiveView goes through
- *   what it removed, so the hooks inside live on.
- * - `<maplibrex-popup-placeholder>` takes the slot's place at home while it
- *   is away. When LiveView removes the component's element, the slot comes
- *   back into it at once, and LiveView discards it with the element: the
- *   hooks inside are destroyed.
- * Both have `display: contents`, as does the slot element, so the popup lays
- * out the slot's children as its own.
+ * Two custom elements, named by the component (`SlotElements`), tell where
+ * the slot is to be, as soon as the DOM changes, through their connected and
+ * disconnected callbacks, which run before the DOM call that moved them
+ * returns:
+ * - the body (`<maplibrex-popup-body>`, `<maplibrex-marker-body>`) is what
+ *   is given to MapLibre: a popup's content (`setDOMContent`), which MapLibre
+ *   puts in the document when the popup is on the map with a position and
+ *   takes out when the popup closes; or what is inside a marker's element,
+ *   which MapLibre puts in the map while the marker is on it and takes out
+ *   when the marker is removed. It is also taken out with the map's element,
+ *   by LiveView, before the map is removed: the slot then goes home at once,
+ *   before LiveView goes through what it removed, so the hooks inside live
+ *   on.
+ * - the placeholder (`<maplibrex-popup-placeholder>`,
+ *   `<maplibrex-marker-placeholder>`) takes the slot's place at home while
+ *   it is away. When LiveView removes the component's element, the slot
+ *   comes back into it at once, and LiveView discards it with the element:
+ *   the hooks inside are destroyed.
+ * Both have `display: contents`, as does the slot element, so what MapLibre
+ * shows lays out the slot's children as its own.
  *
  * A focused element in the slot keeps its focus and text selection through
  * the round trip of a patch.
  */
 
-const BODY = 'maplibrex-popup-body';
-const PLACEHOLDER = 'maplibrex-popup-placeholder';
+/** The names of the two custom elements of a component's slot (see above). */
+export interface SlotElements {
+  body: string;
+  placeholder: string;
+}
 
 /** An element that says when it is put in or taken out of a document. */
 interface Watched extends HTMLElement {
   moved?: () => void;
 }
 
-function defineElements(): void {
+function defineElements({ body, placeholder }: SlotElements): void {
   if (typeof customElements === 'undefined') return;
   // One class per name: a constructor can be defined once. Another copy of
   // the library may have defined them already; its elements call `moved` too.
-  for (const name of [BODY, PLACEHOLDER]) {
+  for (const name of [body, placeholder]) {
     if (customElements.get(name)) continue;
     customElements.define(
       name,
@@ -114,8 +124,8 @@ function restoreFocus({ el, start, end, direction }: Focus): void {
   }
 }
 
-export class PopupContent {
-  /** What MapLibre is given as the popup's content; the slot is in it while shown. */
+export class SlotContent {
+  /** What MapLibre is given to show; the slot is in it while shown. */
   readonly body: HTMLElement;
   private readonly placeholder: HTMLElement;
   /** Set from `hold()` to `release()`: the slot stays home for LiveView's patch. */
@@ -127,28 +137,30 @@ export class PopupContent {
 
   /**
    * @param home the component's element, which LiveView patches
-   * @param slot its `[data-popup-content]` child, what the popup shows
+   * @param slot its slot element, what MapLibre shows
+   * @param elements the names of the body and placeholder elements
    */
   constructor(
     private readonly home: HTMLElement,
-    readonly slot: HTMLElement
+    readonly slot: HTMLElement,
+    elements: SlotElements
   ) {
-    defineElements();
-    this.body = document.createElement(BODY);
+    defineElements(elements);
+    this.body = document.createElement(elements.body);
     this.body.style.display = 'contents';
-    this.placeholder = document.createElement(PLACEHOLDER);
+    this.placeholder = document.createElement(elements.placeholder);
     this.placeholder.style.display = 'contents';
     (this.body as Watched).moved = () => this.place();
     (this.placeholder as Watched).moved = () => this.place();
   }
 
-  /** Whether the slot is in the popup. */
+  /** Whether the slot is in the body, shown by MapLibre or ready to be. */
   get shown(): boolean {
     return this.slot.parentNode === this.body;
   }
 
   /**
-   * Put the slot where it is to be: in the popup while the popup is in the
+   * Put the slot where it is to be: in the body while the body is in the
    * document and so is the component's element, and not during a patch;
    * at home otherwise. A slot LiveView moved elsewhere is left there.
    */

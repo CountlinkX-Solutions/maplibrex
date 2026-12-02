@@ -6,7 +6,7 @@
  * comes from the element's `data-config`. The popup shows the slot's own
  * elements, moved into it while it is on the page, so LiveView keeps
  * patching them and each exists once in the document (#66; see
- * core/popup-content.ts): the hook brings the slot home in `beforeUpdate`
+ * core/slot-content.ts): the hook brings the slot home in `beforeUpdate`
  * and shows it again in `updated`.
  *
  * The popup follows the config after mount (#37):
@@ -59,14 +59,17 @@ import { followMap } from '../core/map-manager';
 import { isEqual } from '../core/managed-item';
 import { logger } from '../core/logger';
 import { given } from '../core/options';
-import { PopupContent } from '../core/popup-content';
+import { SlotContent, type SlotElements } from '../core/slot-content';
 import { push } from '../core/push';
+
+/** The elements the slot is shown in, and held at home with (#66). */
+const SLOT_ELEMENTS: SlotElements = { body: 'maplibrex-popup-body', placeholder: 'maplibrex-popup-placeholder' };
 
 interface PopupHookState {
   config: PopupConfig;
   popup: maplibregl.Popup;
   /** The slot, and where it is shown. */
-  content: PopupContent;
+  content: SlotContent;
   /** The map, while one is registered under the map id. */
   map?: maplibregl.Map;
   /** Where the popup is, from `lngLat` or a command; none until it is given one (#65). */
@@ -108,7 +111,7 @@ function popupOptions(config: PopupConfig): maplibregl.PopupOptions {
   return { ...lastingOptions(config), ...given({ maxWidth: config.maxWidth || '240px', offset: config.offset }) };
 }
 
-function createPopup(config: PopupConfig, content: PopupContent, lngLat?: [number, number]): maplibregl.Popup {
+function createPopup(config: PopupConfig, content: SlotContent, lngLat?: [number, number]): maplibregl.Popup {
   const popup = new maplibregl.Popup(popupOptions(config));
   popup.setDOMContent(content.body);
   if (lngLat) popup.setLngLat(lngLat);
@@ -232,7 +235,7 @@ export const PopupHook: LiveViewHook = {
         return;
       }
 
-      const content = new PopupContent(el, slot);
+      const content = new SlotContent(el, slot, SLOT_ELEMENTS);
       const popup = createPopup(config, content, config.lngLat);
       const state: PopupHookState = {
         config,
