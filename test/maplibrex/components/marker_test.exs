@@ -339,7 +339,7 @@ defmodule MaplibreX.Components.MarkerTest do
       refute no_popup =~ "focusAfterOpen"
     end
 
-    test "the docs describe popup_text and popup_html, and no popup slot (#36)" do
+    test "the docs describe popup_text and popup_html, and the slot as the marker's content (#36, #122)" do
       {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(MaplibreX.Components.Marker)
 
       {_, _, _, %{"en" => doc}, _} =
@@ -348,7 +348,57 @@ defmodule MaplibreX.Components.MarkerTest do
       assert doc =~ "`popup_text`"
       assert doc =~ "`popup_html`"
       assert doc =~ "* `popup_focus_after_open` -"
-      refute doc =~ "## Slots"
+      assert doc =~ "## Slots"
+      assert doc =~ "* `inner_block` - The marker's content"
+    end
+
+    test "renders its slot in a [data-marker-content] element, which the hook draws as the marker (#122)" do
+      assigns = %{state: "alert"}
+
+      html =
+        rendered_to_string(~H"""
+        <.marker id="truck" map_id="map" lng_lat={[1, 2]}>
+          <span class={["dot", @state]}>7</span>
+        </.marker>
+        """)
+
+      assert html =~
+               ~r{<div id="truck-content" data-marker-content style="display: contents;">\s*<span class="dot alert">7</span>\s*</div>\s*</div>}
+    end
+
+    test "with a slot, hides its element without display: none, which would stop the content's CSS animations (#122)" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.marker id="truck" map_id="map" lng_lat={[1, 2]}><span>7</span></.marker>
+        """)
+
+      assert html =~
+               ~s(<div id="truck" phx-hook="MarkerHook" data-config=)
+
+      assert html =~
+               ~s(style="position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden;")
+
+      refute html =~ "display: none"
+    end
+
+    test "without a slot, renders no content element, and the slot changes nothing in the config (#122)" do
+      assigns = %{}
+
+      pin =
+        rendered_to_string(~H"""
+        <.marker id="truck" map_id="map" lng_lat={[1, 2]} />
+        """)
+
+      with_content =
+        rendered_to_string(~H"""
+        <.marker id="truck" map_id="map" lng_lat={[1, 2]}><span>7</span></.marker>
+        """)
+
+      refute pin =~ "data-marker-content"
+      [config] = Regex.run(~r/data-config="[^"]*"/, pin)
+      assert with_content =~ config
     end
 
     test "marker is hidden by default with display:none" do

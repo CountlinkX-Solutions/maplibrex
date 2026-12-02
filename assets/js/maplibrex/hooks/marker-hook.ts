@@ -25,11 +25,13 @@
  * (#66; see core/slot-content.ts), so LiveView keeps patching them in place
  * and they follow the marker's moves, rebuilds and maps without being
  * copied. The hook brings the slot home in `beforeUpdate` and shows it again
- * in `updated`. Each marker gets an element of its own, holding the slot's
- * body: MapLibre and this hook attach listeners to a marker's element that
- * stay on it after `remove()`. `color` and `scale` draw the default pin, so
- * they mean nothing to a marker with content; a slot that comes or goes
- * rebuilds the marker.
+ * in `updated`; the component renders that home hidden but laid out, not
+ * `display: none`, so that the content's CSS animations survive the round
+ * trip where `moveBefore` is available. Each marker gets an element of its
+ * own, holding the slot's body: MapLibre and this hook attach listeners to
+ * a marker's element that stay on it after `remove()`. `color` and `scale`
+ * draw the default pin, so they mean nothing to a marker with content; a
+ * slot that comes or goes rebuilds the marker.
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
