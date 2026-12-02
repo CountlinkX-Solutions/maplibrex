@@ -4,8 +4,9 @@ import Config
 # `terra-draw-maplibre-gl-adapter`) are deliberately marked as external: they
 # are peer dependencies installed by the host application, so the published
 # bundle stays small and there is never a second copy of MapLibre GL on the
-# page. deck.gl and Terra Draw are imported only when a `<.deckgl_layer>` or a
-# `<.draw>` mounts. The output is ESM so the host bundler can resolve those imports.
+# page. deck.gl is imported only when a `<.deckgl_layer>` mounts, and Terra
+# Draw, from `maplibrex/draw` alone, when a `<.draw>` does. The output is ESM
+# so the host bundler can resolve those imports.
 external_peers = ~w(
   --external:maplibre-gl
   --external:maplibre-gl/*
@@ -17,20 +18,22 @@ external_peers = ~w(
   --external:terra-draw-maplibre-gl-adapter
 )
 
-# esbuild builds two files into priv/static, from two entry points: the hook
-# bundle, `maplibrex.js`, and `map-manager.js`, which package.json exports as
+# esbuild builds three files into priv/static, from three entry points: the
+# hook bundle, `maplibrex.js`; `map-manager.js`, which package.json exports as
 # `maplibrex/map-manager`: the registry of the maps and the functions that
 # hand them out, without the hooks and so without maplibre-gl, for code run
-# where maplibre-gl cannot load, such as a Node test (#115). Each file stands
-# alone (no `--splitting`, so no shared chunk), and the two share their
-# registry at runtime through `globalThis` (see
-# assets/js/maplibrex/core/map-manager.ts).
+# where maplibre-gl cannot load, such as a Node test (#115); and `draw.js`,
+# exported as `maplibrex/draw`: the hook of `<.draw>`, which imports Terra Draw,
+# so that the bundle never does (#121). Each file stands alone (no
+# `--splitting`, so no shared chunk), and they share their state for the page
+# at runtime through `globalThis` (see assets/js/maplibrex/core/shared-state.ts).
 config :esbuild,
   version: "0.25.4",
   maplibrex: [
     args: ~w(
         js/maplibrex.ts
         js/map-manager.ts
+        js/draw.ts
         --bundle
         --format=esm
         --target=es2022
@@ -58,6 +61,7 @@ config :esbuild,
     args: ~w(
         js/maplibrex.ts
         js/map-manager.ts
+        js/draw.ts
         --bundle
         --format=esm
         --target=es2022

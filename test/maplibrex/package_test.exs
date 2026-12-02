@@ -5,13 +5,14 @@ defmodule MaplibreX.PackageTest do
   # match: each entry is a wildcard, and a directory brings everything under
   # it. `mix assets.deploy` writes the bundle's source map next to the bundle;
   # it is git-ignored, so whether a `priv/static` entry shipped it depended on
-  # the publisher's working tree (#50). It builds two files: the bundle, and
-  # `maplibrex/map-manager` (#115).
+  # the publisher's working tree (#50). It builds three files: the bundle,
+  # `maplibrex/map-manager` (#115) and `maplibrex/draw` (#121).
 
   @files Mix.Project.config()[:package][:files]
   @bundle "priv/static/assets/js/maplibrex.js"
   @map_manager "priv/static/assets/js/map-manager.js"
-  @built [@bundle, @map_manager]
+  @draw "priv/static/assets/js/draw.js"
+  @built [@bundle, @map_manager, @draw]
 
   # What `mix hex.build` would package from `root`, as paths relative to it.
   defp packaged(root) do
@@ -38,6 +39,8 @@ defmodule MaplibreX.PackageTest do
           "#{@bundle}.map",
           @map_manager,
           "#{@map_manager}.map",
+          @draw,
+          "#{@draw}.map",
           "priv/static/assets/js/maplibre-gl-worker.mjs",
           "priv/static/assets/app.css"
         ] do
@@ -67,7 +70,7 @@ defmodule MaplibreX.PackageTest do
   end
 
   # Each built file stands alone, so that a copy of it works on its own:
-  # the two share their registry of maps through `globalThis`, not through
+  # they share their state for the page through `globalThis`, not through
   # a file one of them imports.
   for file <- @built do
     test "#{file} loads no other file of its own: no chunk, no source map" do

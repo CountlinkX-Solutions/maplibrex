@@ -13,7 +13,14 @@ import { fileURLToPath } from 'node:url';
 export default defineConfig({
   resolve: {
     alias: {
-      'maplibre-gl': fileURLToPath(new URL('./test/mocks/maplibre-gl.ts', import.meta.url))
+      'maplibre-gl': fileURLToPath(new URL('./test/mocks/maplibre-gl.ts', import.meta.url)),
+      // The built maplibrex/draw (priv/static/assets/js/draw.js) imports
+      // Terra Draw by name, from a directory above which no node_modules
+      // has it: these are the packages assets/ installs.
+      'terra-draw': fileURLToPath(new URL('./node_modules/terra-draw/dist/terra-draw.modern.js', import.meta.url)),
+      'terra-draw-maplibre-gl-adapter': fileURLToPath(
+        new URL('./node_modules/terra-draw-maplibre-gl-adapter/dist/terra-draw-maplibre-gl-adapter.modern.js', import.meta.url)
+      )
     }
   },
   test: {

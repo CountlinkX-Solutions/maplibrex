@@ -173,7 +173,8 @@ vi.mock('terra-draw-maplibre-gl-adapter', () => fake.adapter);
 import { claimCursor, releaseCursor } from '../js/maplibrex/core/canvas-cursor';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import { changeStyle } from '../js/maplibrex/core/style-change';
-import { DrawHook, GeoJSONLayerHook } from '../js/maplibrex/hooks';
+import { GeoJSONLayerHook } from '../js/maplibrex/hooks';
+import { DrawHook } from '../js/maplibrex/hooks/draw-hook';
 import type { FakeMap } from './mocks/maplibre-gl';
 import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';
 

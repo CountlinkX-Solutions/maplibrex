@@ -23,6 +23,11 @@
       "import": "./priv/static/assets/js/map-manager.js",
       "default": "./priv/static/assets/js/map-manager.js"
     },
+    "./draw": {
+      "types": "./assets/js/draw.ts",
+      "import": "./priv/static/assets/js/draw.js",
+      "default": "./priv/static/assets/js/draw.js"
+    },
     "./css": "./assets/css/maplibrex.css",
     "./package.json": "./package.json"
   },
