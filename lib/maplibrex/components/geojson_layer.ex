@@ -165,7 +165,66 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   previous one waits for it, and the changes made meanwhile go as one.
 
   This saves the map's work, not the socket's: LiveView sends all of `data`
-  again whenever it changes.
+  again whenever it changes. A LiveView that knows which features changed
+  can push only those instead, with `layer:update_data`:
+
+      push_event(socket, "layer:update_data", %{
+        layer_id: "fleet",
+        add: [new_feature],
+        update: [changed_feature],
+        remove: [gone_id]
+      })
+
+  * `layer_id` - the layer's `id`.
+  * `add` and `update` - whole GeoJSON Features, each with its id (its
+    `"id"`, or the `promote_id` property). Each takes the place of the
+    feature of its id, or, when there is none, is added after the others.
+    An update gives the whole feature: properties it leaves out are gone.
+  * `remove` - the ids of features to take out. An id the layer does not
+    have is ignored.
+
+  Each key is optional. The layer applies a push to the data it shows, in
+  the order `remove`, `add`, `update`, and gives the map only what changed,
+  as above. Only the push goes over the socket.
+
+  The `data` attribute stays the whole state. Pushed changes are kept on
+  top of it, through style changes and re-renders that leave `data` alone,
+  as the other server commands are. Whenever `data` changes, its new value
+  replaces everything, the pushed changes included. A push is refused, with
+  one error in the browser console and nothing changed, when the layer's
+  data is a URL or has features without an id of their own, when the
+  payload has other keys or features without ids, and when no
+  `<.geojson_layer>` with that `layer_id` is mounted on the page.
+
+  For a fleet, assign the full state once, at mount, and push each change
+  after it. The assign then never changes, so LiveView never sends it
+  again. On a reconnect, or when the LiveView is mounted again, `mount/3`
+  runs again and renders the full state of that moment, which replaces
+  what the pushes built: read it from where the positions are kept (a
+  database, an ETS table, a process), not from assigns.
+
+      def mount(_params, _session, socket) do
+        if connected?(socket), do: Phoenix.PubSub.subscribe(MyApp.PubSub, "fleet")
+        {:ok, assign(socket, fleet: Fleet.feature_collection())}
+      end
+
+      def render(assigns) do
+        ~H\"\"\"
+        <.map id="map" />
+        <.geojson_layer id="fleet" map_id="map" type="circle" data={@fleet} />
+        \"\"\"
+      end
+
+      def handle_info({:vehicle_moved, vehicle}, socket) do
+        {:noreply,
+         push_event(socket, "layer:update_data", %{
+           layer_id: "fleet",
+           update: [Fleet.feature(vehicle)]
+         })}
+      end
+
+  Assigning `@fleet` again for each report would send all of it again, and
+  undo what the pushes did since.
   """
 
   use Phoenix.Component
@@ -283,7 +342,9 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   From the server, push the same commands with `Phoenix.LiveView.push_event/3`:
   `layer:set_paint_property` (`layer_id`, `property`, `value`),
   `layer:set_layout_property` (the same), `layer:set_filter` (`layer_id`,
-  `filter`) and `layer:set_data` (`layer_id`, `data`).
+  `filter`) and `layer:set_data` (`layer_id`, `data`). One more is pushed
+  from the server only: `layer:update_data` (`layer_id`, `add`, `update`,
+  `remove`), for part of the data (see "Updating part of the data").
 
   What a command sets, from either side, is kept on top of the rendered
   attributes, so it survives style changes and re-renders that leave that

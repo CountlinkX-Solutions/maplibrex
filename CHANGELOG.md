@@ -35,6 +35,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that is not a non-negative integer, or a `transition_max_distance` that
   is not a positive number, raises an `ArgumentError` when the component
   renders.
+- `layer:update_data`, a server command for `<.geojson_layer>` that
+  carries only the features that changed ([#137]):
+  `push_event(socket, "layer:update_data", %{layer_id: "fleet", add: [...], update: [...], remove: [...]})`.
+  `add` and `update` take whole features, each replacing the feature of
+  its id or added when there is none; `remove` takes ids. The layer applies
+  the push to the data it shows and gives the map only the difference, so
+  only the push goes over the socket. The `data` attribute stays the whole
+  state: pushed changes are kept through style changes and re-renders that
+  leave `data` alone, and new `data` replaces them. A LiveView that pushes
+  its changes assigns the full state once, at mount; see "Updating part of
+  the data" in `MaplibreX.Components.GeoJSONLayer`. A push for a layer
+  whose data is a URL or has features without ids, with a payload the
+  layer does not take, or for a layer that is not mounted, is refused with
+  an error in the browser console.
 
 ### Changed
 
