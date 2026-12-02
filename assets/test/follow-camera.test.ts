@@ -1,0 +1,677 @@
+/**
+ * `<.map follow={marker_id}>`: the camera follows a marker (#139), with the
+ * rules of core/follow-camera.ts.
+ *
+ * - Without `follow`, 0.5.0: nothing follows anything, and the map has no
+ *   camera update function of the library's.
+ * - With it, the marker is at the centre of the map, moved with it on every
+ *   frame of a move (`transition`) and with every jump, by one `jumpTo` per
+ *   frame at most and no camera animation. Zoom, bearing and pitch stay as
+ *   they are. The camera goes onto the marker when following starts:
+ *   gliding over half a second to one on screen, jumping to one off screen,
+ *   before the map has loaded, or under reduced motion.
+ * - The user's zoom, rotation and pitch keep following: their gestures and
+ *   animations go through the camera update function, which keeps the
+ *   marker at the centre on their every frame, and the camera does not
+ *   stop them. A drag of the map, the keyboard's arrows, a box zoom and the
+ *   geolocate control take the camera: following ends, and
+ *   `map:follow_ended` says so, with `reason: "user"`.
+ * - A new `center` or `bounds`, and a camera command with a centre or
+ *   bounds, end following too, with `reason: "command"`; a new zoom,
+ *   bearing or pitch, and a command without a centre, keep it.
+ * - A marker not on the map is followed once it comes (again); while it is
+ *   away, or dragged by the user, the camera stays where it is.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MapManager } from '../js/maplibrex/core/map-manager';
+import { MapHook, MarkerHook } from '../js/maplibrex/hooks';
+import { type FrameClock, stubReducedMotion, useFrameClock } from './frame-clock';
+import { type MountedHook, mountHook, resetEnvironment } from './helpers';
+import { type FakeMap, Map as MapLibreMap, Marker, type StyleSpec, useCameraUpdateOf5 } from './mocks/maplibre-gl';
+
+const STYLE: StyleSpec = { version: 8, sources: {}, layers: [] };
+
+/** The `data-config` the map component renders, plus `extra`. */
+function mapConfig(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'map',
+    center: [0, 0],
+    zoom: 10,
+    style: STYLE,
+    bearing: 0,
+    pitch: 0,
+    interactive: true,
+    attributionControl: true,
+    ...extra
+  };
+}
+
+/** A marker on the map "map", near its centre: on screen at zoom 10. */
+const truck = {
+  id: 'truck',
+  mapId: 'map',
+  lngLat: [0.01, 0.01],
+  color: '#3FB1CE',
+  scale: 1,
+  rotation: 0,
+  draggable: false,
+  pitchAlignment: 'auto',
+  rotationAlignment: 'auto',
+  transition: 1000
+};
+
+/** A degree away from the centre: off screen at zoom 10 (about 1,450 pixels). */
+const FAR: [number, number] = [1, 0];
+
+let clock: FrameClock;
+let motion: ReturnType<typeof stubReducedMotion>;
+
+/**
+ * The hooks a test mounted, destroyed after it as LiveView would: a map
+ * hook left mounted would follow the markers of the next test, which the
+ * page-wide registry of core/marker-positions.ts names alike.
+ */
+const mounted: MountedHook[] = [];
+
+function track(m: MountedHook): MountedHook {
+  const destroy = m.destroy;
+  let destroyed = false;
+  m.destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    destroy();
+  };
+  mounted.push(m);
+  return m;
+}
+
+beforeEach(() => {
+  clock = useFrameClock(0);
+  motion = stubReducedMotion(false);
+});
+
+afterEach(() => {
+  mounted.splice(0).reverse().forEach((m) => m.destroy());
+  resetEnvironment();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function mountMap(extra: Record<string, unknown> = {}): { m: MountedHook; map: FakeMap } {
+  const m = track(mountHook(MapHook, mapConfig(extra)));
+  return { m, map: MapManager.get('map') as unknown as FakeMap };
+}
+
+function mountMarker(config: Record<string, unknown>): MountedHook {
+  return track(mountHook(MarkerHook, config));
+}
+
+function mountTruck(extra: Record<string, unknown> = {}): MountedHook {
+  return mountMarker({ ...truck, ...extra });
+}
+
+/** The `map:follow_ended` pushes of the map, as their payloads. */
+const endings = (m: MountedHook) =>
+  (m.hook.pushEvent as ReturnType<typeof vi.fn>).mock.calls.filter(([event]) => event === 'map:follow_ended').map(([, payload]) => payload);
+
+const markerLngLat = () => Marker.instances[Marker.instances.length - 1].lngLat;
+const cameraUpdate = (map: FakeMap) => map._camera?.transformCameraUpdate ?? null;
+
+/** A touch event on the map's canvas, with `count` fingers on it. */
+function touch(map: FakeMap, type: string, count: number): Event {
+  const event = new Event(type, { bubbles: true });
+  const canvas = map.getCanvas();
+  Object.defineProperty(event, 'touches', { value: Array.from({ length: count }, () => ({ target: canvas })) });
+  canvas.dispatchEvent(event);
+  return event;
+}
+
+describe('a map without follow', () => {
+  it('leaves the camera alone when a marker moves, and sets no camera update function', () => {
+    const { map } = mountMap();
+    const m = mountTruck();
+    m.update({ ...truck, lngLat: [0.02, 0.02] });
+    clock.framesUntil(1000);
+
+    expect(map.center).toEqual([0, 0]);
+    expect(map.jumpTo).not.toHaveBeenCalled();
+    expect(map.setTransformCameraUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('following a marker', () => {
+  it('jumps to a marker off screen, then keeps it at the centre on every frame of its move', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+    expect(map.center).toEqual(FAR);
+
+    t.update({ ...truck, lngLat: [1.01, 0.01] });
+    map.jumpTo.mockClear();
+    for (const at of [16, 250, 500, 1000]) {
+      clock.frame(at);
+      expect(map.center).toEqual(markerLngLat());
+    }
+    expect(map.center).toEqual([1.01, 0.01]);
+    expect(map.jumpTo).toHaveBeenCalledTimes(4);
+    expect(map.flyTo).not.toHaveBeenCalled();
+    expect(map.easeTo).not.toHaveBeenCalled();
+    expect(endings(m)).toEqual([]);
+  });
+
+  it('glides onto a marker on screen over half a second, then stops asking for frames', () => {
+    const { map } = mountMap({ follow: 'truck' });
+    mountTruck();
+    expect(map.center).toEqual([0, 0]);
+
+    clock.frame(250);
+    expect(map.center[0]).toBeCloseTo(0.005, 6);
+    expect(map.center[1]).toBeCloseTo(0.005, 6);
+    clock.frame(500);
+    expect(map.center).toEqual([0.01, 0.01]);
+    expect(clock.pending()).toBe(0);
+  });
+
+  it('jumps onto the marker while the map has not loaded yet', () => {
+    MapLibreMap.deferStyleLoad = true;
+    const { map } = mountMap({ follow: 'truck' });
+    mountTruck();
+
+    expect(map.center).toEqual([0.01, 0.01]);
+  });
+
+  it('keeps the zoom, bearing and pitch', () => {
+    const { map } = mountMap({ follow: 'truck', zoom: 12, bearing: 30, pitch: 40 });
+    const t = mountTruck({ lngLat: FAR });
+    t.update({ ...truck, lngLat: [1.01, 0] });
+    clock.framesUntil(1000);
+
+    expect(map.center).toEqual([1.01, 0]);
+    expect([map.zoom, map.bearing, map.pitch]).toEqual([12, 30, 40]);
+  });
+
+  it('jumps with a marker that jumps', () => {
+    const { map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR, transition: null });
+    t.update({ ...truck, transition: null, lngLat: [2, 2] });
+
+    expect(map.center).toEqual([2, 2]);
+    expect(clock.pending()).toBe(0);
+  });
+
+  it('does not move the camera when the marker only turns', () => {
+    const { map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR, transition: null });
+    map.jumpTo.mockClear();
+    t.update({ ...truck, lngLat: FAR, transition: null, rotation: 90 });
+
+    expect(map.jumpTo).not.toHaveBeenCalled();
+  });
+
+  it('keeps the zoom on a globe, where a centre alone would change it', () => {
+    const { map } = mountMap({ follow: 'truck', projection: 'globe', zoom: 4 });
+    const zoomed = vi.fn();
+    map.on('zoomstart', zoomed);
+    const t = mountTruck({ lngLat: [0, 60], transition: null });
+    t.update({ ...truck, transition: null, lngLat: [0, 70] });
+
+    expect(map.center).toEqual([0, 70]);
+    expect(map.zoom).toBe(4);
+    expect(zoomed).not.toHaveBeenCalled();
+  });
+
+  it('moves the camera once per frame while it glides and the marker moves', () => {
+    const { map } = mountMap({ follow: 'truck' });
+    const t = mountTruck();
+    t.update({ ...truck, lngLat: [0.02, 0.02] });
+    map.jumpTo.mockClear();
+    clock.framesUntil(1000, 50);
+
+    expect(map.jumpTo).toHaveBeenCalledTimes(20);
+    expect(map.center).toEqual([0.02, 0.02]);
+  });
+});
+
+describe('a followed marker that is not on the map', () => {
+  it('is followed once it comes', () => {
+    const { map } = mountMap({ follow: 'truck' });
+    expect(cameraUpdate(map)).toBeNull();
+
+    mountTruck({ lngLat: FAR });
+
+    expect(map.center).toEqual(FAR);
+  });
+
+  it('leaves the camera where it is while it is away, and is followed again when it comes back', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+    t.destroy();
+
+    expect(map.center).toEqual(FAR);
+    expect(cameraUpdate(map)).toBeNull();
+    map.userMove({ zoom: 12 }, { handler: 'scrollZoom' });
+    expect(map.center).toEqual(FAR);
+
+    mountTruck({ lngLat: [-1, 0] });
+    expect(map.center).toEqual([-1, 0]);
+    expect(endings(m)).toEqual([]);
+  });
+});
+
+describe('the user taking the camera', () => {
+  it('a drag ends following, moves the map from its first step, and tells the LiveView', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+
+    map.userMove({ center: [5, 5] }, { handler: 'dragPan' });
+
+    expect(map.center).toEqual([5, 5]);
+    expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'user' }]);
+    expect(cameraUpdate(map)).toBeNull();
+    t.update({ ...truck, lngLat: [1.01, 0] });
+    clock.framesUntil(1000);
+    expect(map.center).toEqual([5, 5]);
+  });
+
+  it('ends following without a push when the map does not ask for map:follow_ended', () => {
+    const { m, map } = mountMap({ follow: 'truck', events: [] });
+    mountTruck({ lngLat: FAR });
+
+    map.userMove({ center: [5, 5] }, { handler: 'dragPan' });
+
+    expect(m.hook.pushEvent).not.toHaveBeenCalled();
+    expect(cameraUpdate(map)).toBeNull();
+  });
+
+  it('a drag ends following also while the marker is not on the map', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    map.userMove({ center: [5, 5] }, { handler: 'dragPan' });
+
+    mountTruck({ lngLat: FAR });
+
+    expect(map.center).toEqual([5, 5]);
+    expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'user' }]);
+  });
+
+  it('a wheel zoom keeps following: the marker stays at the centre on its frames, and it is not stopped', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+    t.update({ ...truck, lngLat: [1.01, 0] });
+    clock.frame(100);
+    map.jumpTo.mockClear();
+
+    // Zooming around the cursor would move the centre: the marker stays there,
+    // on every frame of the zoom, which the camera does not stop.
+    map.userMove({ zoom: 11, center: [1.1, 0.1] }, { handler: 'scrollZoom', ended: false });
+    expect(map.center).toEqual(markerLngLat());
+    expect(map.zoom).toBe(11);
+    for (const [at, zoom] of [[116, 11.2], [132, 11.4], [148, 11.5]] as const) {
+      clock.frame(at);
+      expect(map.jumpTo).not.toHaveBeenCalled();
+      map.userMove({ zoom, center: [1.1, 0.1] }, { handler: 'scrollZoom', ended: false });
+      expect(map.center).toEqual(markerLngLat());
+    }
+
+    // The zoom ends: the camera follows the marker, which moved on meanwhile.
+    clock.frame(164);
+    map.userMove({ zoom: 11.5 }, { handler: 'scrollZoom' });
+    clock.framesUntil(1000);
+    expect(map.center).toEqual([1.01, 0]);
+    expect(map.zoom).toBe(11.5);
+    expect(endings(m)).toEqual([]);
+    expect(cameraUpdate(map)).not.toBeNull();
+  });
+
+  it('follows the marker again right after a wheel zoom’s last frame, while MapLibre still counts it as zooming', () => {
+    const { map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+    t.update({ ...truck, lngLat: [1.01, 0] });
+    clock.frame(100);
+    map.userMove({ zoom: 11 }, { handler: 'scrollZoom', ended: false });
+
+    // Its frames are drawn: for 200 ms MapLibre still says it moves, with no frame to come.
+    map.scrollZoom.active = false;
+    map.scrollZoom.settling = true;
+    expect(map.isMoving()).toBe(true);
+    clock.frame(200);
+
+    expect(map.center).toEqual(markerLngLat());
+  });
+
+  it('follows the marker again once a wheel zoom still counted as active has drawn no frame for a while, gliding back', () => {
+    // maplibre-gl 6.20 counts the wheel as active for the 200 ms after its last frame.
+    const { map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+    t.update({ ...truck, lngLat: [1.01, 0] });
+    clock.frame(100);
+    map.userMove({ zoom: 11 }, { handler: 'scrollZoom', ended: false });
+    map.jumpTo.mockClear();
+
+    clock.frame(150);
+    expect(map.jumpTo).not.toHaveBeenCalled();
+    clock.frame(250);
+    clock.frame(266);
+    expect(map.jumpTo).toHaveBeenCalled();
+    // The gap the marker made meanwhile closes, and never grows.
+    const gap = () => Math.abs(map.center[0] - markerLngLat()[0]);
+    let last = gap();
+    expect(last).toBeGreaterThan(0);
+    for (let at = 282; at <= 750; at += 16) {
+      clock.frame(at);
+      expect(gap()).toBeLessThanOrEqual(last + 1e-12);
+      last = gap();
+    }
+    clock.frame(800);
+    expect(map.center).toEqual(markerLngLat());
+  });
+
+  it('a rotation held still is not stopped: the camera waits for its next frame', () => {
+    const { map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+    t.update({ ...truck, lngLat: [1.01, 0] });
+    map.userMove({ bearing: 10 }, { handler: 'dragRotate', ended: false });
+    map.jumpTo.mockClear();
+
+    clock.frame(100);
+    expect(map.jumpTo).not.toHaveBeenCalled();
+    map.userMove({ bearing: 20 }, { handler: 'dragRotate' });
+    expect(map.center).toEqual(markerLngLat());
+  });
+
+  it('a pinch keeps following; a finger lifted and the other dragging ends it', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    const twoFingers = touch(map, 'touchstart', 2);
+    map.userMove({ zoom: 11, center: [1.2, 0.2] }, { handler: 'dragPan', ended: false, originalEvent: twoFingers });
+    expect(map.center).toEqual(FAR);
+    expect(map.zoom).toBe(11);
+    expect(endings(m)).toEqual([]);
+
+    const oneFinger = touch(map, 'touchend', 1);
+    map.userMove({ center: [3, 3] }, { handler: 'dragPan', originalEvent: oneFinger });
+    expect(map.center).toEqual([3, 3]);
+    expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'user' }]);
+  });
+
+  it('a rotation or a pitch keeps following, with the marker at the centre', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    map.userMove({ bearing: 30, pitch: 20, center: [1.5, 0] }, { handler: 'dragRotate' });
+
+    expect(map.center).toEqual(FAR);
+    expect([map.bearing, map.pitch]).toEqual([30, 20]);
+    expect(endings(m)).toEqual([]);
+  });
+
+  it('a double-click zoom keeps following, with the marker at the centre', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    map.easeTo({ zoom: 11, center: [1.5, 0] }, { originalEvent: new MouseEvent('dblclick') });
+
+    expect(map.center).toEqual(FAR);
+    expect(map.zoom).toBe(11);
+    expect(endings(m)).toEqual([]);
+  });
+
+  it('the arrow keys end following; the zoom keys do not', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    map.easeTo({ zoom: 11 }, { originalEvent: new KeyboardEvent('keydown', { key: '+' }) });
+    map.easeTo({ bearing: 15 }, { originalEvent: new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true }) });
+    expect(endings(m)).toEqual([]);
+
+    map.easeTo({ center: [1.1, 0] }, { originalEvent: new KeyboardEvent('keydown', { key: 'ArrowRight' }) });
+    expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'user' }]);
+    expect(cameraUpdate(map)).toBeNull();
+  });
+
+  it('a box zoom ends following', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    map.emit('boxzoomend', { type: 'boxzoomend', originalEvent: new MouseEvent('mouseup') });
+
+    expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'user' }]);
+  });
+
+  it('the geolocate control ends following', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    map.emit('movestart', { type: 'movestart', geolocateSource: true });
+
+    expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'user' }]);
+  });
+
+  it('stays ended when the LiveView renders the same follow again, and starts again when it changes', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+    map.userMove({ center: [5, 5] }, { handler: 'dragPan' });
+
+    m.update(mapConfig({ follow: 'truck', zoom: 11 }));
+    expect(map.center).toEqual([5, 5]);
+
+    m.update(mapConfig({ follow: null, zoom: 11 }));
+    m.update(mapConfig({ follow: 'truck', zoom: 11 }));
+    expect(map.center).toEqual(FAR);
+    expect(endings(m)).toHaveLength(1);
+  });
+});
+
+describe('the LiveView moving the camera', () => {
+  it('a new center ends following, the map goes there, and the LiveView is told', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    m.update(mapConfig({ follow: 'truck', center: [8, 8] }));
+
+    expect(map.center).toEqual([8, 8]);
+    expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'command' }]);
+  });
+
+  it('new bounds end following', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    m.update(mapConfig({ follow: 'truck', bounds: [[6, 6], [8, 8]] }));
+
+    expect(map.center).toEqual([7, 7]);
+    expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'command' }]);
+  });
+
+  it('a new zoom, bearing or pitch keeps following, with the marker at the centre', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    m.update(mapConfig({ follow: 'truck', zoom: 13, bearing: 45, pitch: 30 }));
+
+    expect(map.center).toEqual(FAR);
+    expect([map.zoom, map.bearing, map.pitch]).toEqual([13, 45, 30]);
+    expect(endings(m)).toEqual([]);
+  });
+
+  it('a pushed map:fly_to or map:jump_to with a center, or map:fit_bounds, ends following, and the map goes there', () => {
+    for (const [event, payload, centre] of [
+      ['map:fly_to', { center: [8, 8] }, [8, 8]],
+      ['map:jump_to', { center: [8, 8] }, [8, 8]],
+      ['map:fit_bounds', { bounds: [[6, 6], [8, 8]] }, [7, 7]]
+    ] as const) {
+      const { m, map } = mountMap({ follow: 'truck' });
+      const t = mountTruck({ lngLat: FAR });
+
+      m.pushFromServer(event, payload);
+
+      expect(map.center).toEqual(centre);
+      expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'command' }]);
+      t.destroy();
+      m.destroy();
+    }
+  });
+
+  it('a pushed command without a center keeps following', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    m.pushFromServer('map:fly_to', { zoom: 12 });
+    m.pushFromServer('map:zoom_in', {});
+    m.pushFromServer('map:set_bearing', { bearing: 20 });
+
+    expect(map.center).toEqual(FAR);
+    expect([map.zoom, map.bearing]).toEqual([13, 20]);
+    expect(endings(m)).toEqual([]);
+  });
+
+  it('a JS command with a center ends following; one without keeps it', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+
+    m.el.dispatchEvent(new CustomEvent('maplibrex:zoom_in'));
+    expect(endings(m)).toEqual([]);
+    expect(map.center).toEqual(FAR);
+
+    m.el.dispatchEvent(new CustomEvent('maplibrex:fly_to', { detail: { center: [8, 8], zoom: 9 } }));
+    expect(map.center).toEqual([8, 8]);
+    expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'command' }]);
+  });
+
+  it('a new follow in the same render as a new center wins, and nothing is pushed', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ lngLat: FAR });
+    mountMarker({ ...truck, id: 'van', lngLat: [-1, 0] });
+
+    m.update(mapConfig({ follow: 'van', center: [8, 8] }));
+
+    expect(map.center).toEqual([-1, 0]);
+    expect(endings(m)).toEqual([]);
+  });
+});
+
+describe('the LiveView changing follow', () => {
+  it('to another marker: the camera goes to it, and nothing is pushed', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+    mountMarker({ ...truck, id: 'van', lngLat: [-1, 0] });
+
+    m.update(mapConfig({ follow: 'van' }));
+    expect(map.center).toEqual([-1, 0]);
+    t.update({ ...truck, lngLat: [1.01, 0] });
+    clock.framesUntil(1000);
+    expect(map.center).toEqual([-1, 0]);
+    expect(endings(m)).toEqual([]);
+  });
+
+  it('to none: the camera stays where it is, without its camera update function, and nothing is pushed', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+
+    m.update(mapConfig({ follow: null }));
+    t.update({ ...truck, lngLat: [1.01, 0] });
+    clock.framesUntil(1000);
+
+    expect(map.center).toEqual(FAR);
+    expect(cameraUpdate(map)).toBeNull();
+    map.userMove({ center: [5, 5] }, { handler: 'dragPan' });
+    expect(endings(m)).toEqual([]);
+  });
+});
+
+describe('the user dragging the followed marker', () => {
+  it('holds the camera during the drag, and glides onto the marker where it is dropped', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    mountTruck({ draggable: true, lngLat: [0, 0] });
+    const marker = Marker.instances[0];
+
+    marker.pointerDown();
+    map.emit('mousemove', { lngLat: [0.01, 0] });
+    map.emit('mousemove', { lngLat: [0.02, 0] });
+    expect(map.center).toEqual([0, 0]);
+
+    map.emit('mouseup');
+    clock.frame(250);
+    expect(map.center[0]).toBeCloseTo(0.01, 6);
+    clock.frame(500);
+    expect(map.center).toEqual([0.02, 0]);
+    expect(endings(m)).toEqual([]);
+  });
+});
+
+describe('under reduced motion', () => {
+  it('jumps onto a marker on screen instead of gliding', () => {
+    motion.set(true);
+    const { map } = mountMap({ follow: 'truck' });
+    mountTruck();
+
+    expect(map.center).toEqual([0.01, 0.01]);
+    expect(clock.pending()).toBe(0);
+  });
+
+  it('jumps with the marker, which jumps', () => {
+    motion.set(true);
+    const { map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+    t.update({ ...truck, lngLat: [1.01, 0] });
+
+    expect(map.center).toEqual([1.01, 0]);
+    expect(clock.pending()).toBe(0);
+  });
+});
+
+describe('a map with an opening flight', () => {
+  it('does not fly once it follows a marker', () => {
+    const from = { center: [80, -20], zoom: 0.8, bearing: 0, pitch: 0 };
+    const { map } = mountMap({ follow: 'truck', fly: { from, duration: 1000 } });
+    mountTruck({ lngLat: FAR });
+
+    map.emit('idle', { type: 'idle' });
+
+    expect(map.flyTo).not.toHaveBeenCalled();
+    expect(map.center).toEqual(FAR);
+  });
+});
+
+describe('the camera update function', () => {
+  it('goes after the application’s own, and gives that back when following stops', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    const own = vi.fn(() => ({ zoom: 9 }));
+    map.setTransformCameraUpdate?.(own);
+    mountTruck({ lngLat: FAR });
+
+    map.userMove({ zoom: 12, center: [1.5, 0] }, { handler: 'scrollZoom' });
+    expect(own).toHaveBeenCalled();
+    expect(map.center).toEqual(FAR);
+    expect(map.zoom).toBe(9);
+
+    m.update(mapConfig({ follow: null }));
+    expect(cameraUpdate(map)).toBe(own);
+  });
+
+  it('is set as maplibre-gl 5 takes it, on its property', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    useCameraUpdateOf5(map);
+    mountTruck({ lngLat: FAR });
+
+    map.userMove({ zoom: 12, center: [1.5, 0] }, { handler: 'scrollZoom' });
+    expect(map.center).toEqual(FAR);
+
+    m.update(mapConfig({ follow: null }));
+    expect(map.transformCameraUpdate).toBeNull();
+  });
+});
+
+describe('a map that is removed', () => {
+  it('stops following, without a push and without moving the removed map', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
+    const t = mountTruck({ lngLat: FAR });
+    m.destroy();
+    map.jumpTo.mockClear();
+
+    t.update({ ...truck, lngLat: [1.01, 0] });
+    clock.framesUntil(1000);
+
+    expect(map.jumpTo).not.toHaveBeenCalled();
+    expect(endings(m)).toEqual([]);
+  });
+});

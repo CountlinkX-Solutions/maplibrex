@@ -439,7 +439,9 @@ export const MarkerHook: LiveViewHook = {
         };
         followDrags(state);
         this._maplibrex_marker = state;
-        state.published = publishMarker(config.mapId || 'default', current.id, () => drawnPose(state.marker));
+        state.published = publishMarker(config.mapId || 'default', current.id, () =>
+          state.isDragging() ? { ...drawnPose(state.marker), dragged: true } : drawnPose(state.marker)
+        );
         logger.debug(`[MaplibreX] Marker "${current.id}" created`);
 
         return (mapRemoved) => {

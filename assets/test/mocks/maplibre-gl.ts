@@ -43,6 +43,14 @@
  * - On a globe the camera works as MapLibre's (#74): a centre given without
  *   a zoom changes the zoom by the latitude, and a new zoom limit leaves a
  *   "globe" map's zoom past it until the next camera change.
+ * - Every camera change goes through the map's camera update function, as
+ *   in maplibre-gl 6 (`setTransformCameraUpdate`, `Camera.applyUpdatedTransform`),
+ *   which can override the centre, zoom, bearing and pitch (#139);
+ *   `useCameraUpdateOf5` gives a map maplibre-gl 5's way of setting it, the
+ *   `transformCameraUpdate` property. A gesture of `userMove` makes the
+ *   handler it names active while it lasts, and a drag fires MapLibre's
+ *   `dragstart`, `drag` and `dragend`. `project` puts a position on the
+ *   800 by 600 pixel canvas, in Web Mercator at the map's zoom.
  *
  * `styleLog` lists the style calls made on the map, with a mark where a style
  * that `setStyle` asked for is in place, so a test can tell which calls were
@@ -150,10 +158,24 @@ export const INTERACTION_HANDLERS = [
   'keyboard'
 ] as const;
 
-/** A MapLibre interaction handler (`map.scrollZoom`, ...), switched by its `enable` and `disable` spies. */
+/**
+ * A MapLibre interaction handler (`map.scrollZoom`, ...), switched by its
+ * `enable` and `disable` spies. It is active while a gesture of `userMove`
+ * that names it is under way.
+ */
 export class FakeHandler {
   constructor(private enabled: boolean) {}
+  active = false;
+  /**
+   * Test-only, for `scrollZoom`: a wheel zoom whose last frame has been
+   * drawn, which MapLibre counts as zooming for 200 ms more
+   * (`ScrollZoomHandler._zooming`), its `zoomend` and `moveend` fired.
+   */
+  settling = false;
   isEnabled = (): boolean => this.enabled;
+  isActive = (): boolean => this.active;
+  /** `ScrollZoomHandler.isZooming`. */
+  isZooming = (): boolean => this.active || this.settling;
   enable = vi.fn(() => {
     this.enabled = true;
   });
@@ -473,6 +495,18 @@ export class FakeMap extends Emitter {
   /** Enabled only when the map is created with the `cooperativeGestures` option. */
   cooperativeGestures = new FakeHandler(false);
 
+  /**
+   * maplibre-gl 6's camera, which holds the camera update function every
+   * camera change goes through; `setTransformCameraUpdate` sets it. A map
+   * given `useCameraUpdateOf5` has neither, and the property instead.
+   */
+  _camera?: { transformCameraUpdate: CameraUpdate | null } = { transformCameraUpdate: null };
+  setTransformCameraUpdate? = vi.fn((update: CameraUpdate | null) => {
+    if (this._camera) this._camera.transformCameraUpdate = update;
+  });
+  /** maplibre-gl 5's camera update function, on a map given `useCameraUpdateOf5`. */
+  transformCameraUpdate?: CameraUpdate | null;
+
   /** The zoom and pitch limits, which every camera change keeps to. */
   protected limits: Limits = { ...DEFAULT_LIMITS };
   /** `[southwest, northeast]`, or null: the bounds the centre is kept in. */
@@ -524,6 +558,9 @@ export class FakeMap extends Emitter {
     this.canvasContainer.className = 'maplibregl-canvas-container maplibregl-interactive';
     this.canvas.className = 'maplibregl-canvas';
     this.canvas.setAttribute('tabindex', '0');
+    // jsdom lays nothing out: the canvas has the size `project` works in.
+    Object.defineProperty(this.canvas, 'clientWidth', { value: CANVAS_SIZE.width });
+    Object.defineProperty(this.canvas, 'clientHeight', { value: CANVAS_SIZE.height });
     this.canvasContainer.appendChild(this.canvas);
     container.appendChild(this.canvasContainer);
     const controlContainer = this.controlContainer;
@@ -1969,29 +2006,58 @@ export class FakeMap extends Emitter {
    * (see `setLimit`) comes into the range then.
    */
   protected applyCamera(target: CameraTarget): ('zoom' | 'rotate' | 'pitch')[] {
-    const changed: ('zoom' | 'rotate' | 'pitch')[] = [];
     const fromLat = this.center[1];
+    let center = this.center;
     if (target.center !== undefined) {
       const { lng, lat } = toLngLat(target.center);
-      this.center = this.constrainCenter([lng, lat]);
+      center = this.constrainCenter([lng, lat]);
     }
-    const asked = target.zoom ?? (target.center === undefined ? undefined : this.zoomForCentre(fromLat, this.center[1]));
-    const zoom = asked === undefined ? undefined : this.constrainZoom(asked);
-    if (zoom !== undefined && zoom !== this.zoom) {
+    const asked = target.zoom ?? (target.center === undefined ? undefined : this.zoomForCentre(fromLat, center[1]));
+    let zoom = asked === undefined ? this.zoom : this.constrainZoom(asked);
+    let bearing = target.bearing ?? this.bearing;
+    let pitch = target.pitch === undefined ? this.pitch : this.constrainPitch(target.pitch);
+
+    // What MapLibre asks for goes through the camera update function, which
+    // returns what to change in it (`Camera.applyUpdatedTransform`).
+    const update = this._camera ? this._camera.transformCameraUpdate : this.transformCameraUpdate;
+    if (update) {
+      const approved = update({ center: new LngLat(center[0], center[1]), zoom, bearing, pitch, roll: 0, elevation: 0 });
+      if (approved.center) center = this.constrainCenter([approved.center.lng, approved.center.lat]);
+      if (approved.zoom !== undefined) zoom = this.constrainZoom(approved.zoom);
+      if (approved.bearing !== undefined) bearing = approved.bearing;
+      if (approved.pitch !== undefined) pitch = this.constrainPitch(approved.pitch);
+    }
+
+    const changed: ('zoom' | 'rotate' | 'pitch')[] = [];
+    this.center = center;
+    if (zoom !== this.zoom) {
       this.zoom = zoom;
       changed.push('zoom');
     }
-    if (target.bearing !== undefined && target.bearing !== this.bearing) {
-      this.bearing = target.bearing;
+    if (bearing !== this.bearing) {
+      this.bearing = bearing;
       changed.push('rotate');
     }
-    const pitch = target.pitch === undefined ? undefined : this.constrainPitch(target.pitch);
-    if (pitch !== undefined && pitch !== this.pitch) {
+    if (pitch !== this.pitch) {
       this.pitch = pitch;
       changed.push('pitch');
     }
     return changed;
   }
+
+  /**
+   * MapLibre's `project`: where `lngLat` is on the canvas, in pixels from
+   * its top left corner. Simplification: Web Mercator at the map's zoom,
+   * around its centre, with no bearing or pitch.
+   */
+  project = vi.fn((lngLat: LngLatLike) => {
+    const { lng, lat } = toLngLat(lngLat);
+    const worldSize = 512 * 2 ** this.zoom;
+    return {
+      x: CANVAS_SIZE.width / 2 + (mercatorX(lng) - mercatorX(this.center[0])) * worldSize,
+      y: CANVAS_SIZE.height / 2 + (mercatorY(lat) - mercatorY(this.center[1])) * worldSize
+    };
+  });
 
   /**
    * Test-only: the user moves the map to `camera` (a drag, a scroll, a
@@ -2002,31 +2068,110 @@ export class FakeMap extends Emitter {
    * once) the `*end` events of everything it changed fire, then `moveend`.
    * With `{ ended: false }` the gesture goes on: a later call continues it.
    * No camera method is called.
+   *
+   * `handler` names the handler that makes the gesture, such as `dragPan`
+   * or `scrollZoom`: it is active from the first step until the gesture
+   * ends, and the camera update function sees it active (#139). A
+   * `dragPan` gesture is a drag, and fires `dragstart`, `drag` and
+   * `dragend` with the others, as MapLibre's do. `originalEvent` is the
+   * input event the events carry, a `mousemove` unless given.
    */
-  userMove(camera: CameraTarget, { ended = true }: { ended?: boolean } = {}): void {
-    const originalEvent = new MouseEvent('mousemove');
+  userMove(
+    camera: CameraTarget,
+    { ended = true, handler, originalEvent = new MouseEvent('mousemove') }: UserMoveOptions = {}
+  ): void {
     const fire = (type: string) => this.emit(type, { type, originalEvent });
     // MapLibre's handlers stop any camera animation when a gesture moves the map.
     this.endFlight();
     const starting = !this.gesture;
     const gesture = (this.gesture ??= new Set());
+    if (handler) {
+      this.gestureHandler = this[handler];
+      this.gestureHandler.active = true;
+    }
+    const drag = this.gestureHandler === this.dragPan;
     const changed = this.applyCamera(camera);
 
     if (starting) fire('movestart');
+    if (starting && drag) fire('dragstart');
     changed.filter((kind) => !gesture.has(kind)).forEach((kind) => fire(`${kind}start`));
     changed.forEach((kind) => gesture.add(kind));
     fire('move');
+    if (drag) fire('drag');
     changed.forEach(fire);
 
     if (ended) {
       this.gesture = undefined;
+      if (this.gestureHandler) this.gestureHandler.active = false;
+      this.gestureHandler = undefined;
+      if (drag) fire('dragend');
       gesture.forEach((kind) => fire(`${kind}end`));
       fire('moveend');
     }
   }
+
+  /** The handler making the gesture under way, when `userMove` named one. */
+  private gestureHandler?: FakeHandler;
 }
 
 type LngLatLike = [number, number] | { lng: number; lat: number };
+
+/** MapLibre's `LngLat`, as far as the library uses it. */
+export class LngLat {
+  constructor(
+    public lng: number,
+    public lat: number
+  ) {}
+  toArray(): [number, number] {
+    return [this.lng, this.lat];
+  }
+}
+
+/** What the camera update function gets: the camera MapLibre asks for (`CameraUpdateTransformFunction`). */
+interface RequestedCamera {
+  center: LngLat;
+  zoom: number;
+  bearing: number;
+  pitch: number;
+  roll: number;
+  elevation: number;
+}
+
+/** maplibre-gl's `CameraUpdateTransformFunction`: what it returns overrides the camera asked for. */
+export type CameraUpdate = (next: RequestedCamera) => Partial<RequestedCamera>;
+
+/** The handlers a `userMove` gesture can name. */
+type GestureHandler = (typeof INTERACTION_HANDLERS)[number];
+
+interface UserMoveOptions {
+  /** `false`: the gesture goes on, and a later call continues it. */
+  ended?: boolean;
+  /** The handler that makes the gesture, active while it lasts. */
+  handler?: GestureHandler;
+  /** The input event the gesture's events carry. */
+  originalEvent?: object;
+}
+
+/**
+ * Give `map` maplibre-gl 5's way of setting its camera update function: the
+ * `transformCameraUpdate` property, read on every camera change, and no
+ * `setTransformCameraUpdate` nor `_camera`, which maplibre-gl 6 has (#139).
+ */
+export function useCameraUpdateOf5(map: FakeMap): void {
+  delete map.setTransformCameraUpdate;
+  delete map._camera;
+  map.transformCameraUpdate = null;
+}
+
+/** The size of a map's canvas, in pixels, as `project` and the canvas's `clientWidth` and `clientHeight` give it. */
+export const CANVAS_SIZE = { width: 800, height: 600 };
+
+/** Web Mercator x of `lng`, a turn of the world being 1. */
+const mercatorX = (lng: number) => (180 + lng) / 360;
+
+/** Web Mercator y of `lat`, with the scale of x: 0 at the top of the map. */
+const mercatorY = (lat: number) =>
+  (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))) / 360;
 
 /** The interval between the frames of an animated flight, in milliseconds. */
 const FRAME = 16;

@@ -18,13 +18,15 @@
  *   move, so that the work of a frame is in proportion to those moving.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { onEveryFrame } from '../js/maplibrex/core/frame-loop';
+import { onEveryFrame, whenFrameDrawn } from '../js/maplibrex/core/frame-loop';
 import {
   groundDistance,
   interpolateAngle,
   interpolatePosition,
+  mercatorOffset,
   Mover,
   Movers,
+  offsetPosition,
   type Pose,
   stopAllMoves
 } from '../js/maplibrex/core/movement';
@@ -73,6 +75,25 @@ describe('interpolatePosition', () => {
     // MapLibre may report a marker at 370° for 10°, on the next copy of the world.
     expect(interpolatePosition([370, 0], [11, 0], 0.5)[0]).toBeCloseTo(370.5, 10);
     expect(interpolatePosition([370, 0], [11, 0], 1)).toEqual([11, 0]);
+  });
+});
+
+describe('mercatorOffset and offsetPosition (#139)', () => {
+  it('give the offset from one position to another on the Mercator map, and move a position by one', () => {
+    const offset = mercatorOffset([0, 0], [10, 60]);
+    expect(offset[0]).toBeCloseTo(10 / 360, 12);
+    expect(offsetPosition([0, 0], offset)[0]).toBeCloseTo(10, 10);
+    expect(offsetPosition([0, 0], offset)[1]).toBeCloseTo(60, 10);
+    // Half the offset is halfway on the map, as interpolatePosition goes.
+    const half = offsetPosition([0, 0], [offset[0] / 2, offset[1] / 2]);
+    expect(half[0]).toBeCloseTo(interpolatePosition([0, 0], [10, 60], 0.5)[0], 10);
+    expect(half[1]).toBeCloseTo(interpolatePosition([0, 0], [10, 60], 0.5)[1], 10);
+  });
+
+  it('take the short way round across the antimeridian, and go on from the longitude given', () => {
+    expect(mercatorOffset([179, 0], [-179, 0])[0]).toBeCloseTo(2 / 360, 12);
+    expect(offsetPosition([370, 0], [1 / 360, 0])[0]).toBeCloseTo(371, 10);
+    expect(offsetPosition([3, 4], [0, 0])).toEqual([3, 4]);
   });
 });
 
@@ -181,6 +202,63 @@ describe('onEveryFrame', () => {
     expect(error).toHaveBeenCalled();
     stopBad();
     stopGood();
+  });
+});
+
+describe('whenFrameDrawn (#139)', () => {
+  let clock: FrameClock;
+
+  beforeEach(() => {
+    clock = useFrameClock(1000);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('runs a callback at once outside a frame', () => {
+    const done = vi.fn();
+    whenFrameDrawn(done);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(clock.pending()).toBe(0);
+  });
+
+  it('runs a callback asked for during a frame once, after every callback of that frame', () => {
+    const calls: string[] = [];
+    const done = () => calls.push('done');
+    const stopA = onEveryFrame(() => {
+      calls.push('a');
+      whenFrameDrawn(done);
+    });
+    const stopB = onEveryFrame(() => {
+      calls.push('b');
+      whenFrameDrawn(done);
+    });
+
+    clock.frame(1016);
+    clock.frame(1032);
+
+    expect(calls).toEqual(['a', 'b', 'done', 'a', 'b', 'done']);
+    stopA();
+    stopB();
+  });
+
+  it('keeps the frame loop going when one throws, and reports it', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const good = vi.fn();
+    const stop = onEveryFrame(() => {
+      whenFrameDrawn(() => {
+        throw new Error('boom');
+      });
+      whenFrameDrawn(good);
+    });
+
+    clock.frame(1016);
+    clock.frame(1032);
+
+    expect(good).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalled();
+    stop();
   });
 });
 

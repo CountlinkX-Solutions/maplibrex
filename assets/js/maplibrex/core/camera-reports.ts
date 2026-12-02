@@ -99,6 +99,25 @@ export function cameraOf(map: MapLibreMap): Camera {
   return { center: [lng, lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
 }
 
+/**
+ * Whether MapLibre may change the zoom of `map` when it is given a centre
+ * alone. On a globe, and in the vertical perspective, it does, by the
+ * change in latitude, to keep the planet's apparent size
+ * (`VerticalPerspectiveCameraHelper.handleJumpToCenterZoom`, maplibre-gl
+ * 5.24.0 and 6.5.0; #74). Only a map whose projection is plainly mercator
+ * surely does not; while a style loads (`getProjection` throws) it may.
+ * MapHook keeps the zoom when the LiveView moves the centre, and so does
+ * the camera that follows a marker (#139).
+ */
+export function centreMayChangeZoom(map: MapLibreMap): boolean {
+  try {
+    const type = map.getProjection?.()?.type;
+    return type !== undefined && type !== 'mercator';
+  } catch {
+    return true;
+  }
+}
+
 export class CameraReports {
   /** The reports still waiting for the server's answer, oldest first. */
   private pending: Partial<Camera>[] = [];

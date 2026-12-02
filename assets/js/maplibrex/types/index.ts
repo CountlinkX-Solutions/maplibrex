@@ -73,6 +73,8 @@ export interface MapConfig extends MaplibreXConfig {
    * the curtain inside the map element. Read when the map mounts only.
    */
   curtain?: CurtainConfig;
+  /** The id of the marker the camera follows (#139), when the component has `follow`. */
+  follow?: string | null;
 }
 
 /**
