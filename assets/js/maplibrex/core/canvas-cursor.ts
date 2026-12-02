@@ -19,16 +19,24 @@
  * has a new canvas, and starts with no claim.
  */
 
+import { sharedState } from './shared-state';
+
 /** The claims on one canvas, by owner, the latest last, and the cursor it had before the first. */
 interface Claims {
   before: string;
   cursors: Map<object, string>;
 }
 
-const claimsByCanvas = new WeakMap<HTMLElement, Claims>();
-
-/** The canvas each owner holds a claim on. */
-const canvasOf = new WeakMap<object, HTMLElement>();
+/**
+ * The claims on each canvas, and the canvas each owner holds a claim on: one
+ * set for the page, whichever copy of this module claims (core/shared-state.ts),
+ * as the layers of the `maplibrex` bundle and the drawing of `maplibrex/draw`
+ * claim the same canvas (#121).
+ */
+const { claimsByCanvas, canvasOf } = sharedState('canvasCursor', () => ({
+  claimsByCanvas: new WeakMap<HTMLElement, Claims>(),
+  canvasOf: new WeakMap<object, HTMLElement>()
+}));
 
 /**
  * Show `cursor` over `canvas` for `owner`, as its latest claim: it replaces

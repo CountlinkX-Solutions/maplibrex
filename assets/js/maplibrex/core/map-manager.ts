@@ -25,6 +25,7 @@ import type { Map } from 'maplibre-gl';
 import type { MapRegistry } from '../types';
 
 import { logger, setDebug as setGlobalDebug } from './logger';
+import { sharedState } from './shared-state';
 
 /** Called with the map once it is registered; see `MapManager.whenReady`. */
 export type MapReadyCallback = (map: Map) => void;
@@ -54,28 +55,22 @@ interface RegistryState {
 }
 
 /**
- * The key of the registry's state on `globalThis`. `Symbol.for` gives every
- * copy of this module the same key, and so the same state.
- */
-const REGISTRY_STATE = Symbol.for('maplibrex.MapManager.registry');
-
-/**
- * The registry's state, one for the whole page or Node process (#115).
+ * The registry's state, one for the whole page or Node process (#115), under
+ * `Symbol.for("maplibrex.MapManager.registry")` (core/shared-state.ts).
  *
  * This module has more than one copy at runtime: the `maplibrex` bundle,
- * whose hooks register the maps, and `maplibrex/map-manager` are two built
- * files, each bundling it, and an application that imports both gets both
- * copies, in its own bundle as in Node. Were the state a module variable,
- * `followMap` from one would never see a map registered through the other.
- * So it is kept on `globalThis` instead, made by whichever copy loads first.
+ * whose hooks register the maps, `maplibrex/map-manager` and `maplibrex/draw`
+ * are built files, each bundling it, and an application that imports two of
+ * them gets two copies, in its own bundle as in Node. Were the state a module
+ * variable, `followMap` from one would never see a map registered through
+ * another. So it is kept on `globalThis` instead, made by whichever copy
+ * loads first.
  *
- * Only the state is shared: each copy runs its own code, with its own
- * logger. The state's shape is a contract between copies; one that changes
- * it needs a new key.
+ * Only the state is shared: each copy runs its own code. The state's shape
+ * is a contract between copies; one that changes it needs a new key.
  */
 function registryState(): RegistryState {
-  const holder = globalThis as typeof globalThis & { [REGISTRY_STATE]?: RegistryState };
-  return (holder[REGISTRY_STATE] ??= { maps: {}, waiters: new globalThis.Map() });
+  return sharedState<RegistryState>('MapManager.registry', () => ({ maps: {}, waiters: new globalThis.Map() }));
 }
 
 class MapManagerClass {
