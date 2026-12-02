@@ -56,6 +56,12 @@
  * the position the data gives it), and with other values of some of their
  * properties, with a difference of those features only; the data stays as
  * it is, and a style change keeps them drawn as they were drawn.
+ *
+ * And for a trail of the layer's points (#140): `onDrawn` tells which
+ * features may be drawn somewhere else, those of new data that moved, came
+ * or went (after the move listeners drew theirs) and those `draw` drew, and
+ * `drawnGeometry` gives the geometry a feature is drawn with now. Nothing
+ * works that out while nothing listens.
  */
 
 import type { SourceSpec } from './managed-source';
@@ -64,6 +70,7 @@ import {
   type Feature,
   type FeatureId,
   type FeatureMove,
+  type Geometry,
   diffFeatures,
   drawnAt,
   featureMoves,
@@ -84,6 +91,9 @@ export const REPLACE_SHARE = 0.5;
 
 /** Called with what moved, came or went, by id. */
 export type MoveListener = (moves: readonly FeatureMove[]) => void;
+
+/** Called with the ids of the features that may be drawn somewhere else; `undefined`: any of them may be (the ids changed meaning). */
+export type DrawnListener = (ids: readonly FeatureId[] | undefined) => void;
 
 /** A listener, and the properties whose change it hears of as a move. */
 interface Listening {
@@ -122,6 +132,7 @@ export class FeatureWriter {
   /** The ids of those whose drawing waits. */
   private readonly drawnWaits = new Set<FeatureId>();
   private readonly moveListeners = new Set<Listening>();
+  private readonly drawnListeners = new Set<DrawnListener>();
   /** One of this class's writes is in progress. */
   private writing = false;
   /** The move listeners are being told; what they draw goes with the write that follows. */
@@ -189,6 +200,8 @@ export class FeatureWriter {
       this.drawnWaits.add(id);
     }
     this.flush();
+    // Drawn by a move listener: told with the moves of the data that follow.
+    if (!this.telling && this.drawnListeners.size > 0) this.tellDrawn([...drawings.keys()]);
   }
 
   /**
@@ -202,6 +215,31 @@ export class FeatureWriter {
     return () => {
       this.moveListeners.delete(own);
     };
+  }
+
+  /**
+   * Call `listener` each time features may be drawn somewhere else: with
+   * their ids, or `undefined` when the ids changed meaning (a new
+   * `promoteId`), until the returned function is called.
+   */
+  onDrawn(listener: DrawnListener): () => void {
+    const own: DrawnListener = (ids) => listener(ids);
+    this.drawnListeners.add(own);
+    return () => {
+      this.drawnListeners.delete(own);
+    };
+  }
+
+  /** The ids of the features of the data, when they have ids of their own. */
+  ids(): Iterable<FeatureId> {
+    return (this.spec && indexOf(this.spec)?.keys()) ?? [];
+  }
+
+  /** The geometry the feature `id` is drawn with now, drawn otherwise or as the data has it; undefined for one the data does not have. */
+  drawnGeometry(id: FeatureId): Geometry | null | undefined {
+    const feature = this.spec && indexOf(this.spec)?.get(id);
+    if (!feature) return undefined;
+    return this.drawn.get(id)?.geometry ?? feature.geometry;
   }
 
   /** Whether a write would reach the source now: it is there, and done with the last one. */
@@ -295,29 +333,54 @@ export class FeatureWriter {
     }
   }
 
-  /** `spec` is the source's specification now: tell the move listeners what moved in its data. */
+  /**
+   * `spec` is the source's specification now: tell the move listeners what
+   * moved in its data, then the drawn listeners which features they may
+   * have drawn somewhere else.
+   */
   private take(spec: SourceSpec): void {
     const previous = this.spec;
     this.spec = spec;
-    if (this.moveListeners.size === 0 || previous?.data === spec.data) return;
-    if (previous && promoteIdOf(previous) !== promoteIdOf(spec)) return;
+    if (this.moveListeners.size === 0 && this.drawnListeners.size === 0) return;
+    const moved = this.tellMoves(previous, spec);
+    if (this.drawnListeners.size === 0) return;
+    // The ids find other features, or none, whatever the data: any feature may be drawn somewhere else.
+    if (previous && (promoteIdOf(previous) !== promoteIdOf(spec) || !previous.generateId !== !spec.generateId)) {
+      this.tellDrawn(undefined);
+    } else if (moved.length > 0) {
+      this.tellDrawn(moved);
+    }
+  }
+
+  /**
+   * Tell the move listeners what moved in the data from `previous` to
+   * `spec`. Returns the ids of the features that moved, came or went, for
+   * the drawn listeners, if any.
+   */
+  private tellMoves(previous: SourceSpec | undefined, spec: SourceSpec): FeatureId[] {
+    if (previous?.data === spec.data) return [];
+    if (previous && promoteIdOf(previous) !== promoteIdOf(spec)) return [];
 
     // Data without ids of their own has no features by id.
     const from = (previous && indexOf(previous)) || NO_FEATURES;
     const to = indexOf(spec) ?? NO_FEATURES;
-    if (from.size === 0 && to.size === 0) return;
+    if (from.size === 0 && to.size === 0) return [];
     // The moves, once per set of properties watched.
     const found = new Map<string, FeatureMove[]>();
+    const movesOf = (properties: readonly string[]) => {
+      const key = JSON.stringify(properties);
+      let moves = found.get(key);
+      if (!moves) {
+        moves = featureMoves(from, to, properties);
+        found.set(key, moves);
+      }
+      return moves;
+    };
 
     this.telling = true;
     try {
       for (const { listener, properties } of [...this.moveListeners]) {
-        const key = JSON.stringify(properties);
-        let moves = found.get(key);
-        if (!moves) {
-          moves = featureMoves(from, to, properties);
-          found.set(key, moves);
-        }
+        const moves = movesOf(properties);
         if (moves.length === 0) continue;
         try {
           listener(moves);
@@ -327,6 +390,17 @@ export class FeatureWriter {
       }
     } finally {
       this.telling = false;
+    }
+    return this.drawnListeners.size > 0 ? movesOf([]).map(({ id }) => id) : [];
+  }
+
+  private tellDrawn(ids: readonly FeatureId[] | undefined): void {
+    for (const listener of [...this.drawnListeners]) {
+      try {
+        listener(ids);
+      } catch (error) {
+        console.error('[MaplibreX] Error in a listener of drawn features:', error);
+      }
     }
   }
 }
