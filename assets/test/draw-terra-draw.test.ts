@@ -1,0 +1,220 @@
+/**
+ * `<.draw>` with the real Terra Draw and its MapLibre adapter (#121), on the
+ * maplibre-gl stand-in: pointer events on the map's canvas draw, select and
+ * delete shapes as a user would, and what reaches the LiveView is what
+ * Terra Draw drew. Terra Draw takes the modes MaplibreX sets up
+ * (draw/modes.ts) and, after a style change, the shapes it gives back
+ * (draw/shapes.ts).
+ *
+ * The map is a plane here: a pixel is a thousandth of a degree, from [0, 0]
+ * at the canvas's top left corner, with latitude growing upwards.
+ */
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { changeStyle } from '../js/maplibrex/core/style-change';
+import { DrawHook } from '../js/maplibrex/hooks';
+import { loadTerraDraw } from '../js/maplibrex/utils/terra-draw-lazy-loader';
+import type { FakeMap } from './mocks/maplibre-gl';
+import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';
+
+const ALL_MODES = ['polygon', 'rectangle', 'circle', 'line', 'point', 'select'];
+
+/** A registered map that projects as the plane of the module comment. */
+function mapForDrawing(): FakeMap {
+  const map = registerMap();
+  Object.assign(map, {
+    project: ({ lng, lat }: { lng: number; lat: number }) => ({ x: lng * 1000, y: -lat * 1000 }),
+    unproject: ({ x, y }: { x: number; y: number }) => ({ lng: x / 1000, lat: -y / 1000 })
+  });
+  return map;
+}
+
+/** A pointer event of the primary mouse button at (x, y) of the canvas. */
+function pointer(map: FakeMap, type: string, x: number, y: number): void {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+  Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 }, pointerType: { value: 'mouse' } });
+  map.getCanvas().dispatchEvent(event);
+}
+
+function click(map: FakeMap, x: number, y: number): void {
+  pointer(map, 'pointerdown', x, y);
+  pointer(map, 'pointerup', x, y);
+}
+
+function key(map: FakeMap, name: string): void {
+  map.getCanvas().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+  map.getCanvas().dispatchEvent(new KeyboardEvent('keyup', { key: name, bubbles: true }));
+}
+
+/**
+ * Let what waits for Terra Draw's import (loaded before the tests) settle,
+ * then let the next frame run: the adapter renders on
+ * `requestAnimationFrame`, and frame callbacks run in the order they were
+ * asked for, so its render runs first.
+ */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+}
+
+async function mountDraw(extra: Record<string, unknown> = {}): Promise<MountedHook> {
+  const mounted = mountHook(DrawHook, { id: 'geo', mapId: 'map', mode: null, modes: ALL_MODES, ...extra });
+  await settle();
+  return mounted;
+}
+
+/** The pushes the component made, as [event, payload]. */
+const pushes = (mounted: MountedHook): [string, any][] => mounted.hook.pushEvent.mock.calls;
+
+let error: ReturnType<typeof vi.spyOn>;
+
+// Imported once, before the tests: the first import takes as long as it takes.
+beforeAll(async () => {
+  await loadTerraDraw();
+});
+
+beforeEach(() => {
+  resetEnvironment();
+  error = vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  resetEnvironment();
+});
+
+describe('<.draw> with Terra Draw (#121)', () => {
+  it('adds its sources and layers, under its id, and takes them off when it goes', async () => {
+    const map = mapForDrawing();
+    const mounted = await mountDraw();
+
+    expect(map.getSource('geo-polygon')).toBeDefined();
+    expect(map.getSource('geo-linestring')).toBeDefined();
+    expect(map.getSource('geo-point')).toBeDefined();
+    expect(map.getLayersOrder()).toEqual([
+      'geo-polygon',
+      'geo-polygon-outline',
+      'geo-linestring',
+      'geo-point',
+      'geo-point-marker'
+    ]);
+
+    mounted.destroy();
+
+    expect(map.getLayersOrder()).toEqual([]);
+    expect(map.getSource('geo-polygon')).toBeUndefined();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('a click in the point mode pushes draw:created with the point', async () => {
+    const map = mapForDrawing();
+    const mounted = await mountDraw({ mode: 'point' });
+
+    click(map, 100, 200);
+
+    expect(pushes(mounted)).toEqual([
+      [
+        'draw:created',
+        {
+          draw_id: 'geo',
+          feature: {
+            type: 'Feature',
+            id: expect.any(String),
+            geometry: { type: 'Point', coordinates: [0.1, -0.2] },
+            properties: { mode: 'point' }
+          }
+        }
+      ]
+    ]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('a polygon drawn with clicks, closed on its first point, pushes draw:created with the polygon', async () => {
+    const map = mapForDrawing();
+    const mounted = await mountDraw({ mode: 'polygon' });
+
+    click(map, 0, 0);
+    click(map, 100, 0);
+    click(map, 100, 100);
+    click(map, 0, 0);
+
+    expect(pushes(mounted)).toHaveLength(1);
+    const [[event, { feature }]] = pushes(mounted);
+    expect(event).toBe('draw:created');
+    expect(feature.properties).toEqual({ mode: 'polygon' });
+    expect(feature.geometry.type).toBe('Polygon');
+    expect(feature.geometry.coordinates[0]).toHaveLength(4);
+  });
+
+  it('a circle, drawn with a click, a move and a click, pushes its centre and radius', async () => {
+    const map = mapForDrawing();
+    const mounted = await mountDraw({ mode: 'circle' });
+
+    click(map, 0, 0);
+    pointer(map, 'pointermove', 50, 0);
+    pointer(map, 'pointermove', 100, 0);
+    click(map, 100, 0);
+
+    const created = pushes(mounted).filter(([event]) => event === 'draw:created');
+    expect(created).toHaveLength(1);
+    const { properties } = created[0][1].feature;
+    expect(Object.keys(properties).sort()).toEqual(['center', 'mode', 'radius']);
+    expect(properties.mode).toBe('circle');
+    expect(properties.center[0]).toBeCloseTo(0, 6);
+    expect(properties.center[1]).toBeCloseTo(0, 6);
+    // 0.1 degree of longitude at the equator, on Terra Draw's sphere.
+    expect(properties.radius).toBeGreaterThan(11_000);
+    expect(properties.radius).toBeLessThan(11_200);
+  });
+
+  it('in the select mode, a selected shape deleted with the Delete key pushes draw:deleted', async () => {
+    const map = mapForDrawing();
+    const mounted = await mountDraw({ mode: 'point' });
+    click(map, 100, 200);
+    const [[, { feature }]] = pushes(mounted);
+
+    mounted.update({ id: 'geo', mapId: 'map', mode: 'select', modes: ALL_MODES, events: 'all' });
+    click(map, 100, 200);
+    key(map, 'Delete');
+
+    expect(pushes(mounted).slice(1)).toEqual([['draw:deleted', { draw_id: 'geo', feature }]]);
+  });
+
+  it('dragging a point in the select mode pushes draw:updated once, when the drag ends', async () => {
+    const map = mapForDrawing();
+    const mounted = await mountDraw({ mode: 'point' });
+    click(map, 100, 200);
+
+    mounted.update({ id: 'geo', mapId: 'map', mode: 'select', modes: ALL_MODES, events: 'all' });
+    click(map, 100, 200);
+    pointer(map, 'pointerdown', 100, 200);
+    for (const x of [110, 120, 130, 140, 150]) pointer(map, 'pointermove', x, 200);
+    pointer(map, 'pointerup', 150, 200);
+
+    const updated = pushes(mounted).filter(([event]) => event === 'draw:updated');
+    expect(updated).toHaveLength(1);
+    expect(updated[0][1].feature.geometry.coordinates).toEqual([0.15, -0.2]);
+  });
+
+  it('after a style change, Terra Draw takes the shapes back: a point drawn before can be selected and deleted', async () => {
+    const map = mapForDrawing();
+    const mounted = await mountDraw({ mode: 'point' });
+    click(map, 100, 200);
+    const [[, { feature }]] = pushes(mounted);
+
+    changeStyle(map as never, 'https://tiles.example.com/dark.json');
+    map.respondToStyleRequest({ version: 8, sources: {}, layers: [{ id: 'water', type: 'background' }] });
+    await settle();
+    expect(map.getLayersOrder()[0]).toBe('water');
+    expect(map.getSource('geo-point')).toBeDefined();
+    expect(map.getSource('geo-point')!.data.features).toEqual([
+      expect.objectContaining({ id: feature.id, geometry: feature.geometry })
+    ]);
+
+    mounted.update({ id: 'geo', mapId: 'map', mode: 'select', modes: ALL_MODES, events: 'all' });
+    click(map, 100, 200);
+    key(map, 'Delete');
+
+    expect(pushes(mounted).slice(1)).toEqual([['draw:deleted', { draw_id: 'geo', feature }]]);
+    expect(error).not.toHaveBeenCalled();
+  });
+});
