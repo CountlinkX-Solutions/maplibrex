@@ -67,8 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MapLibre the moving points only, no frame is worked out while MapLibre is
   still busy with the last change, and nothing runs while no point moves.
   Measured in Chromium with software WebGL, layers of 100 and 1,000 moving
-  points advanced 30 to 60 times a second, and a layer of 10,000 points 7
-  to 14 times, in visible steps: see "Moving points over a time" in
+  points advanced 31 to 61 times a second, and a layer of 10,000 points
+  6.5 to 14 times, in visible steps: see "Moving points over a time" in
   `MaplibreX.Components.GeoJSONLayer`. Without `transition`, or with `0`,
   as in 0.5.0. A `transition` that is not a non-negative integer, a
   `transition_heading` that is not a non-empty string, or a
