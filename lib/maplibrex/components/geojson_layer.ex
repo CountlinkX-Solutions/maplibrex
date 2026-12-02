@@ -295,10 +295,11 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   the number of points in the layer sets how often the points can advance.
   Measured in Chromium 159 with software WebGL (SwiftShader), maplibre-gl
   6.20.0, every point in view and every point of the layer moving at once:
-  100 points advanced about 60 times a second, and 1,000 points 30 to 60
-  times, at under 1 ms and 1 to 2 ms of the page's time per frame. A layer
-  of 10,000 points advanced 7 to 14 times a second, whether 1,000 of its
-  points moved or all of them, so its points moved in visible steps; with
+  100 points advanced 45 to 61 times a second, and 1,000 points 31 to 60
+  times, at under 1 ms and 1.2 to 2.2 ms of the page's time per frame. A
+  layer of 10,000 points advanced 6.5 to 11.5 times a second with all of
+  its points moving and 9 to 14 times with 1,000 of them moving, so its
+  points moved in visible steps either way; with
   all 10,000 moving, each step also held the page up for 25 to 50 ms. Use
   `transition` on layers of up to about a thousand points. A larger layer
   still ends its moves on time, in steps. A GPU makes the drawing cheaper,
