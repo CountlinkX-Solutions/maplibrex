@@ -13,6 +13,8 @@ external_peers = ~w(
   --external:@deck.gl/layers
   --external:@deck.gl/aggregation-layers
   --external:@deck.gl/maplibre
+  --external:terra-draw
+  --external:terra-draw-maplibre-gl-adapter
 )
 
 config :esbuild,
