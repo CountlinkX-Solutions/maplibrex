@@ -227,6 +227,16 @@ describe('the marker options with slot content', () => {
     expect(current().popup!.options.offset).toEqual([0, -8]);
     expect(lv.pushes).toEqual([['marker:clicked', { markerId: 'pin', lngLat: [1, 2] }]]);
   });
+
+  it('opens its popup at its popup offset, off the content (#125)', () => {
+    const popup = { id: 'pin-popup', text: 'Truck 7', closeButton: true, closeOnClick: true, focusAfterOpen: true, maxWidth: '240px', offset: 18 };
+    renderLiveView(MAP + marker(dot(), { popup }));
+
+    document.getElementById('ring')!.click();
+
+    expect(current().popup!.isOpen()).toBe(true);
+    expect(current().popup!.options.offset).toBe(18);
+  });
 });
 
 describe('a click in the content', () => {

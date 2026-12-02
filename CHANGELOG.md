@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `popup_offset` on `<.marker>`: how far from the marker's position the
+  tip of the popup of `popup_text` or `popup_html` sits ([#125]), as
+  MapLibre's Popup `offset` takes it: a number, a point `[x, y]`, or a map
+  of anchor to point. A marker drawn as its slot content opens its popup at
+  its position, over part of the content; `popup_offset={18}` puts the
+  popup's tip 18 pixels away, off the content. A change rebuilds the popup,
+  open if it was, and keeps the marker. Without it, the popup is placed as
+  before: above the default pin, and the popup config carries no `offset`
+  key, so the fault of [#35] does not come back. A value MapLibre does not
+  take raises an `ArgumentError` when the component renders.
 - `<.draw>` lets the user draw and edit shapes on the map, such as the
   geofences of a fleet, sends them to the LiveView as GeoJSON, and shows
   and lets the user edit the shapes the LiveView gives it ([#121]):
@@ -1915,6 +1925,7 @@ First public release.
 [#121]: https://github.com/CountlinkX-Solutions/maplibrex/issues/121
 [#122]: https://github.com/CountlinkX-Solutions/maplibrex/issues/122
 [#123]: https://github.com/CountlinkX-Solutions/maplibrex/issues/123
+[#125]: https://github.com/CountlinkX-Solutions/maplibrex/issues/125
 [#131]: https://github.com/CountlinkX-Solutions/maplibrex/issues/131
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...HEAD
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1
