@@ -36,6 +36,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is not a positive number, raises an `ArgumentError` when the component
   renders.
 
+### Changed
+
+- New `data` for a `<.geojson_layer>` whose features have ids, their `id`
+  or the property `promote_id` names, goes to the map as what changed
+  ([#137]): the layer works out in the browser which features came, went,
+  moved or changed properties, and gives MapLibre only those with
+  `updateData` instead of the whole collection with `setData`, which
+  MapLibre hands to its worker and indexes again. Data without an id on
+  every feature, a URL, a single Feature, a layer with `generate_id`, and
+  a change that touches more than half of the features (past which all of
+  the data measured cheaper for MapLibre) still go whole, as in 0.5.0. The
+  source holds the same features either way, in an order that can differ:
+  MapLibre puts the features it adds or changes at the end, which decides
+  which of two overlapping features is drawn on top unless a sort key
+  does. A new source, after a style change or on a map rendered again,
+  gets all of the data. New data that arrives while MapLibre is still
+  working on the previous one waits for it and goes as one difference:
+  maplibre-gl 5.24.1 and 6.5.0 merge differences given meanwhile wrongly,
+  losing features added under `promote_id`. Code of the application that
+  gives the source data of its own, as the JavaScript API guide allows,
+  makes the next change go whole. LiveView still sends all of `data` over
+  the socket.
+
 ## [0.5.0] - 2026-12-02
 
 What an application needs to track a fleet and manage geofences on the map.
@@ -1986,6 +2009,7 @@ First public release.
 [#125]: https://github.com/CountlinkX-Solutions/maplibrex/issues/125
 [#131]: https://github.com/CountlinkX-Solutions/maplibrex/issues/131
 [#136]: https://github.com/CountlinkX-Solutions/maplibrex/issues/136
+[#137]: https://github.com/CountlinkX-Solutions/maplibrex/issues/137
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1

@@ -52,12 +52,20 @@
  * place but does not replace it, and `destroy()` leaves it on the map. The
  * same goes for a source with its id that a style change puts in place of
  * this class's own, even while its removal waits for layers.
+ *
+ * Writes of a component's own (#137). An in-place update may apply itself
+ * (`InPlaceUpdate.apply`), as GeoJSONLayerHook sends only what changed in
+ * its data. `onAdd` says each time the source is put on the map, so that
+ * the component knows what the new source object holds, and `ownSource()`
+ * gives the source object to write to apart from `update()`, for writes
+ * that have to wait for MapLibre.
  */
 
 import type { Map, SourceSpecification } from 'maplibre-gl';
 
 import { logger } from './logger';
 import { ManagedItem, adderOf, isEqual, recordAdd, sameListeners, whilePaused } from './managed-item';
+import { isStyleChanging } from './style-change';
 import { isStyleReady } from './style-ready';
 
 /** A source specification: what `addSource` takes. */
@@ -72,6 +80,12 @@ export interface InPlaceUpdate {
   method: string;
   /** The method's arguments, from the new specification. */
   args: (spec: SourceSpec) => unknown[];
+  /**
+   * Applies the change itself, given the source object and the new
+   * specification, instead of calling `method` with `args` (which then only
+   * says what the source needs to take the change in place).
+   */
+  apply?: (source: any, spec: SourceSpec) => void;
 }
 
 /** The in-place update of each specification key that has one. */
@@ -94,6 +108,11 @@ export interface ManagedSourceOptions {
   listeners?: Record<string, SourceListener>;
   /** Called once, the first time the source is actually added to the map. */
   onFirstAdd?: () => void;
+  /**
+   * Called each time this class puts the source on the map, added or
+   * replaced, with the source object and the specification it was given.
+   */
+  onAdd?: (source: unknown, spec: SourceSpec) => void;
   /** Called once the source is really gone after `destroy()`, if `onFirstAdd` ran. */
   onRemoved?: () => void;
   /** Called when MapLibre throws while the source is added or replaced. */
@@ -238,6 +257,18 @@ export class ManagedSource extends ManagedItem {
   }
 
   /**
+   * The source object on the map, if this class added it and keeps it there,
+   * and the map hook is not changing the style (#51): for writes made apart
+   * from `update()`. Undefined otherwise.
+   */
+  ownSource(): unknown {
+    const map = this.map;
+    if (!map || this.destroyed || this.released || isStyleChanging(map)) return undefined;
+    const source = map.getSource(this.id);
+    return this.owns(source) ? source : undefined;
+  }
+
+  /**
    * Stop keeping the source: cancel every pending wait (an update waiting for
    * a style change included), detach the component's listeners and remove
    * the source if this class added it, once a style change of the map hook
@@ -327,6 +358,7 @@ export class ManagedSource extends ManagedItem {
       this.wasAdded = true;
       this.options.onFirstAdd?.();
     }
+    this.options.onAdd?.(source, this.desired);
   }
 
   /** Take the source on the map from the specification it was last given to the desired one, or add it. */
@@ -361,8 +393,12 @@ export class ManagedSource extends ManagedItem {
       }
       return;
     }
-    for (const { method, args } of updates) {
-      (source[method] as (...args: unknown[]) => unknown).apply(source, args(this.desired));
+    for (const { method, args, apply } of updates) {
+      if (apply) {
+        apply(source, this.desired);
+      } else {
+        (source[method] as (...args: unknown[]) => unknown).apply(source, args(this.desired));
+      }
     }
   }
 
@@ -384,12 +420,14 @@ export class ManagedSource extends ManagedItem {
       } catch (error) {
         failure = error;
       }
-      if (!map.getSource(this.id)) {
+      const added = map.getSource(this.id);
+      if (!added) {
         this.refused = true;
         if (current) map.addSource(this.id, current);
       }
       // The new source, or the previous one put back: this class's own either way.
       this.claim(map.getSource(this.id));
+      if (added) this.options.onAdd?.(added, this.desired);
       users.forEach((layer, index) => {
         map.addLayer(layer, nextLayerOnMap(map, order, layer.id));
         recordAdd(map.getLayer(layer.id), adders[index]);

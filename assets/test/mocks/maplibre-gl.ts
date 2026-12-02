@@ -278,6 +278,72 @@ function featureKey(feature: FeatureIdentifier): string {
   return `${feature.sourceLayer ?? ''}/${String(feature.id)}`;
 }
 
+/** MapLibre's `GeoJSONSourceDiff`. */
+interface GeoJSONDiff {
+  removeAll?: boolean;
+  remove?: unknown[];
+  add?: any[];
+  update?: {
+    id: unknown;
+    newGeometry?: unknown;
+    removeAllProperties?: boolean;
+    removeProperties?: string[];
+    addOrUpdateProperties?: { key: string; value: unknown }[];
+  }[];
+}
+
+/**
+ * `data` with `diff` applied, as maplibre-gl 6.5.0 applies a diff to the
+ * data it keeps (`toUpdateable` and `applySourceDiff`,
+ * `src/source/geojson_source_diff.ts`, the same file in 5.24.1): features by
+ * id (the feature's `id`, or the property `promoteId` names); removals,
+ * then additions (an id that is there is replaced), then updates (a new
+ * geometry, then the properties removed, then those added or changed) of
+ * the ids that are there. Data whose every feature has no id of its own
+ * throws MapLibre's error, which MapLibre fires as an `error` event once
+ * its worker has applied the diff.
+ */
+function applyGeoJSONDiff(sourceId: string, data: any, diff: GeoJSONDiff, promoteId?: string): unknown {
+  const idOf = (feature: any) => (promoteId ? feature.properties?.[promoteId] : feature.id);
+  const refuse = () => {
+    throw new Error(`GeoJSONSource "${sourceId}": GeoJSON data is not compatible with updateData`);
+  };
+  const features = new Map<unknown, any>();
+  if (data != null && data.type != null) {
+    const list = data.type === 'Feature' ? [data] : data.type === 'FeatureCollection' ? data.features : refuse();
+    for (const feature of list) {
+      const id = idOf(feature);
+      if (id == null || features.has(id)) refuse();
+      features.set(id, feature);
+    }
+  }
+
+  if (diff.removeAll) {
+    features.clear();
+  } else {
+    for (const id of diff.remove ?? []) features.delete(id);
+  }
+  for (const feature of diff.add ?? []) {
+    const id = idOf(feature);
+    if (id != null) features.set(id, feature);
+  }
+  for (const update of diff.update ?? []) {
+    const existing = features.get(update.id);
+    const changeProperties =
+      update.removeAllProperties || (update.removeProperties?.length ?? 0) > 0 || (update.addOrUpdateProperties?.length ?? 0) > 0;
+    if (!existing || (!update.newGeometry && !changeProperties)) continue;
+    const feature = { ...existing };
+    features.set(update.id, feature);
+    if (update.newGeometry) feature.geometry = update.newGeometry;
+    if (changeProperties) {
+      feature.properties = update.removeAllProperties ? {} : { ...feature.properties };
+      for (const key of update.removeProperties ?? []) delete feature.properties[key];
+      for (const { key, value } of update.addOrUpdateProperties ?? []) feature.properties[key] = value;
+    }
+  }
+  return { type: 'FeatureCollection', features: [...features.values()] };
+}
+
 function createSource(id: string, specification: Record<string, any>): Record<string, any> {
   const spec = { ...specification };
   const source: Record<string, any> = { ...spec, id, serialize: () => clone(spec) };
@@ -288,12 +354,19 @@ function createSource(id: string, specification: Record<string, any>): Record<st
 
   switch (spec.type) {
     case 'geojson':
+      // While its worker works on data it was given, MapLibre's source is not
+      // `loaded()`. The mock's worker is never busy unless a test says so.
+      source.workerBusy = false;
+      source.loaded = vi.fn(() => !source.workerBusy);
       // These return a promise in MapLibre 6.5.0.
       source.setData = vi.fn((data: unknown) => {
         update({ data });
         return Promise.resolve();
       });
-      source.updateData = vi.fn(() => Promise.resolve());
+      source.updateData = vi.fn((diff: GeoJSONDiff) => {
+        update({ data: applyGeoJSONDiff(id, spec.data, diff, spec.promoteId) });
+        return Promise.resolve();
+      });
       source.setClusterOptions = vi.fn((options: Record<string, unknown>) => {
         update(options);
         return Promise.resolve();

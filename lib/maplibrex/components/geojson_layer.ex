@@ -136,6 +136,36 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   between data and a URL, either way. `layer:source_loaded` comes once the
   data has loaded; a fetch that fails is a MapLibre error, which the map
   pushes as `map:error` when its `events` ask for it.
+
+  ## Updating part of the data
+
+  New `data` replaces what the layer shows. How it reaches the map depends
+  on the features:
+
+  * When every feature of the data the source has, and of the new data, has
+    an id of its own (its `"id"`, or, with `promote_id`, that property, a
+    string or a number), the layer works out in the browser which features
+    came, went, moved or changed properties, and gives MapLibre only those
+    (MapLibre's `updateData`) instead of the whole collection (`setData`),
+    which MapLibre would hand to its worker and index again.
+  * All of it goes, as before 0.6.0, when a feature has no id or shares one,
+    when the data is a URL or a single Feature, for a layer with
+    `generate_id` (MapLibre then numbers the features itself), and when the
+    change touches more than half of the features, where all of the data
+    costs MapLibre less. A new `promote_id` replaces the source, with all of
+    the data.
+
+  The source ends up with the same features either way, though not always
+  in the same order: MapLibre puts the features it adds or changes at the
+  end, which decides which of two overlapping features is drawn on top, or
+  which of two colliding symbols is shown. Give the layer a sort key
+  (`"circle-sort-key"`, `"symbol-sort-key"`, ...) when that matters. A new
+  source, after a map style change or on a map rendered again, gets all of
+  the data. New data that arrives while MapLibre is still working on the
+  previous one waits for it, and the changes made meanwhile go as one.
+
+  This saves the map's work, not the socket's: LiveView sends all of `data`
+  again whenever it changes.
   """
 
   use Phoenix.Component
@@ -158,7 +188,9 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   * `id` (required) - Unique identifier for the layer
   * `map_id` (required) - ID of the map to add the layer to
   * `data` (required) - GeoJSON data: a map, JSON text, or a URL the
-    browser fetches (see "Data" in the module docs)
+    browser fetches (see "Data" in the module docs). With an id on every
+    feature, only what changed goes to the map (see "Updating part of the
+    data")
   * `type` (required) - Layer type: `"fill"`, `"line"`, `"circle"`, `"symbol"`, `"heatmap"`, or `"fill-extrusion"`
   * `paint` - Paint properties for styling the layer
   * `layout` - Layout properties for the layer
@@ -178,6 +210,8 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     `map.setFeatureState({source: "<id>-source", id: feature.properties.uuid}, ...)`.
     It excludes `generate_id`, which numbers the features in order, so that
     their ids change with the data: giving both raises an `ArgumentError`.
+    The ids it gives also let the layer give the map only what changed in
+    new `data` (see "Updating part of the data").
   * `events` - #{Events.doc(@events)}
   * `cursor` - #{Cursor.doc()}
 
@@ -215,8 +249,8 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   rendered in an attribute of its own, `data-geojson`, apart from the others
   in `data-config`, so LiveView sends it to the browser only when `data`
   changes: a new paint value, from a slider say, is sent without the data
-  and leaves the source as it is, and new `data` goes to the source with
-  `setData` and changes nothing else.
+  and leaves the source as it is, and new `data` goes to the source (see
+  "Updating part of the data") and changes nothing else.
 
   ## JavaScript Commands
 
