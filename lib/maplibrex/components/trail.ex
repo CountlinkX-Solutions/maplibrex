@@ -7,7 +7,8 @@ defmodule MaplibreX.Components.Trail do
   growing at the head as it moves and shortening at the tail. The trail is
   kept in the browser, from the positions the map draws the vehicle at: the
   LiveView sends only the new positions, as it does without a trail, and
-  never the history.
+  never the history. The [Tracking a fleet](fleet-tracking.md) guide shows
+  trails in a complete fleet map, of markers and of a layer.
 
   ## Examples
 

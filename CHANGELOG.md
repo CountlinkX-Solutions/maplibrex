@@ -146,6 +146,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   makes the next change go whole. LiveView still sends all of `data` over
   the socket.
 
+### Documentation
+
+- A guide, Tracking a fleet, in the HexDocs extras and linked from the
+  README and from the docs of `<.marker>`, `<.geojson_layer>`, `<.map>` and
+  `<.trail>` ([#141]). It builds a live fleet map from the report to the
+  screen: a process that keeps the last position of each vehicle and
+  broadcasts the ones that moved once per interval through
+  `Phoenix.PubSub`, and a complete LiveView for each way of drawing the
+  fleet, markers with HTML content, following and trails, or a symbol layer
+  fed with `layer:update_data` pushes. It covers how positions travel and
+  what each way sent and took in a measure, movement between reports and
+  how often a layer's points advanced at 100, 1,000 and 10,000 points,
+  following a vehicle, trails, icons, geofences, and what to use at each
+  size of fleet. It says how the numbers were measured (headless Chromium
+  with software WebGL, maplibre-gl 6.20.0, one machine, no GPU), and what
+  the library leaves to the application: map matching, the storage and
+  history of positions, batching, and geofence tests.
+
 ## [0.5.0] - 2026-12-02
 
 What an application needs to track a fleet and manage geofences on the map.
@@ -2100,6 +2118,7 @@ First public release.
 [#138]: https://github.com/CountlinkX-Solutions/maplibrex/issues/138
 [#139]: https://github.com/CountlinkX-Solutions/maplibrex/issues/139
 [#140]: https://github.com/CountlinkX-Solutions/maplibrex/issues/140
+[#141]: https://github.com/CountlinkX-Solutions/maplibrex/issues/141
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1

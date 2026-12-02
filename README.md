@@ -513,6 +513,17 @@ push_event(socket, "layer:update_data", %{layer_id: "fleet", update: [vehicle_fe
 
 See "Updating part of the data" in `MaplibreX.Components.GeoJSONLayer`.
 
+## Tracking a fleet
+
+The [Tracking a fleet](guides/fleet-tracking.md) guide puts the pieces of a
+live fleet map together, from the GPS report to the vehicle on the screen:
+positions batched on the server and sent through `Phoenix.PubSub`, a
+complete LiveView with markers and one with a layer fed by pushes, movement
+between reports, following a vehicle and trails. It gives the numbers
+measured for each way of sending positions, what to use at each size of
+fleet, and what stays with the application, such as map matching and the
+storage of positions.
+
 ## JavaScript API
 
 Your own JavaScript can work with the maps MaplibreX creates: listen to

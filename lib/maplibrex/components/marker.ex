@@ -200,6 +200,9 @@ defmodule MaplibreX.Components.Marker do
     markers of the page, and nothing runs while no marker moves. A hidden
     tab draws no frames; once it is shown again, each marker is where the
     time elapsed puts it.
+
+  The [Tracking a fleet](fleet-tracking.md) guide puts moving markers in a
+  complete LiveView, with following and trails.
   """
 
   use Phoenix.Component
