@@ -93,6 +93,7 @@
 import type { Map, StyleSpecification } from 'maplibre-gl';
 
 import { pauseRepaint } from './repaint';
+import { sharedState } from './shared-state';
 import { isStyleReady } from './style-ready';
 
 /** The longest a style change holds managed items back, in milliseconds. */
@@ -115,20 +116,31 @@ interface StyleChange {
   arrived?: boolean;
 }
 
-/** How many `changeStyle()` calls each map has had: the number of the last one (see `takeStyle`). */
-const asked = new WeakMap<Map, number>();
+interface StyleChangeState {
+  /** How many `changeStyle()` calls each map has had: the number of the last one (see `takeStyle`). */
+  asked: WeakMap<Map, number>;
+  /** The style change in progress, or announced, on each map. */
+  changes: WeakMap<Map, StyleChange>;
+  /** Whether the map hook is about to change each map's style; see `announceStyleChanges`. */
+  announcers: WeakMap<Map, () => boolean>;
+  /** What follows each style change on each map, in the order it started to; see `followStyleChanges`. */
+  followers: WeakMap<Map, Set<() => void>>;
+  /** What runs before each style change on each map, in the order it started to; see `beforeStyleChanges`. */
+  preparers: WeakMap<Map, Set<() => void>>;
+}
 
-/** The style change in progress, or announced, on each map. */
-const changes = new WeakMap<Map, StyleChange>();
-
-/** Whether the map hook is about to change each map's style; see `announceStyleChanges`. */
-const announcers = new WeakMap<Map, () => boolean>();
-
-/** What follows each style change on each map, in the order it started to; see `followStyleChanges`. */
-const followers = new WeakMap<Map, Set<() => void>>();
-
-/** What runs before each style change on each map, in the order it started to; see `beforeStyleChanges`. */
-const preparers = new WeakMap<Map, Set<() => void>>();
+/**
+ * One for the page, whichever copy of this module changes the style or waits
+ * for it (core/shared-state.ts): the map hook, in the `maplibrex` bundle,
+ * changes it, and `maplibrex/draw` waits for it (#121).
+ */
+const { asked, changes, announcers, followers, preparers } = sharedState<StyleChangeState>('styleChange', () => ({
+  asked: new WeakMap(),
+  changes: new WeakMap(),
+  announcers: new WeakMap(),
+  followers: new WeakMap(),
+  preparers: new WeakMap()
+}));
 
 /**
  * Change the style of `map` to `style` with `map.setStyle(style)`, and hold

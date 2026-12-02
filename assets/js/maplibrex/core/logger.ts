@@ -13,6 +13,8 @@
  * `setDebug()` (also `MapManager.setDebug()`) overrides both, from then on.
  */
 
+import { sharedState } from './shared-state';
+
 declare global {
   interface Window {
     __MAPLIBREX_DEBUG__?: boolean;
@@ -22,14 +24,21 @@ declare global {
 /** Whether `window.__MAPLIBREX_DEBUG__` was true when the bundle loaded. */
 const windowFlag: boolean = typeof window !== 'undefined' && window.__MAPLIBREX_DEBUG__ === true;
 
-/** The maps asking for debug output (`debug` on a `<.map>`), by a token of each. */
-const requesters = new Set<object>();
+interface DebugState {
+  /** The maps asking for debug output (`debug` on a `<.map>`), by a token of each. */
+  requesters: Set<object>;
+  /** What `setDebug()` last set, which overrides the rest. */
+  forced: boolean | undefined;
+}
 
-/** What `setDebug()` last set, which overrides the rest. */
-let forced: boolean | undefined;
+/**
+ * One for the page, whichever copy of this module logs (core/shared-state.ts):
+ * a `<.map debug>` turns on the output of `maplibrex/draw` too (#121).
+ */
+const state = sharedState<DebugState>('debug', () => ({ requesters: new Set(), forced: undefined }));
 
 function debugEnabled(): boolean {
-  return forced ?? (windowFlag || requesters.size > 0);
+  return state.forced ?? (windowFlag || state.requesters.size > 0);
 }
 
 /**
@@ -37,7 +46,7 @@ function debugEnabled(): boolean {
  * flag and the maps ask for.
  */
 export function setDebug(enabled: boolean): void {
-  forced = enabled;
+  state.forced = enabled;
 }
 
 /**
@@ -53,14 +62,14 @@ export function isDebug(): boolean {
  * the window flag, alone.
  */
 export function requestDebug(requester: object, wanted: boolean): void {
-  if (wanted) requesters.add(requester);
-  else requesters.delete(requester);
+  if (wanted) state.requesters.add(requester);
+  else state.requesters.delete(requester);
 }
 
 /** Forget every map's request and any `setDebug()`. Useful in tests. */
 export function resetDebug(): void {
-  requesters.clear();
-  forced = undefined;
+  state.requesters.clear();
+  state.forced = undefined;
 }
 
 export const logger = {
