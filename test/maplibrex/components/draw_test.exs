@@ -51,6 +51,7 @@ defmodule MaplibreX.Components.DrawTest do
                "mapId" => "map",
                "mode" => nil,
                "modes" => @all,
+               "styles" => %{},
                "events" => []
              }
     end
@@ -259,6 +260,65 @@ defmodule MaplibreX.Components.DrawTest do
         [fence(1, %{"geometry" => point, "properties" => %{"mode" => "circle", "radius" => -5}})],
         "radius"
       )
+    end
+  end
+
+  describe "draw/1 styles" do
+    # The styling attributes (#121), rendered in `data-config` as `styles`,
+    # which the hook gives Terra Draw's modes; each one not given is left
+    # out, so Terra Draw draws with its own default.
+
+    @styles %{
+      fill_color: "#ff0000",
+      fill_opacity: 0.5,
+      outline_color: "#880000",
+      outline_width: 3,
+      point_color: "#0000ff",
+      point_radius: 8,
+      selected_color: "#ffaa00",
+      handle_color: "#222222"
+    }
+
+    test "renders none by default" do
+      assert %{"styles" => %{}} = config(render_draw(base()))
+    end
+
+    test "renders the styles given, and leaves out those not given" do
+      assert config(render_draw(base(@styles)))["styles"] == %{
+               "fillColor" => "#ff0000",
+               "fillOpacity" => 0.5,
+               "outlineColor" => "#880000",
+               "outlineWidth" => 3,
+               "pointColor" => "#0000ff",
+               "pointRadius" => 8,
+               "selectedColor" => "#ffaa00",
+               "handleColor" => "#222222"
+             }
+
+      assert config(render_draw(base(%{fill_color: "teal", point_radius: 6.5})))["styles"] ==
+               %{"fillColor" => "teal", "pointRadius" => 6.5}
+    end
+
+    test "raises for a colour that is not a non-empty string" do
+      for {attr, value} <- [fill_color: "", outline_color: 123, selected_color: :red] do
+        error = assert_raise ArgumentError, fn -> render_draw(base(%{attr => value})) end
+        assert error.message =~ ~s(<.draw id="geofences">: #{attr} must be a CSS colour)
+      end
+    end
+
+    test "raises for an opacity outside 0 to 1, or that is not a number" do
+      for value <- [-0.1, 1.5, "0.5"] do
+        assert_raise ArgumentError, ~r/fill_opacity must be a number from 0 to 1/, fn ->
+          render_draw(base(%{fill_opacity: value}))
+        end
+      end
+    end
+
+    test "raises for a width or a radius that is negative, or not a number" do
+      for {attr, value} <- [outline_width: -1, point_radius: "8px"] do
+        error = assert_raise ArgumentError, fn -> render_draw(base(%{attr => value})) end
+        assert error.message =~ "#{attr} must be a number of pixels, 0 or more"
+      end
     end
   end
 end

@@ -392,8 +392,8 @@ can come before or after its map, follows its assigns and comes back on a map
 rendered again under its id; several on one map draw in the order of the
 template. `draw` lets the user draw and edit shapes, which reach your
 LiveView as GeoJSON, and shows and lets the user edit the ones your LiveView
-gives it in `features`, such as stored geofences, under your own ids; its
-hook comes from `maplibrex/draw` (see step 3). It too can come before or
+gives it in `features`, such as stored geofences, under your own ids and
+in your own colours; its hook comes from `maplibrex/draw` (see step 3). It too can come before or
 after its map, and its shapes come back after a map style change and on a
 map rendered again under its id.
 

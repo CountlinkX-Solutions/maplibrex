@@ -245,6 +245,40 @@ defmodule MaplibreX.Components.Draw do
   The guard keeps a mode the component does not have, sent by a crafted
   click, from reaching it: it raises on one when it renders.
 
+  ## Styles
+
+  The shapes are drawn in Terra Draw's colours, unless the component is
+  given its own:
+
+      <.draw
+        id="geofences"
+        map_id="map"
+        mode={@mode}
+        features={@geofences}
+        fill_color="#16a34a"
+        fill_opacity={0.2}
+        outline_color="#15803d"
+        outline_width={2}
+        selected_color="#f59e0b"
+        handle_color="#ffffff"
+      />
+
+  * `fill_color`, `fill_opacity` - the fill of polygons, rectangles and
+    circles, also when selected
+  * `outline_color`, `outline_width` - their outlines, and lines
+  * `point_color`, `point_radius` - points
+  * `selected_color` - the selected shape, fill and outline
+  * `handle_color` - the handles the user drags: the corners of the
+    selected shape and the midpoints of its edges, and the point that
+    closes a polygon or a line being drawn
+
+  Colours are CSS colours, such as `"#16a34a"`; an opacity goes from 0 to
+  1; widths and radii are in pixels. A new value applies at once, to the
+  drawing as it is, and a style no longer given goes back to Terra Draw's.
+  A selected circle shows four of its handles, at its compass points,
+  rather than one at each of the 64 points that draw it; a drag anywhere on
+  its edge resizes it.
+
   ## Geofences, from start to end
 
   The LiveView loads the geofences, the user draws, edits and deletes them,
@@ -349,8 +383,8 @@ defmodule MaplibreX.Components.Draw do
   `<id>-linestring` and `<id>-point`, and the layers `<id>-polygon`,
   `<id>-polygon-outline`, `<id>-linestring`, `<id>-point` and
   `<id>-point-marker`, so the `id` must not be the id of another component
-  on the map. They go on top of the map's layers, in Terra Draw's own
-  colours, and back on top after a style change. The component can come
+  on the map. They go on top of the map's layers, and back on top after a
+  style change. The component can come
   before or after its map. Several `<.draw>` on one map each draw and edit
   their own shapes; give a mode to one at a time, as each one in a mode
   answers the clicks on the map.
@@ -362,7 +396,7 @@ defmodule MaplibreX.Components.Draw do
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.{DrawFeatures, Events}
+  alias MaplibreX.Components.{DrawFeatures, DrawStyles, Events}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(draw:created draw:updated draw:deleted)
@@ -399,6 +433,20 @@ defmodule MaplibreX.Components.Draw do
     and removes shapes to match, without an event; anything that is not a
     Feature with an id and a geometry its mode draws raises an
     `ArgumentError`
+  * `fill_color` - The fill colour of polygons, rectangles and circles, a
+    CSS colour. Defaults to Terra Draw's
+  * `fill_opacity` - Their fill opacity, from 0 to 1. Defaults to Terra Draw's
+  * `outline_color` - The colour of their outlines, and of lines
+  * `outline_width` - The width of their outlines, and of lines, in pixels
+  * `point_color` - The colour of points
+  * `point_radius` - The radius of points, in pixels
+  * `selected_color` - The colour of the selected shape
+  * `handle_color` - The colour of the handles the user drags
+
+    Each style defaults to Terra Draw's, follows its assign on the drawing
+    as it is, and raises an `ArgumentError` for a value that is not a
+    non-empty string (colours), a number from 0 to 1 (`fill_opacity`) or a
+    number of 0 or more (widths and radii). See Styles in the module docs
   * `events` - #{Events.doc(@events)}
 
   ## Events
@@ -421,6 +469,22 @@ defmodule MaplibreX.Components.Draw do
     default: [],
     doc: "the shapes to show and edit: GeoJSON Features, each with an id of the LiveView's"
 
+  attr :fill_color, :string,
+    default: nil,
+    doc: "the fill colour of polygons, rectangles and circles"
+
+  attr :fill_opacity, :any, default: nil, doc: "their fill opacity, from 0 to 1"
+  attr :outline_color, :string, default: nil, doc: "the colour of their outlines, and of lines"
+
+  attr :outline_width, :any,
+    default: nil,
+    doc: "the width of their outlines, and of lines, in pixels"
+
+  attr :point_color, :string, default: nil, doc: "the colour of points"
+  attr :point_radius, :any, default: nil, doc: "the radius of points, in pixels"
+  attr :selected_color, :string, default: nil, doc: "the colour of the selected shape"
+  attr :handle_color, :string, default: nil, doc: "the colour of the handles the user drags"
+
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def draw(assigns) do
@@ -429,6 +493,7 @@ defmodule MaplibreX.Components.Draw do
 
     config =
       %{id: assigns.id, mapId: assigns.map_id, mode: mode!(assigns, modes), modes: modes}
+      |> DrawStyles.put(assigns)
       |> Events.put(assigns, @events)
       |> Jason.encode!()
 

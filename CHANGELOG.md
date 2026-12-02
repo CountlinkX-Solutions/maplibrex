@@ -55,7 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shape whose mode is not in `modes` is shown, and cannot be edited; with
   `mode={nil}` nothing can. A feature without an id, an id given twice, a
   geometry or a mode the component cannot draw raises an `ArgumentError`
-  when it renders.
+  when it renders. `fill_color`, `fill_opacity`, `outline_color`,
+  `outline_width`, `point_color`, `point_radius`, `selected_color` and
+  `handle_color` style the shapes, and follow their assigns on the drawing
+  as it is; each defaults to Terra Draw's look. A selected circle shows
+  four of its handles rather than 64.
 - `<.marker>` takes its content from its slot ([#122]): a marker with a
   slot is drawn as that content instead of MapLibre's default pin. It can
   be any HEEx, such as an `<img>`, an inline SVG, or elements styled and
