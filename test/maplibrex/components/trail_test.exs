@@ -76,13 +76,28 @@ defmodule MaplibreX.Components.TrailTest do
              }
     end
 
-    test "raises without a marker to follow" do
-      for marker <- [nil, ""] do
-        error = assert_raise ArgumentError, fn -> config(%{marker: marker}) end
+    test "follows the points of a geojson layer instead, with layer" do
+      config = config(%{marker: nil, layer: "fleet"})
+      assert config["layer"] == "fleet"
+      refute Map.has_key?(config, "marker")
+    end
+
+    test "raises without a marker or a layer to follow" do
+      for {marker, layer} <- [{nil, nil}, {"", nil}, {nil, ""}] do
+        error = assert_raise ArgumentError, fn -> config(%{marker: marker, layer: layer}) end
 
         assert error.message =~
-                 ~s(<.trail id="truck-trail">: marker must be the id of the <.marker> to follow)
+                 ~s(<.trail id="truck-trail">: give it marker, the id of the <.marker> to follow, ) <>
+                   "or layer, the id of the <.geojson_layer> whose points to follow"
       end
+    end
+
+    test "raises with both a marker and a layer" do
+      error = assert_raise ArgumentError, fn -> config(%{marker: "truck", layer: "fleet"}) end
+
+      assert error.message =~
+               ~s(<.trail id="truck-trail">: give it marker or layer, not both, ) <>
+                 ~s(got: marker="truck" and layer="fleet")
     end
 
     test "raises for max_points that is not an integer of 2 or more" do
@@ -113,7 +128,7 @@ defmodule MaplibreX.Components.TrailTest do
       [doc] = for {{:function, :trail, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
 
       for attribute <-
-            ~w(id map_id marker max_points max_age max_distance paint layout filter min_zoom max_zoom before_id) do
+            ~w(id map_id marker layer max_points max_age max_distance paint layout filter min_zoom max_zoom before_id) do
         assert doc =~ "`#{attribute}`"
       end
     end

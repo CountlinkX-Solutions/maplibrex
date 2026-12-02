@@ -1,14 +1,26 @@
 /**
  * TrailHook - Hook for the Trail component (#140)
  *
- * Draws the last positions of a `<.marker>` as a line. The trail is kept
- * here, in the browser (core/trail.ts): the server sends the marker's new
- * positions only, and no history. The hook hears where the marker is drawn
+ * Draws the last positions of a `<.marker>`, or of each point feature of a
+ * `<.geojson_layer>`, as a line. The trails are kept here, in the browser
+ * (core/trail.ts): the server sends the new positions only, and no
+ * history.
+ *
+ * A marker. The hook hears where the marker is drawn
  * (core/marker-positions.ts), on every frame of a move with `transition`
  * (#136), on a jump and as the user drags it, so the line grows under the
  * marker; it starts from where the marker is when the trail mounts, or
  * when the marker comes on the map, whichever is later. When the marker
  * leaves its map (it is removed, or its map is), its trail is forgotten.
+ *
+ * The points of a layer. The hook hears where the layer draws its Point
+ * features with ids (core/point-positions.ts): for new data, for
+ * `layer:update_data` pushes, and on every frame of a move with the
+ * layer's `transition` (#138). Each point has a trail of its own, which
+ * goes when the point goes (removed from the data, or no longer a Point),
+ * and all of them go when the layer does, or when its ids change meaning
+ * (a new `promote_id` or `generate_id`): the trails then start again from
+ * where the points are.
  *
  * The component owns a GeoJSON source `<id>-source`, with `lineMetrics` so
  * that a `line-gradient` can fade the line towards its tail, and a line
@@ -30,9 +42,10 @@
 import type { HookContext, LiveViewHook } from '../types';
 import { type DesiredLayer, type LayerSpec, ManagedLayer } from '../core/managed-layer';
 import { ManagedSource, type SourceSpec } from '../core/managed-source';
-import type { FeatureCollection } from '../core/feature-diff';
+import type { FeatureCollection, FeatureId } from '../core/feature-diff';
 import { FeatureWriter } from '../core/feature-writer';
 import { markerPosition, onMarkerMove } from '../core/marker-positions';
+import { onPointMoves, type PointMoveListener, pointPositions } from '../core/point-positions';
 import { DEFAULT_MAX_POINTS, type TrailOptions, Trails } from '../core/trail';
 import { isEqual } from '../core/managed-item';
 import { logger } from '../core/logger';
@@ -42,6 +55,8 @@ interface TrailConfig {
   mapId: string;
   /** The id of the `<.marker>` whose positions the trail keeps. */
   marker?: string;
+  /** The id of the `<.geojson_layer>` whose points' positions the trail keeps, instead of a marker's. */
+  layer?: string;
   /** The most positions kept per trail, its head included. */
   maxPoints?: number;
   /** How long ago, in seconds, the line starts. */
@@ -58,7 +73,7 @@ interface TrailConfig {
 
 interface TrailHookState {
   config: TrailConfig;
-  trails: Trails<string>;
+  trails: Trails<FeatureId>;
   source: ManagedSource;
   layer: ManagedLayer;
   /** Stops following what the trail follows. */
@@ -98,19 +113,36 @@ function desiredLayer(config: TrailConfig): DesiredLayer {
 }
 
 /** Keep the positions of the marker `markerId` in `trails`, from where it is now: returns the function that stops. */
-function followMarker(trails: Trails<string>, mapId: string, markerId: string): () => void {
+function followMarker(trails: Trails<FeatureId>, mapId: string, markerId: string): () => void {
   const drawn = markerPosition(mapId, markerId);
   if (drawn) trails.update([[markerId, drawn.lngLat]]);
   return onMarkerMove(mapId, markerId, (now) => trails.update([[markerId, now?.lngLat]]));
 }
 
-function follow(trails: Trails<string>, config: TrailConfig): () => void {
+/** Keep the positions of each point of the layer `layerId` in `trails`, from where they are now: returns the function that stops. */
+function followLayer(trails: Trails<FeatureId>, mapId: string, layerId: string): () => void {
+  const moved: PointMoveListener = (positions, all) => {
+    // With all of them, a trail of any other point goes.
+    const gone = all ? [...trails.keys()].filter((key) => !positions.has(key)).map((key) => [key, undefined] as const) : [];
+    trails.update([...gone, ...positions]);
+  };
+  const now = pointPositions(mapId, layerId);
+  if (now) moved(now, true);
+  return onPointMoves(mapId, layerId, moved);
+}
+
+const given = (id: unknown): id is string => typeof id === 'string' && id !== '';
+
+function follow(trails: Trails<FeatureId>, config: TrailConfig): () => void {
   const mapId = config.mapId || 'default';
-  return typeof config.marker === 'string' && config.marker !== '' ? followMarker(trails, mapId, config.marker) : () => {};
+  if (given(config.marker)) return followMarker(trails, mapId, config.marker);
+  if (given(config.layer)) return followLayer(trails, mapId, config.layer);
+  return () => {};
 }
 
 /** Whether the trail follows something else under `next` than under `previous`. */
-const followsOther = (previous: TrailConfig, next: TrailConfig) => previous.marker !== next.marker;
+const followsOther = (previous: TrailConfig, next: TrailConfig) =>
+  previous.marker !== next.marker || previous.layer !== next.layer;
 
 export const TrailHook: LiveViewHook = {
   mounted(this: TrailHookContext) {
@@ -126,7 +158,7 @@ export const TrailHook: LiveViewHook = {
 
       let managed: ManagedSource | undefined;
       const writer = new FeatureWriter(() => managed?.ownSource());
-      const trails = new Trails<string>(trailOptionsOf(config), () => managed?.update(sourceSpec(trails.data())));
+      const trails = new Trails<FeatureId>(trailOptionsOf(config), () => managed?.update(sourceSpec(trails.data())));
       const source = new ManagedSource(mapId, sourceId, sourceSpec(trails.data()), {
         label: `trail source "${sourceId}"`,
         inPlace: { data: { method: 'setData', args: (spec) => [spec.data], apply: (added, spec) => writer.write(added, spec) } },

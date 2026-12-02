@@ -235,7 +235,7 @@ export class Trails<K extends FeatureId> {
   ) {}
 
   /** Each key was drawn at its position now, or, given none, is gone: its trail is forgotten. */
-  update(changes: Iterable<[K, Position | undefined]>): void {
+  update(changes: Iterable<readonly [K, Position | undefined]>): void {
     const now = performance.now();
     let changed = false;
     for (const [key, position] of changes) {
@@ -271,6 +271,11 @@ export class Trails<K extends FeatureId> {
     this.trails.clear();
     this.features.clear();
     this.settle(drawn);
+  }
+
+  /** The keys that have a trail. */
+  keys(): IterableIterator<K> {
+    return this.trails.keys();
   }
 
   /** The trails, as a FeatureCollection. */

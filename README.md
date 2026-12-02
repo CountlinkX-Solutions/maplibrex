@@ -354,8 +354,8 @@ that map is on it. Warnings and errors are always logged.
 
 **Layers** — `geojson_layer`, `circle_layer`, `line_layer`, `fill_layer`,
 `symbol_layer`, `heatmap_layer`, `fill_extrusion_layer`, `background_layer`,
-`hillshade_layer`, `raster_layer`, and `trail`, the line of where a marker has
-just been
+`hillshade_layer`, `raster_layer`, and `trail`, the line of where a marker, or
+each point of a layer, has just been
 
 **Sources** — `vector_tile_source`, `raster_tile_source`, `raster_dem_source`,
 `image_source`, `video_source`
@@ -395,8 +395,9 @@ only the features that changed in new `data`, and takes the changed features
 alone from the server with `layer:update_data`; given `transition`, its point
 features move to their new positions over that time too, a heading property
 turning with them. A `trail` keeps, in the browser, the last positions of a
-marker and draws them as a line that grows behind it as it moves, bounded by a
-number of positions or an age and broken where the marker jumps. All of these
+marker, or of each point of a `geojson_layer`, and draws them as a line that
+grows behind it as it moves, bounded by a number of positions or an age and
+broken where it jumps. All of these
 also come back on a `<.map>` that is removed and rendered again under the same
 id (behind `:if`, say). `deckgl_layer` too
 can come before or after its map, follows its assigns and comes back on a map

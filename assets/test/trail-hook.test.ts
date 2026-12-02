@@ -15,7 +15,7 @@
  *   layer off the map and stops following the marker.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MarkerHook, TrailHook } from '../js/maplibrex/hooks';
+import { GeoJSONLayerHook, MarkerHook, TrailHook } from '../js/maplibrex/hooks';
 import { type FrameClock, stubReducedMotion, useFrameClock } from './frame-clock';
 import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';
 import type { FakeMap } from './mocks/maplibre-gl';
@@ -311,5 +311,132 @@ describe('a trail removed', () => {
 
     trail.destroy();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('a trail of the points of a geojson layer', () => {
+  const FLEET = 'fleet';
+
+  type Feature = { type: 'Feature'; id?: unknown; geometry: any; properties: Record<string, unknown> };
+  const vehicle = (id: unknown, x: number, y = 0, properties: Record<string, unknown> = {}): Feature => ({
+    type: 'Feature',
+    ...(id === undefined ? {} : { id }),
+    geometry: { type: 'Point', coordinates: [x, y] },
+    properties
+  });
+  const collection = (features: Feature[]) => ({ type: 'FeatureCollection', features });
+
+  function fleetConfig(options: Record<string, unknown> = {}, source: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: FLEET,
+      mapId: 'map',
+      source: { type: 'geojson', generateId: false, ...source },
+      layer: { id: FLEET, type: 'circle', source: `${FLEET}-source`, paint: {}, layout: {} },
+      beforeId: null,
+      ...options
+    };
+  }
+
+  function mountFleet(data: unknown, options: Record<string, unknown> = {}, source?: Record<string, unknown>): MountedHook {
+    const m = mountHook(GeoJSONLayerHook, fleetConfig(options, source), '', { attributes: { 'data-geojson': JSON.stringify(data) } });
+    mounted.push(m);
+    return m;
+  }
+
+  function sendFleet(m: MountedHook, data: unknown, options: Record<string, unknown> = {}, source?: Record<string, unknown>): void {
+    m.update(fleetConfig(options, source), (el) => el.setAttribute('data-geojson', JSON.stringify(data)));
+  }
+
+  const mountFleetTrail = (options: Record<string, unknown> = {}) => mountTrail({ marker: undefined, layer: FLEET, ...options });
+
+  /** The trails drawn, by the id of their point. */
+  const trails = (): Record<string, number[][]> =>
+    Object.fromEntries(features(map).map((feature) => [String(feature.id), feature.geometry.coordinates]));
+
+  it('draws a line for each point with an id, its id the point\'s, and none for other features', () => {
+    const fleet = mountFleet(
+      collection([vehicle('a', 0), vehicle(7, 5), { type: 'Feature', id: 'road', geometry: { type: 'LineString', coordinates: [[0, 0], [1, 1]] }, properties: {} }])
+    );
+    mountFleetTrail();
+    sendFleet(fleet, collection([vehicle('a', 1), vehicle(7, 5, 1)]));
+
+    expect(trails()).toEqual({ a: [[0, 0], [1, 0]], 7: [[5, 0], [5, 1]] });
+    expect(features(map).map((feature) => feature.id)).toEqual(['a', 7]);
+  });
+
+  it('grows under a point moving with transition, on each frame', () => {
+    const fleet = mountFleet(collection([vehicle('a', 0), vehicle('b', 5)]), { transition: 1000 });
+    mountFleetTrail();
+    sendFleet(fleet, collection([vehicle('a', 10), vehicle('b', 5)]), { transition: 1000 });
+
+    clock.frame(500);
+    expect(trails().a[1][0]).toBeCloseTo(5, 9);
+    clock.frame(1000);
+    expect(trails()).toEqual({ a: [[0, 0], [10, 0]] });
+  });
+
+  it('follows the points a layer:update_data push moves', () => {
+    const fleet = mountFleet(collection([vehicle('a', 0), vehicle('b', 5)]));
+    mountFleetTrail();
+    fleet.pushFromServer('layer:update_data', { layer_id: FLEET, update: [vehicle('b', 6)] });
+    expect(trails()).toEqual({ b: [[5, 0], [6, 0]] });
+  });
+
+  it('forgets the trail of a point that goes, and of every point when the layer goes', () => {
+    const fleet = mountFleet(collection([vehicle('a', 0), vehicle('b', 5)]));
+    mountFleetTrail();
+    sendFleet(fleet, collection([vehicle('a', 1), vehicle('b', 6)]));
+
+    sendFleet(fleet, collection([vehicle('a', 1)]));
+    expect(trails()).toEqual({ a: [[0, 0], [1, 0]] });
+
+    fleet.destroy();
+    expect(features(map)).toEqual([]);
+  });
+
+  it('follows a layer mounted after it', () => {
+    mountFleetTrail();
+    const fleet = mountFleet(collection([vehicle('a', 0)]));
+    sendFleet(fleet, collection([vehicle('a', 0, 1)]));
+    expect(trails()).toEqual({ a: [[0, 0], [0, 1]] });
+  });
+
+  it('starts again from the points of a layer whose ids change meaning, a new promote_id', () => {
+    const fleet = mountFleet(collection([vehicle(undefined, 0, 0, { vid: 'x', uid: 'u' })]), {}, { promoteId: 'vid' });
+    mountFleetTrail();
+    sendFleet(fleet, collection([vehicle(undefined, 1, 0, { vid: 'x', uid: 'u' })]), {}, { promoteId: 'vid' });
+    expect(trails()).toEqual({ x: [[0, 0], [1, 0]] });
+
+    sendFleet(fleet, collection([vehicle(undefined, 1, 0, { vid: 'x', uid: 'u' })]), {}, { promoteId: 'uid' });
+    expect(features(map)).toEqual([]);
+    sendFleet(fleet, collection([vehicle(undefined, 2, 0, { vid: 'x', uid: 'u' })]), {}, { promoteId: 'uid' });
+    expect(trails()).toEqual({ u: [[1, 0], [2, 0]] });
+  });
+
+  it('gives its source the trails that changed only, while most did not', () => {
+    const fleet = mountFleet(collection([vehicle('a', 0), vehicle('b', 5), vehicle('c', 9)]));
+    mountFleetTrail();
+    sendFleet(fleet, collection([vehicle('a', 1), vehicle('b', 6), vehicle('c', 10)]));
+    const source = map.getSource(SOURCE_ID);
+    source.setData.mockClear();
+
+    sendFleet(fleet, collection([vehicle('a', 1, 1), vehicle('b', 6), vehicle('c', 10)]));
+    expect(source.setData).not.toHaveBeenCalled();
+    expect(source.updateData).toHaveBeenLastCalledWith(expect.objectContaining({ update: [expect.objectContaining({ id: 'a' })] }));
+    expect(trails()).toEqual({ a: [[0, 0], [1, 0], [1, 1]], b: [[5, 0], [6, 0]], c: [[9, 0], [10, 0]] });
+  });
+
+  it('switches from a marker to a layer from scratch', () => {
+    const truck = mountTruck({});
+    const trail = mountTrail();
+    send(truck, [1, 0], {});
+    const fleet = mountFleet(collection([vehicle('a', 0)]));
+
+    trail.update(trailConfig({ marker: undefined, layer: FLEET }));
+    expect(features(map)).toEqual([]);
+    sendFleet(fleet, collection([vehicle('a', 1)]));
+    expect(trails()).toEqual({ a: [[0, 0], [1, 0]] });
+    send(truck, [2, 0], {});
+    expect(Object.keys(trails())).toEqual(['a']);
   });
 });
