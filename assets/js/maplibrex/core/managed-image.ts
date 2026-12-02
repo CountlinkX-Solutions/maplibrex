@@ -56,7 +56,11 @@
  * makes its changes while managed items ignore map events (`whilePaused`):
  * otherwise this very image would reconcile in the middle of its own add,
  * before it has claimed what it added, and take it for an image of the
- * style's.
+ * style's. Its wait for a style that takes changes (`waitForStyle`) listens
+ * to `styledata` too, outside that pause: an image mounted while the style
+ * loads, and added by its `styledata` listener first, would see it go off
+ * inside `addImage`; the class ignores a reconcile while it changes its
+ * image (`changing`).
  *
  * An image with its name already on the map, from the style's sprite or
  * other code, is taken over (#46; see ManagedItem): pixels of its size and
@@ -130,6 +134,8 @@ export class ManagedImage extends ManagedItem {
   private failed?: string;
   /** MapLibre refused the last add; the next attempt waits for a new specification. */
   private refused = false;
+  /** The class is adding, replacing or removing its image: see the module comment. */
+  private changing = false;
   private readonly label: string;
 
   /** Start keeping image `id` on map `mapId`, from `spec`. */
@@ -189,7 +195,7 @@ export class ManagedImage extends ManagedItem {
 
   protected reconcile(): void {
     const map = this.map;
-    if (!map || this.destroyed) return;
+    if (!map || this.destroyed || this.changing) return;
 
     try {
       const image = map.getImage(this.id);
@@ -212,7 +218,7 @@ export class ManagedImage extends ManagedItem {
   private add(map: Map): void {
     const wanted = this.wanted();
     const options: Partial<StyleImageMetadata> = { sdf: wanted.sdf, pixelRatio: wanted.pixelRatio };
-    whilePaused(map, () => map.addImage(this.id, wanted.pixels, options));
+    this.change(map, () => map.addImage(this.id, wanted.pixels, options));
     const image = map.getImage(this.id);
     if (!image) {
       this.refused = true;
@@ -260,7 +266,7 @@ export class ManagedImage extends ManagedItem {
         map.triggerRepaint();
         if (owned) this.applied = wanted;
       } else if (owned) {
-        whilePaused(map, () => {
+        this.change(map, () => {
           map.removeImage(this.id);
           this.add(map);
         });
@@ -315,6 +321,17 @@ export class ManagedImage extends ManagedItem {
   private removeFrom(map: Map): void {
     // A map removed by its own hook has no style left to remove from.
     if (this.isRegistered(map) && this.owns(map.getImage(this.id))) whilePaused(map, () => map.removeImage(this.id));
+  }
+
+  /** Make `edit`, a change to the image on `map`, without reacting to the map events it fires. */
+  private change(map: Map, edit: () => void): void {
+    const outer = this.changing;
+    this.changing = true;
+    try {
+      whilePaused(map, edit);
+    } finally {
+      this.changing = outer;
+    }
   }
 
   private fail(action: string, error: unknown): void {

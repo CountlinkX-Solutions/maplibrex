@@ -112,6 +112,24 @@ describe('an image from a URL', () => {
 
     expect(map.getImage(ID)!.data).toMatchObject({ width: 1, height: 1 });
   });
+
+  it('loaded before the style, it is added with its pixels once the style loads, as its own: no warning', async () => {
+    // Seen in Chromium: the image's own addImage fires styledata, which ran
+    // its still pending wait for the style in the middle of the add.
+    const map = registerMap('map', undefined, { loaded: false });
+    mountHook(ImageHook, configFor());
+    mountHook(ImageHook, configFor({ id: 'van', url: URL_B }));
+    await load(map, URL_A, pixels(4, 4, 10));
+
+    map.finishStyleLoad();
+    await load(map, URL_B, pixels(4, 4, 20));
+    map.emit('styledata', { type: 'styledata', dataType: 'style' });
+
+    expect(bytesOf(map)[0]).toBe(10);
+    expect(bytesOf(map, 'van')[0]).toBe(20);
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
 });
 
 describe('a symbol layer that names the image', () => {
