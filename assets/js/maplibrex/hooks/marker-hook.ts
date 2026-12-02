@@ -46,7 +46,9 @@
  * progress is at its destination. A drag stops a move: the pointer owns the
  * position, so the marker turns at once to its rotation, and a `lngLat`
  * sent during the drag is not applied, as without `transition`; the next
- * one moves the marker from where it was dropped.
+ * one moves the marker from where it was dropped. While the marker is on
+ * its map, the rest of the library can ask where it is drawn and hear it
+ * move (frames of a move, jumps, drags), through core/marker-positions.ts.
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
@@ -56,6 +58,7 @@ import { followMap } from '../core/map-manager';
 
 import { logger } from '../core/logger';
 import { isEqual } from '../core/managed-item';
+import { type PublishedMarker, publishMarker } from '../core/marker-positions';
 import { Mover, type Pose } from '../core/movement';
 import { given } from '../core/options';
 import { type EventPusher, push } from '../core/push';
@@ -89,6 +92,8 @@ interface MarkerHookState {
   recreateOnDragEnd?: boolean;
   /** Moves the marker, whichever one it is now, to a new pose over `transition` (#136). */
   mover: Mover;
+  /** Where the marker is drawn, for the rest of the library (core/marker-positions.ts), once it is on its map. */
+  published?: PublishedMarker;
 }
 
 /** What a marker whose map was removed takes to the next map (#82). */
@@ -208,8 +213,11 @@ function currentPose(state: MarkerHookState): Pose {
 function draw(state: MarkerHookState, pose: Pose): void {
   const { marker } = state;
   const [lng, lat] = marker.getLngLat().toArray();
-  if (lng !== pose.lngLat[0] || lat !== pose.lngLat[1]) marker.setLngLat(pose.lngLat);
-  if (marker.getRotation() !== pose.rotation) marker.setRotation(pose.rotation);
+  const moved = lng !== pose.lngLat[0] || lat !== pose.lngLat[1];
+  const turned = marker.getRotation() !== pose.rotation;
+  if (moved) marker.setLngLat(pose.lngLat);
+  if (turned) marker.setRotation(pose.rotation);
+  if (moved || turned) state.published?.moved();
 }
 
 /**
@@ -232,6 +240,7 @@ function moveMarker(
   if (dragging || (!destination && !(next.transition && next.transition > 0))) {
     if (changed.lngLat) state.marker.setLngLat(next.lngLat);
     if (changed.rotation) state.marker.setRotation(next.rotation);
+    state.published?.moved();
     return;
   }
 
@@ -246,16 +255,23 @@ function moveMarker(
 /**
  * A drag by the user stops a move in progress (#136): the pointer owns the
  * position from then on, and the marker turns at once to the rotation it
- * was turning to, which the pointer does not own.
+ * was turning to, which the pointer does not own. The rest of the library
+ * hears the marker follow the pointer.
  */
-function stopMovingOnDrag(state: MarkerHookState): void {
+function followDrags(state: MarkerHookState): void {
   const marker = state.marker;
+  const moved = () => {
+    if (state.marker === marker) state.published?.moved();
+  };
   marker.on('dragstart', () => {
     if (state.marker !== marker) return;
     const destination = state.mover.target();
     state.mover.stop();
     if (destination) marker.setRotation(destination.rotation);
+    moved();
   });
+  marker.on('drag', moved);
+  marker.on('dragend', moved);
 }
 
 /**
@@ -376,7 +392,7 @@ function recreateMarker(
   state.marker = next.marker;
   state.isDragging = next.isDragging;
   state.dispose = next.dispose;
-  stopMovingOnDrag(state);
+  followDrags(state);
   if (popupWasOpen) {
     state.marker.togglePopup();
   }
@@ -421,13 +437,15 @@ export const MarkerHook: LiveViewHook = {
           withContent: !!content,
           mover: new Mover((next) => draw(state, next))
         };
-        stopMovingOnDrag(state);
+        followDrags(state);
         this._maplibrex_marker = state;
+        state.published = publishMarker(config.mapId || 'default', current.id, () => drawnPose(state.marker));
         logger.debug(`[MaplibreX] Marker "${current.id}" created`);
 
         return (mapRemoved) => {
           if (this._maplibrex_marker !== state) return;
           this._maplibrex_marker = undefined;
+          state.published?.unpublish();
           // A move in progress ends here: on a map rendered again, the
           // marker is at its destination at once (#136).
           const destination = state.mover.target();
