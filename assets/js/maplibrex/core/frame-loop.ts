@@ -22,6 +22,10 @@ type FrameCallback = (now: number) => void;
 
 const callbacks = new Set<FrameCallback>();
 let frame: number | undefined;
+/** Whether the callbacks of a frame are running. */
+let drawing = false;
+/** What `whenFrameDrawn` holds for the end of the frame being drawn. */
+const afterFrame = new Set<() => void>();
 
 /**
  * Call `callback` with the time on every animation frame from the next one,
@@ -41,17 +45,39 @@ export function onEveryFrame(callback: FrameCallback): () => void {
   };
 }
 
+/**
+ * Call `callback` once every callback of the frame being drawn has run, or
+ * at once when no frame is being drawn. Asked for several times in a frame,
+ * the same function runs once. What follows things that move on the loop,
+ * such as the camera following a marker (#139), sees them all where this
+ * frame draws them, and moves once per frame however many of them moved.
+ */
+export function whenFrameDrawn(callback: () => void): void {
+  if (drawing) afterFrame.add(callback);
+  else callback();
+}
+
 function tick(): void {
   frame = undefined;
   const now = performance.now();
+  drawing = true;
   // A callback may stop itself or another one: those stopped are skipped.
   for (const callback of [...callbacks]) {
     if (!callbacks.has(callback)) continue;
-    try {
-      callback(now);
-    } catch (error) {
-      console.error('[MaplibreX] Error in an animation frame:', error);
-    }
+    run(() => callback(now));
+  }
+  drawing = false;
+  for (const callback of [...afterFrame]) {
+    afterFrame.delete(callback);
+    run(callback);
   }
   if (callbacks.size > 0) frame ??= requestAnimationFrame(tick);
+}
+
+function run(callback: () => void): void {
+  try {
+    callback();
+  } catch (error) {
+    console.error('[MaplibreX] Error in an animation frame:', error);
+  }
 }

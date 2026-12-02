@@ -11,13 +11,15 @@ import type { LiveViewHook, MapConfig } from '../types';
 import { MapManager } from '../core/map-manager';
 import { createEventDispatcher } from '../core/event-dispatcher';
 import { isEqual } from '../core/managed-item';
-import { CAMERA_FIELDS, type CameraField, cameraOf, sameCameraValue } from '../core/camera-reports';
+import { CAMERA_FIELDS, type CameraField, cameraOf, centreMayChangeZoom, sameCameraValue } from '../core/camera-reports';
+import { commandMovesCentre, FollowCamera } from '../core/follow-camera';
 import { announceStyleChanges, changeStyle } from '../core/style-change';
 import { InitialFlight } from '../core/initial-flight';
 import { MapProjection } from '../core/map-projection';
 import { Curtain } from '../core/curtain';
 import { Attribution } from '../core/attribution';
 import { essentialOption, given } from '../core/options';
+import { push } from '../core/push';
 
 import { logger, requestDebug } from '../core/logger';
 
@@ -42,6 +44,8 @@ interface MapHookState {
   projection?: MapProjection;
   /** The loading curtain of a map with `curtain` (#57), until the map is removed. */
   curtain?: Curtain;
+  /** The camera following the marker `follow` names (#139). */
+  follow?: FollowCamera;
   cleanup?: () => void;
 }
 
@@ -149,23 +153,6 @@ function keepZoomInRange(map: maplibregl.Map): void {
   const zoom = map.getZoom();
   const inRange = Math.min(Math.max(zoom, map.getMinZoom()), map.getMaxZoom());
   if (inRange !== zoom) map.setZoom(inRange);
-}
-
-/**
- * Whether MapLibre may change the zoom of `map` when it is given a centre
- * alone. On a globe, and in the vertical perspective, it does, by the
- * change in latitude, to keep the planet's apparent size
- * (`VerticalPerspectiveCameraHelper.handleJumpToCenterZoom`, maplibre-gl
- * 5.24.0 and 6.5.0; #74). Only a map whose projection is plainly mercator
- * surely does not; while a style loads (`getProjection` throws) it may.
- */
-function centreMayChangeZoom(map: maplibregl.Map): boolean {
-  try {
-    const type = map.getProjection?.()?.type;
-    return type !== undefined && type !== 'mercator';
-  } catch {
-    return true;
-  }
 }
 
 /** Whether `bounds` changed to a new value; bounds no longer given do not count. */
@@ -380,11 +367,29 @@ export const MapHook: LiveViewHook = {
       // projection, and holds the opening flight until it is gone (#57).
       if (curtain) curtain.watch(map, flight?.hold());
 
+      // The camera follows the marker `follow` names (#139). Going onto it
+      // is a camera move of its own: the opening flight gives way, as to a
+      // command. When the user or a command takes the camera, the LiveView
+      // is told, so that it can clear its `follow`.
+      const hook = this;
+      state.follow = new FollowCamera(map, mapId, {
+        ended: (markerId, reason) => {
+          push(hook, 'map:follow_ended', { mapId, markerId, reason });
+        },
+        taking: () => state.flight?.abandon()
+      });
+      state.follow.follow(config.follow);
+
       // A camera command, before or during the opening flight, wins over it
-      // (#56). These listeners run before the commands' own, below.
-      dispatcher.beforeCameraCommand = () => state.flight?.end();
+      // (#56), and over following a marker when it moves the centre (#139).
+      // These listeners run before the commands' own, below.
+      const beforeCommand = (command: string, payload: unknown) => {
+        state.flight?.end();
+        if (commandMovesCentre(command, payload)) state.follow?.end('command');
+      };
+      dispatcher.beforeCameraCommand = beforeCommand;
       for (const command of ['fly_to', 'jump_to', 'fit_bounds', 'zoom_in', 'zoom_out', 'reset_north']) {
-        el.addEventListener(`maplibrex:${command}`, () => state.flight?.end());
+        el.addEventListener(`maplibrex:${command}`, ((e: CustomEvent) => beforeCommand(command, e.detail)) as EventListener);
       }
 
       // Listen for JS command events
@@ -471,7 +476,9 @@ export const MapHook: LiveViewHook = {
       const interactive = newConfig.interactive !== false;
       const attribution = newConfig.attributionControl !== false;
       const cameraFields = cameraSetByServer(state, newConfig, oldConfig);
-      const setsCamera = cameraFields.length > 0 || newBounds(newConfig, oldConfig);
+      const setsCentre = cameraFields.includes('center') || newBounds(newConfig, oldConfig);
+      const setsCamera = cameraFields.length > 0 || setsCentre;
+      const followChanged = changed(newConfig, oldConfig, 'follow');
       // Stored first: components the steps below set going (the style
       // change's own events) must not see this config as still to come.
       state.config = keepingCamera(newConfig, oldConfig);
@@ -485,10 +492,16 @@ export const MapHook: LiveViewHook = {
       // bounds after the camera: they win over a centre or zoom of the same
       // update, as they do when the map is created. A step MapLibre refuses
       // (a minimum above the maximum, say) is logged and does not stop the
-      // rest.
+      // rest. A new `follow` goes on after the camera, so that it wins over a
+      // centre of the same update; a centre or bounds the LiveView sets
+      // otherwise end following (#139). A zoom, bearing or pitch keeps it.
       const steps: (() => void)[] = [
         () => {
           if (setsCamera) state.flight?.abandon();
+        },
+        () => {
+          if (followChanged) state.follow?.follow(null);
+          else if (setsCentre) state.follow?.end('command');
         },
         () => applyLimits(state.map, newConfig, oldConfig),
         () => applyCamera(state, newConfig, cameraFields),
@@ -511,6 +524,9 @@ export const MapHook: LiveViewHook = {
         },
         () => {
           if (attribution !== (oldConfig.attributionControl !== false)) setAttribution(state, newConfig.id, attribution);
+        },
+        () => {
+          if (followChanged) state.follow?.follow(newConfig.follow);
         },
         () => requestDebug(state, newConfig.debug === true)
       ];
@@ -539,6 +555,8 @@ export const MapHook: LiveViewHook = {
       state.flight?.end();
       state.projection?.destroy();
       state.curtain?.destroy();
+      // Nor a camera following a marker, which tells nothing (#139)
+      state.follow?.destroy();
       // An <.attribution_control> waiting for the map's own to go has
       // nothing left to wait for.
       setAttribution(state, mapId, false);

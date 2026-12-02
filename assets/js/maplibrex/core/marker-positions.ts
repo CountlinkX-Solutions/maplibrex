@@ -16,6 +16,8 @@
 export interface DrawnMarker {
   lngLat: [number, number];
   rotation: number;
+  /** Set while the user drags the marker: the pointer places it (#139). */
+  dragged?: true;
 }
 
 /** Called with where the marker is drawn now, or `undefined` when it has left its map. */

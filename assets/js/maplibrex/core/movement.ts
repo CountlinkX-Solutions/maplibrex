@@ -95,6 +95,21 @@ export function interpolatePosition(from: Position, to: Position, t: number): Po
   return [lngOf(x + dx * t), latOf(y + dy * t)];
 }
 
+/**
+ * Where `to` is from `from` on the Web Mercator map, the short way round,
+ * a turn of the world being 1 (#139): what the camera that follows a
+ * marker closes as it glides onto it.
+ */
+export function mercatorOffset(from: Position, to: Position): [number, number] {
+  return [shortWay(mercatorX(to[0]) - mercatorX(from[0]), 1), mercatorY(to[1]) - mercatorY(from[1])];
+}
+
+/** `position` moved by `offset` on the Web Mercator map (see `mercatorOffset`); the longitude goes on from `position`'s. */
+export function offsetPosition(position: Position, [dx, dy]: [number, number]): Position {
+  if (dx === 0 && dy === 0) return [position[0], position[1]];
+  return [lngOf(mercatorX(position[0]) + dx), latOf(mercatorY(position[1]) + dy)];
+}
+
 /** The angle `t` of the way (0 to 1) from `from` to `to`, in degrees, turning the short way; `t` of 1 or more gives `to`. */
 export function interpolateAngle(from: number, to: number, t: number): number {
   if (t >= 1) return to;

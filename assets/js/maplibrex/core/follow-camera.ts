@@ -1,0 +1,450 @@
+/**
+ * The camera that follows a marker (#139)
+ *
+ * A map given `follow`, the id of a marker on it, keeps that marker at the
+ * centre of the map as it moves: on every frame of a move over a
+ * `transition` (#136, core/movement.ts), and with every jump. It knows the
+ * marker only through core/marker-positions.ts. Zoom, bearing and pitch
+ * stay as they are: they are the user's, and the LiveView's.
+ *
+ * How it moves the camera without fighting MapLibre:
+ *
+ * - While nothing else moves the camera, it puts the centre on the marker
+ *   itself, with `jumpTo`, once per frame at most, after the marker has
+ *   moved in that frame (`whenFrameDrawn`, core/frame-loop.ts). A jump is
+ *   no animation: nothing queues up, and the camera is never behind.
+ * - A gesture or an animation (a wheel zoom, a pinch, a rotation, a
+ *   double-click zoom, a `map:zoom_in`) moves the camera on frames of its
+ *   own, and MapLibre's `jumpTo` would stop it: it stops the camera
+ *   animation under way and resets the gesture handlers (`Camera.stop`,
+ *   maplibre-gl 5 and 6), so a wheel zoom would end after one frame. So
+ *   while MapLibre moves the camera (`cameraBusy`), the follow leaves it
+ *   to MapLibre, and puts the centre on the marker in every frame MapLibre
+ *   draws through the map's camera update function (`transformCameraUpdate`),
+ *   which MapLibre calls with each camera change and which may override
+ *   it. A zoom about the pointer zooms about the marker, then. When the
+ *   gesture or animation ends, the camera glides back onto the marker,
+ *   which may have moved while no frame of it was drawn (a rotation held
+ *   still, say). A wheel zoom is busy only while it draws: MapLibre counts
+ *   it as zooming for 200 milliseconds after its last frame, and the
+ *   camera follows the marker again once it has drawn no frame for
+ *   `WHEEL_QUIET`.
+ * - A glide closes the gap between the centre and the marker: it moves the
+ *   camera with the marker and takes the gap off over `GLIDE_DURATION`, so
+ *   that the gap never grows while the marker moves on.
+ * - The camera update function is the follow's while it has a marker to
+ *   follow, and calls the one the map had before, the application's own,
+ *   whose centre it then overrides; it gives that one back when it stops.
+ *   maplibre-gl 6 sets it with `setTransformCameraUpdate`, 5 has it as the
+ *   `transformCameraUpdate` property.
+ * - When following starts, the camera glides onto the marker over
+ *   `GLIDE_DURATION` when the marker is on screen, and jumps to it when it
+ *   is not, while the map has not loaded yet, and under
+ *   `prefers-reduced-motion: reduce`, under which the marker jumps too.
+ *
+ * What ends following, which the LiveView hears in `map:follow_ended`
+ * unless it renders a new `follow` itself:
+ *
+ * - The user taking the camera (`reason: "user"`): dragging the map with
+ *   the mouse or one finger, panning it with the arrow keys, a box zoom,
+ *   and the geolocate control. A wheel or pinch zoom, a double-click, the
+ *   zoom keys, a rotation or a pitch do not: they keep the marker at the
+ *   centre. A pinch moves the map too, which two fingers on the map tell
+ *   from a drag.
+ * - A camera command that moves the centre (`reason: "command"`): a flight
+ *   or jump to a `center`, a fit to bounds, or a new `center` or `bounds`.
+ *
+ * A marker not on the map, not there yet or gone, is followed as it comes.
+ * While it is away, and while the user drags the marker itself, the camera
+ * stays where it is, and goes onto the marker again when it comes back or
+ * is dropped. Its camera update function is off then: nothing pins the
+ * centre.
+ */
+
+import * as maplibregl from 'maplibre-gl';
+import { centreMayChangeZoom } from './camera-reports';
+import { onEveryFrame, whenFrameDrawn } from './frame-loop';
+import { type DrawnMarker, markerPosition, onMarkerMove } from './marker-positions';
+import { mercatorOffset, offsetPosition, type Position } from './movement';
+import { followReducedMotion } from './reduced-motion';
+
+/** Why following ended, as `map:follow_ended` says. */
+export type FollowEndReason = 'user' | 'command';
+
+/** How long the camera takes to glide onto the marker, in milliseconds. */
+export const GLIDE_DURATION = 500;
+
+/**
+ * How long a wheel zoom MapLibre still counts as active may go without a
+ * frame before the camera follows the marker again, in milliseconds: some
+ * six frames, which a zoom under way does not miss.
+ */
+const WHEEL_QUIET = 100;
+
+/** The event data of the camera's own moves, by which its listeners know them. */
+const OWN_MOVE = { maplibrexFollow: true };
+
+/** The input events that say how many fingers touch the map. */
+const TOUCH_EVENTS = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const;
+
+/** MapLibre's gesture handlers other than the wheel's, by their names on the map. */
+const HANDLERS = ['dragPan', 'boxZoom', 'dragRotate', 'keyboard', 'doubleClickZoom', 'touchZoomRotate', 'touchPitch'] as const;
+
+/** The keys MapLibre's keyboard handler pans the map with, without shift. */
+const PAN_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+
+/** MapLibre's `CameraUpdateTransformFunction`. */
+type CameraUpdate = NonNullable<maplibregl.MapOptions['transformCameraUpdate']>;
+
+/**
+ * Where a map holds its camera update function: maplibre-gl 6 sets it with
+ * `setTransformCameraUpdate` and keeps it on its camera, which has no
+ * public getter; maplibre-gl 5 has it as a property of the map.
+ */
+interface CameraUpdateHolder {
+  setTransformCameraUpdate?(update: CameraUpdate | null): void;
+  _camera?: { transformCameraUpdate?: CameraUpdate | null };
+  transformCameraUpdate?: CameraUpdate | null;
+}
+
+function cameraUpdateOf(map: maplibregl.Map): CameraUpdate | null {
+  const holder = map as unknown as CameraUpdateHolder;
+  const update =
+    typeof holder.setTransformCameraUpdate === 'function'
+      ? holder._camera?.transformCameraUpdate
+      : holder.transformCameraUpdate;
+  return update ?? null;
+}
+
+function setCameraUpdate(map: maplibregl.Map, update: CameraUpdate | null): void {
+  const holder = map as unknown as CameraUpdateHolder;
+  if (typeof holder.setTransformCameraUpdate === 'function') holder.setTransformCameraUpdate(update);
+  else holder.transformCameraUpdate = update;
+}
+
+/** What the follow reads of MapLibre's move events. */
+interface MoveEvent {
+  maplibrexFollow?: boolean;
+  geolocateSource?: boolean;
+  originalEvent?: unknown;
+}
+
+/** Whether `event`, the input event of a move, is MapLibre's keyboard handler panning the map. */
+function isKeyboardPan(event: unknown): boolean {
+  const key = (event as Partial<KeyboardEvent> | undefined)?.key;
+  return typeof key === 'string' && PAN_KEYS.has(key) && !(event as KeyboardEvent).shiftKey;
+}
+
+/** Whether the visitor asks for less motion now. */
+function motionReduced(): boolean {
+  let reduced = false;
+  followReducedMotion((value) => (reduced = value))();
+  return reduced;
+}
+
+/** Slow at both ends: a glide starts and ends without a jolt. */
+function easeInOut(t: number): number {
+  return t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
+}
+
+/**
+ * Whether the camera command `command` (`fly_to` or `map:fly_to`, ...),
+ * with `payload`, moves the centre of the map: a flight or a jump to a
+ * `center`, or a fit to bounds. It ends following; a command that only
+ * zooms, turns or tilts the map keeps it.
+ */
+export function commandMovesCentre(command: string, payload: unknown): boolean {
+  const name = command.replace(/^map:/, '');
+  if (name === 'fit_bounds') return true;
+  const center = (payload as { center?: unknown } | null | undefined)?.center;
+  return (name === 'fly_to' || name === 'jump_to') && center !== undefined && center !== null;
+}
+
+export interface FollowCameraOptions {
+  /** Following ended while the LiveView still asks for it: tell the LiveView. */
+  ended(markerId: string, reason: FollowEndReason): void;
+  /** The camera is about to go onto the marker: what else was to move it gives way. */
+  taking?(): void;
+}
+
+/** The camera of one map, following the marker the LiveView names, or none. */
+export class FollowCamera {
+  /** The marker the LiveView asks to follow, followed or not. */
+  private asked?: string;
+  /** Whether `asked` is followed: until the user or a command takes the camera. */
+  private following = false;
+  private stopHearing?: () => void;
+  /** The followed marker, while it is on the map. */
+  private marker?: DrawnMarker;
+  /** The glide onto the marker under way: the gap it closes, since when, and its frames. */
+  private glide?: { gap: [number, number]; start: number; stop: () => void };
+  /** Whether the camera was held back from the marker while MapLibre moved it. */
+  private behind = false;
+  /** When MapLibre last drew a frame of a camera move of its own. */
+  private lastMove = -Infinity;
+  /** Whether the map's camera update function is the follow's. */
+  private pinned = false;
+  /** The camera update function the map had before. */
+  private previous: CameraUpdate | null = null;
+  /** How many fingers touch the map: two or more pinch, one drags. */
+  private touches = 0;
+  /** Whether the map has loaded: until it has, there is nothing to glide over. */
+  private loaded: boolean;
+  private readonly detach: () => void;
+
+  constructor(
+    private readonly map: maplibregl.Map,
+    private readonly mapId: string,
+    private readonly options: FollowCameraOptions
+  ) {
+    this.loaded = map.loaded();
+    const onLoad = () => {
+      this.loaded = true;
+    };
+    if (!this.loaded) map.once('load', onLoad);
+    map.on('dragstart', this.onDragStart);
+    map.on('movestart', this.onMoveStart);
+    map.on('move', this.onMove);
+    map.on('moveend', this.onMoveEnd);
+    map.on('boxzoomend', this.onBoxZoomEnd);
+    // Before MapLibre's own listeners on the container, which bubble.
+    const container = map.getCanvasContainer();
+    const listening = { capture: true, passive: true };
+    for (const type of TOUCH_EVENTS) container.addEventListener(type, this.onTouch, listening);
+
+    this.detach = () => {
+      map.off('load', onLoad);
+      map.off('dragstart', this.onDragStart);
+      map.off('movestart', this.onMoveStart);
+      map.off('move', this.onMove);
+      map.off('moveend', this.onMoveEnd);
+      map.off('boxzoomend', this.onBoxZoomEnd);
+      for (const type of TOUCH_EVENTS) container.removeEventListener(type, this.onTouch, listening);
+    };
+  }
+
+  /**
+   * Follow the marker `markerId`, or none: what the LiveView renders in
+   * `follow`. The marker it follows already changes nothing, also once the
+   * user has taken the camera; another one, or none, stops following the
+   * one before without telling the LiveView, which asked for it.
+   */
+  follow(markerId: string | null | undefined): void {
+    const asked = markerId || undefined;
+    if (asked === this.asked) return;
+    this.stopFollowing();
+    this.asked = asked;
+    if (!asked) return;
+
+    this.following = true;
+    this.stopHearing = onMarkerMove(this.mapId, asked, this.onMarker);
+    const drawn = markerPosition(this.mapId, asked);
+    if (drawn) this.onMarker(drawn);
+  }
+
+  /** The user or a command took the camera: following ends, and the LiveView is told. */
+  end(reason: FollowEndReason): void {
+    if (!this.following || !this.asked) return;
+    this.stopFollowing();
+    this.options.ended(this.asked, reason);
+  }
+
+  /** The map is going: no more following, and nothing to tell. */
+  destroy(): void {
+    this.stopFollowing();
+    this.asked = undefined;
+    this.detach();
+  }
+
+  private stopFollowing(): void {
+    this.following = false;
+    this.stopHearing?.();
+    this.stopHearing = undefined;
+    this.marker = undefined;
+    this.behind = false;
+    this.endGlide();
+    this.unpin();
+  }
+
+  /** The followed marker moved, turned, came on the map or left it. */
+  private readonly onMarker = (drawn: DrawnMarker | undefined): void => {
+    if (!this.following) return;
+    const wasFollowed = !!this.marker && !this.marker.dragged;
+    if (!drawn || drawn.dragged) {
+      // Gone, or placed by the user's pointer: the camera stays where it is.
+      this.marker = drawn;
+      this.behind = false;
+      this.endGlide();
+      this.unpin();
+      return;
+    }
+
+    if (!this.marker) this.options.taking?.();
+    this.marker = drawn;
+    this.pin();
+    if (wasFollowed) whenFrameDrawn(this.apply);
+    else this.approach();
+  };
+
+  /**
+   * Go onto the marker: gliding when it is on screen, at once when it is
+   * not, while the map has not loaded, under reduced motion, or while
+   * MapLibre moves the camera, which the camera update function then puts
+   * on the marker in its next frame.
+   */
+  private approach(): void {
+    this.endGlide();
+    const marker = this.marker;
+    if (!marker) return;
+    if (this.loaded && !this.cameraBusy() && !motionReduced() && this.onScreen(marker.lngLat)) {
+      const { lng, lat } = this.map.getCenter();
+      const gap = mercatorOffset(marker.lngLat, [lng, lat]);
+      if (gap[0] !== 0 || gap[1] !== 0) {
+        this.glide = { gap, start: performance.now(), stop: onEveryFrame(this.onGlideFrame) };
+        return;
+      }
+    }
+    whenFrameDrawn(this.apply);
+  }
+
+  private readonly onGlideFrame = (now: number): void => {
+    if (this.glide && now - this.glide.start >= GLIDE_DURATION) this.endGlide();
+    whenFrameDrawn(this.apply);
+  };
+
+  private endGlide(): void {
+    this.glide?.stop();
+    this.glide = undefined;
+  }
+
+  /**
+   * Whether MapLibre moves the camera now with frames of its own, which a
+   * jump would stop: an animation, or a gesture under way. A wheel zoom
+   * only while it draws: once its last frame is drawn, MapLibre counts it
+   * as zooming for 200 milliseconds more, with no frame to come
+   * (`ScrollZoomHandler`: inactive but `_zooming` in maplibre-gl 5 and 6.5,
+   * still active in 6.20), and the marker would drift off the centre
+   * meanwhile. A jump then ends nothing early: maplibre-gl 5 and 6.5 reset
+   * that count and keep the wheel's next turn, and 6.20's jumps leave the
+   * gesture handlers alone.
+   */
+  private cameraBusy(): boolean {
+    if (!this.map.isMoving()) return false;
+    if (HANDLERS.some((name) => this.map[name].isActive())) return true;
+    const wheel = this.map.scrollZoom;
+    if (wheel.isActive() || wheel.isZooming()) {
+      return wheel.isActive() && performance.now() - this.lastMove < WHEEL_QUIET;
+    }
+    return true;
+  }
+
+  /** Whether `lngLat` is on the map's canvas. */
+  private onScreen(lngLat: Position): boolean {
+    const canvas = this.map.getCanvas();
+    const { x, y } = this.map.project(lngLat);
+    return x >= 0 && y >= 0 && x <= canvas.clientWidth && y <= canvas.clientHeight;
+  }
+
+  /** Where the centre is to be now: on the marker, or the part of the gap left off it while the camera glides. */
+  private centre(now = performance.now()): Position | undefined {
+    const marker = this.marker;
+    if (!marker || marker.dragged) return undefined;
+    if (!this.glide) return marker.lngLat;
+    const t = Math.min(1, Math.max(0, (now - this.glide.start) / GLIDE_DURATION));
+    const left = 1 - easeInOut(t);
+    return offsetPosition(marker.lngLat, [this.glide.gap[0] * left, this.glide.gap[1] * left]);
+  }
+
+  /**
+   * Put the centre where it is to be, keeping the zoom (on a globe a centre
+   * alone would change it), unless MapLibre moves the camera now. Held back
+   * meanwhile, the camera glides back onto the marker once it can.
+   */
+  private readonly apply = (): void => {
+    const centre = this.centre();
+    if (!centre || !this.pinned) return;
+    if (this.cameraBusy()) {
+      this.behind = true;
+      return;
+    }
+    if (this.behind) {
+      this.behind = false;
+      this.approach();
+      return;
+    }
+    const { lng, lat } = this.map.getCenter();
+    if (lng === centre[0] && lat === centre[1]) return;
+    const zoom = centreMayChangeZoom(this.map) ? { zoom: this.map.getZoom() } : {};
+    this.map.jumpTo({ center: centre, ...zoom }, OWN_MOVE);
+  };
+
+  /**
+   * The map's camera update function while it follows a marker: every
+   * camera change MapLibre makes, its frames included, has the marker at
+   * the centre, after what the map's own function changed. A drag of the
+   * map by the user takes the camera instead: from its first step, which
+   * MapLibre draws before it fires `dragstart`.
+   */
+  private readonly cameraUpdate: CameraUpdate = (next) => {
+    const approved = this.previous?.(next) ?? {};
+    const centre = this.centre();
+    if (!centre) return approved;
+    if (this.map.dragPan?.isActive() && this.touches < 2) {
+      this.end('user');
+      return approved;
+    }
+    return { ...approved, center: new maplibregl.LngLat(centre[0], centre[1]) };
+  };
+
+  private pin(): void {
+    if (this.pinned) return;
+    this.previous = cameraUpdateOf(this.map);
+    setCameraUpdate(this.map, this.cameraUpdate);
+    this.pinned = true;
+  }
+
+  /** Give the map back its camera update function, unless another has replaced the follow's since. */
+  private unpin(): void {
+    if (!this.pinned) return;
+    this.pinned = false;
+    if (cameraUpdateOf(this.map) === this.cameraUpdate) setCameraUpdate(this.map, this.previous);
+    this.previous = null;
+  }
+
+  private readonly onTouch = (event: Event): void => {
+    const touches = (event as TouchEvent).touches;
+    const container = this.map.getCanvasContainer();
+    this.touches = touches ? Array.from(touches).filter((t) => container.contains(t.target as Node)).length : 0;
+  };
+
+  /** A drag of the map, with the mouse or one finger: two are a pinch. */
+  private readonly onDragStart = (): void => {
+    if (this.touches < 2) this.end('user');
+  };
+
+  /** The arrow keys pan the map, and the geolocate control takes it to the user. */
+  private readonly onMoveStart = (event?: MoveEvent): void => {
+    if (event?.maplibrexFollow) return;
+    if (event?.geolocateSource || isKeyboardPan(event?.originalEvent)) this.end('user');
+  };
+
+  private readonly onBoxZoomEnd = (): void => {
+    this.end('user');
+  };
+
+  /** A frame of a camera move of MapLibre's own: a gesture's or an animation's. */
+  private readonly onMove = (event?: MoveEvent): void => {
+    if (!event?.maplibrexFollow) this.lastMove = performance.now();
+  };
+
+  /** A gesture or an animation ended: the camera glides back onto the marker, which went on meanwhile. */
+  private readonly onMoveEnd = (event?: MoveEvent): void => {
+    if (event?.maplibrexFollow || !this.pinned || this.glide || this.cameraBusy()) return;
+    const centre = this.centre();
+    const { lng, lat } = this.map.getCenter();
+    if (this.behind || (centre && (lng !== centre[0] || lat !== centre[1]))) {
+      this.behind = false;
+      this.approach();
+    }
+  };
+}

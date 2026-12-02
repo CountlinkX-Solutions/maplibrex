@@ -116,6 +116,20 @@ describe('onMarkerMove', () => {
     expect(heard.mock.calls.filter(([drawn]) => drawn.lngLat[0] === 2)).not.toHaveLength(0);
   });
 
+  it('says while the user drags the marker, and no more once the drag ends (#139)', () => {
+    mountHook(MarkerHook, { ...base, draggable: true });
+    const heard = vi.fn();
+    listen('map', 'truck', heard);
+
+    Marker.instances[0].pointerDown();
+    map.emit('mousemove', { lngLat: [2, 2] });
+    expect(heard).toHaveBeenLastCalledWith({ lngLat: [2, 2], rotation: 0, dragged: true });
+    expect(markerPosition('map', 'truck')).toEqual({ lngLat: [2, 2], rotation: 0, dragged: true });
+
+    map.emit('mouseup');
+    expect(heard).toHaveBeenLastCalledWith({ lngLat: [2, 2], rotation: 0 });
+  });
+
   it('hears nothing when only something else changes', () => {
     const m = mountHook(MarkerHook, base);
     const heard = vi.fn();

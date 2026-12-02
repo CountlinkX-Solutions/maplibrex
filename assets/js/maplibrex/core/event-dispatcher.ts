@@ -32,10 +32,12 @@ export class EventDispatcher {
   /** The camera values `map:moved` and `map:zoom_changed` sent that the server has not answered yet (#49). */
   readonly cameraReports = new CameraReports();
   /**
-   * Called before a server-pushed command moves the map: every command but
-   * `map:set_style`. MapHook ends the opening flight with it (#56).
+   * Called before a server-pushed command moves the map, with the command
+   * and its payload: every command but `map:set_style`. MapHook ends the
+   * opening flight with it (#56), and following a marker when the command
+   * moves the centre (#139).
    */
-  beforeCameraCommand?: () => void;
+  beforeCameraCommand?: (command: string, payload: unknown) => void;
   /** Drops the `map:moved` still waiting for its debounce; `cleanup()` calls it (#67). */
   private cancelPendingMove?: () => void;
 
@@ -215,7 +217,7 @@ export class EventDispatcher {
       if (target !== undefined && target !== null && target !== this.mapId) {
         return;
       }
-      if (movesCamera) this.beforeCameraCommand?.();
+      if (movesCamera) this.beforeCameraCommand?.(event, payload);
       handler(payload);
     });
   }
