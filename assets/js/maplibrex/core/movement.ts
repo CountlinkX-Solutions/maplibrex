@@ -61,10 +61,10 @@ const MAX_LATITUDE = 85.051129;
 const RADIANS = Math.PI / 180;
 
 /** Web Mercator x of `lng`: a turn of the world is 1. */
-const mercatorX = (lng: number) => (180 + lng) / 360;
+export const mercatorX = (lng: number) => (180 + lng) / 360;
 
 /** Web Mercator y of `lat`, with the scale of x: 0 at the top of the map, 1 at the bottom. */
-function mercatorY(lat: number): number {
+export function mercatorY(lat: number): number {
   const clamped = Math.max(-MAX_LATITUDE, Math.min(MAX_LATITUDE, lat));
   return (180 - Math.log(Math.tan(Math.PI / 4 + (clamped * RADIANS) / 2)) / RADIANS) / 360;
 }
