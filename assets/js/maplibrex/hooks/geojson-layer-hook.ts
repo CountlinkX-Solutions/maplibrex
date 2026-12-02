@@ -47,6 +47,11 @@
  * for a marker (#136). The source put on the map again ends the moves in
  * progress, and so does the layer's removal.
  *
+ * Positions (#140). While it is mounted, the layer publishes where its
+ * point features with ids are drawn (core/point-positions.ts), for a trail
+ * that follows them: the writer says which features may be drawn somewhere
+ * else, for new data, pushes and each frame of a move.
+ *
  * `layer:update_data` (#137), from the server only, with `layer_id` and
  * any of `add`, `update` (whole features) and `remove` (ids), changes the
  * features of those ids in the data the layer shows (core/feature-changes.ts),
@@ -81,7 +86,8 @@ import { type ElementData, readData } from '../core/element-data';
 import { type FeatureCollection, indexFeatures } from '../core/feature-diff';
 import { idPlace, noChanges, readChanges, withChanges } from '../core/feature-changes';
 import { FeatureWriter } from '../core/feature-writer';
-import { PointTransitions, type TransitionOptions } from '../core/point-transitions';
+import { PointTransitions, type TransitionOptions, positionOf } from '../core/point-transitions';
+import { type PublishedPoints, publishPoints } from '../core/point-positions';
 import { sharedState } from '../core/shared-state';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
@@ -144,6 +150,10 @@ interface GeoJSONLayerHookState {
   writer: FeatureWriter;
   /** Moves the points to their new positions over `transition` (#138). */
   transitions: PointTransitions;
+  /** Where its points are drawn, for the rest of the library (#140). */
+  published: PublishedPoints;
+  /** Stops telling `published` of the writer's drawings. */
+  stopPublishing: () => void;
   layer: ManagedLayer;
   /** Every click and hover listener of the layer, made once; those it asks for are on the map. */
   listeners: Record<string, LayerListener>;
@@ -318,6 +328,12 @@ export const GeoJSONLayerHook: LiveViewHook = {
       const writer = new FeatureWriter(() => managed?.ownSource());
       const transitions = new PointTransitions(writer);
       transitions.configure(transitionOptionsOf(config));
+      // Before the source: its first add tells where the points are.
+      const published = publishPoints(mapId, layerId, {
+        ids: () => writer.ids(),
+        position: (id) => positionOf(writer.drawnGeometry(id))
+      });
+      const stopPublishing = writer.onDrawn((ids) => published.moved(ids));
       const source = new ManagedSource(mapId, sourceId, desiredSource(config, data, commanded), {
         label: `GeoJSON source "${sourceId}"`,
         inPlace: inPlaceUpdates(writer),
@@ -353,6 +369,8 @@ export const GeoJSONLayerHook: LiveViewHook = {
         source,
         writer,
         transitions,
+        published,
+        stopPublishing,
         layer,
         listeners,
         stopCommands: () => {}
@@ -458,6 +476,9 @@ export const GeoJSONLayerHook: LiveViewHook = {
     updates.layers.delete(this.el);
 
     try {
+      // Its points went with it: what follows them hears so first.
+      state.stopPublishing();
+      state.published.unpublish();
       state.stopCommands();
       state.transitions.destroy();
       // The layer first: its source cannot go while it uses it.

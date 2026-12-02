@@ -73,7 +73,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 /** The position of a Point geometry, or undefined for anything else. */
-function positionOf(geometry: unknown): Position | undefined {
+export function positionOf(geometry: unknown): Position | undefined {
   if (!isObject(geometry) || geometry.type !== 'Point' || !Array.isArray(geometry.coordinates)) return undefined;
   const [lng, lat] = geometry.coordinates;
   return isNumber(lng) && isNumber(lat) ? [lng, lat] : undefined;
