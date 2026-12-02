@@ -501,6 +501,15 @@ the map, and what your code may change of them. `maplibrex/map-manager`
 exports the same four without maplibre-gl, so that code using them can be
 tested in Node.
 
+## PMTiles
+
+A source can read its tiles from a [PMTiles](https://docs.protomaps.com/pmtiles/)
+archive, one static file, with no tile server: register the protocol of
+the `pmtiles` package in `app.js`, and give `<.vector_tile_source>` or
+`<.raster_tile_source>` a `pmtiles://` URL. The [PMTiles](guides/pmtiles.md)
+guide shows how, with an archive served from `priv/static`, and says what
+was tested.
+
 ## Demo
 
 A Phoenix application with example pages built on MaplibreX:

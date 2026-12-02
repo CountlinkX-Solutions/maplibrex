@@ -56,6 +56,22 @@ defmodule MaplibreX.Components.VectorTileSource do
         paint={%{"line-width" => 2}}
       />
 
+  ## PMTiles
+
+  With the protocol of the `pmtiles` npm package registered in the
+  application's `app.js`, `url` takes a `pmtiles://` URL, and the source
+  reads its tiles from a PMTiles archive, one static file:
+
+      <.vector_tile_source
+        id="florence"
+        map_id="my-map"
+        url="pmtiles://https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles"
+        attribution="© OpenStreetMap contributors"
+      />
+
+  The [PMTiles guide](pmtiles.md) has the lines for `app.js`, and serving
+  an archive from the application's `priv/static`.
+
   ## Events
 
   The vector tile source pushes only the events its `events` attribute names, none
@@ -89,7 +105,8 @@ defmodule MaplibreX.Components.VectorTileSource do
 
   * `id` (required) - Unique identifier for the source
   * `map_id` (required) - ID of the map to attach to
-  * `url` - TileJSON URL (either url or tiles must be provided)
+  * `url` - TileJSON URL, or a `pmtiles://` URL (see "PMTiles" in the
+    module documentation) (either url or tiles must be provided)
   * `tiles` - List of tile URL templates (e.g., ["https://a.tile.com/{z}/{x}/{y}.pbf"])
   * `min_zoom` - Minimum zoom level (default: 0)
   * `max_zoom` - Maximum zoom level (default: 22)

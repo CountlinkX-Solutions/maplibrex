@@ -151,21 +151,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
-- A PMTiles guide, in the HexDocs extras ([#120]): a map can read its tiles
-  from a PMTiles archive, one static file, with no tile server and no
-  change to MaplibreX. The application installs `pmtiles`, registers its
-  protocol in `app.js` (`addProtocol("pmtiles", new Protocol().tile)`, from
-  `maplibre-gl` and `pmtiles`), and gives a `pmtiles://` URL to the `url` of
-  `<.vector_tile_source>` or `<.raster_tile_source>`, or to a source of the
-  map's `style`. The protocol registered in `app.js` is the one the
-  components' maps use, as MaplibreX imports the application's
-  `maplibre-gl`. The guide covers an archive served from the application's
-  `priv/static`, for which `Plug.Static` answers range requests, and style
-  changes, after which the components add their sources back and the
-  sources read the archive again. It says what was tested, in Chromium
-  with maplibre-gl 6.20.0 and 5.24.1 and pmtiles 4.5.0, and what was not.
-  The HEEx examples of the guides now compile in the test suite, as those
-  of the README and of the module docs do.
+- A PMTiles guide, in the HexDocs extras and linked from the README and
+  from the docs of `<.vector_tile_source>` and `<.raster_tile_source>`
+  ([#120]): a map can read its tiles from a PMTiles archive, one static
+  file, with no tile server and no change to MaplibreX. The application
+  installs `pmtiles`, registers its protocol in `app.js`
+  (`addProtocol("pmtiles", new Protocol().tile)`, from `maplibre-gl` and
+  `pmtiles`), and gives a `pmtiles://` URL to the `url` of a tile source
+  component, or to a source of the map's `style`. The protocol registered
+  in `app.js` is the one the components' maps use, as MaplibreX imports
+  the application's `maplibre-gl`. The guide covers an archive served from
+  the application's `priv/static`, for which `Plug.Static` answers range
+  requests, and style changes, after which the components add their
+  sources back and the sources read the archive again. It says what was
+  tested, in Chromium with maplibre-gl 6.20.0 and 5.24.1 and pmtiles
+  4.5.0, and what was not. The HEEx examples of the guides now compile in
+  the test suite, as those of the README and of the module docs do.
 
 ## [0.4.1] - 2026-12-01
 
