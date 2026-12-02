@@ -10,9 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `<.draw>` lets the user draw and edit shapes on the map, such as the
-  geofences of a fleet, and sends them to the LiveView as GeoJSON
-  ([#121]):
-  `<.draw id="geofences" map_id="map" mode={@mode} modes={[:polygon, :rectangle, :circle, :select]} events={["draw:created", "draw:updated", "draw:deleted"]} />`.
+  geofences of a fleet, sends them to the LiveView as GeoJSON, and shows
+  and lets the user edit the shapes the LiveView gives it ([#121]):
+  `<.draw id="geofences" map_id="map" mode={@mode} modes={[:polygon, :rectangle, :circle, :select]} features={@geofences} events={["draw:created", "draw:updated", "draw:deleted"]} />`.
   It draws with Terra Draw, which only an application that draws installs:
   its hook is not in `MapHooks` but in a new entry point, `maplibrex/draw`,
   so the `maplibrex` bundle imports no Terra Draw, and an application that
@@ -41,6 +41,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a style change. Terra Draw's cursor shares the canvas with the cursors of
   the layers. A `mode` or `modes` the component does not have raises an
   `ArgumentError` when it renders.
+  `features` gives the shapes to show and edit, such as stored geofences:
+  GeoJSON Features with the LiveView's own ids, integers or strings, which
+  the events give back unchanged. A feature exactly as an event delivered
+  it can be given back; `properties.mode` says its mode, or else its
+  geometry does, and a Point of mode `"circle"` with a `radius` in metres
+  is drawn as that circle. `features` is the truth for the ids it names:
+  a change adds, replaces and removes shapes to match, and pushes no
+  event. A shape the user drew stays until `features` names its id. A
+  shape being dragged is left alone until the drag ends; its edit is then
+  pushed, and once the LiveView has answered, the shape stays as edited
+  if the LiveView put the edit in `features`, and goes back if not. A
+  shape whose mode is not in `modes` is shown, and cannot be edited; with
+  `mode={nil}` nothing can. A feature without an id, an id given twice, a
+  geometry or a mode the component cannot draw raises an `ArgumentError`
+  when it renders.
 - `<.marker>` takes its content from its slot ([#122]): a marker with a
   slot is drawn as that content instead of MapLibre's default pin. It can
   be any HEEx, such as an `<img>`, an inline SVG, or elements styled and

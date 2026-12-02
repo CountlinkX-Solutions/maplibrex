@@ -1,7 +1,9 @@
 defmodule MaplibreX.Components.Draw do
   @moduledoc """
   Lets the user draw and edit shapes on the map, such as the geofences of a
-  fleet, and sends them to the LiveView as GeoJSON features.
+  fleet, and sends them to the LiveView as GeoJSON features; shows and lets
+  the user edit the shapes the LiveView gives it, such as the geofences it
+  has stored.
 
   The drawing is done by [Terra Draw](https://terradraw.io), which MapLibre
   uses in its own examples. The component has no toolbar of its own: the
@@ -13,6 +15,7 @@ defmodule MaplibreX.Components.Draw do
         map_id="map"
         mode={@mode}
         modes={[:polygon, :rectangle, :circle, :select]}
+        features={@geofences}
         events={["draw:created", "draw:updated", "draw:deleted"]}
       />
 
@@ -77,15 +80,17 @@ defmodule MaplibreX.Components.Draw do
     a circle resizes it around its centre: a rectangle stays a rectangle,
     and a circle a circle
 
-  Escape gives up the shape being drawn. `modes` lists the modes the
-  component sets up, and `mode` takes one of them; the select mode edits the
-  shapes of the drawing modes listed with it.
+  Escape gives up the shape being drawn. `modes` lists the modes the user
+  can draw in, and `mode` takes one of them; the select mode edits the
+  shapes of the drawing modes listed with it. A shape of another mode, given
+  in `features` or drawn before `modes` changed, is shown, and cannot be
+  selected.
 
   A new `mode` applies to the drawing as it is: the shapes stay, and only a
   shape still being drawn is given up. The shapes also stay through a map
   style change and on a map rendered again under the same id. They are kept
-  in the browser: a LiveView that wants them after a reload keeps them from
-  the events below.
+  in the browser: to keep them across reloads, the LiveView stores them from
+  the events below, and gives them back in `features`.
 
   ## Events
 
@@ -99,8 +104,9 @@ defmodule MaplibreX.Components.Draw do
 
   Each payload is `%{"draw_id" => id, "feature" => feature}`: the component's
   id, and the shape as a GeoJSON feature, as it is after the edit, or as it
-  was when it was deleted. Its `"id"` is the id Terra Draw gave it, a UUID
-  that stays the same through its edits. Its `"properties"` hold `"mode"`,
+  was when it was deleted. Its `"id"` is the id `features` gave it,
+  unchanged, an integer or a string; a shape the user drew has a UUID, which
+  stays the same through its edits. Its `"properties"` hold `"mode"`,
   the mode it was drawn in (`"polygon"`, `"rectangle"`, `"circle"`,
   `"line"` or `"point"`), and, for a circle, its centre and its radius in
   metres, which a geofence is often stored as:
@@ -118,7 +124,66 @@ defmodule MaplibreX.Components.Draw do
   A circle is drawn as a polygon of 64 points, its `"geometry"`; `"center"`
   is `[lng, lat]`, and `"radius"` the mean distance from the centre to those
   points, in metres, to the centimetre. A rectangle is a polygon of 4
-  corners, a line a `LineString` and a point a `Point`.
+  corners, a line a `LineString` and a point a `Point`. The other properties
+  of a feature given in `features` come back as they were given.
+
+  ## Features
+
+  `features` gives the drawing the shapes to show and edit, such as stored
+  geofences: a list of GeoJSON Features, maps with string or atom keys. Each
+  has
+
+  * an `"id"` of the LiveView's, an integer or a non-empty string such as
+    its database id, given once: the events give it back unchanged;
+  * a geometry the component draws: a Polygon of one ring (no holes), a
+    LineString or a Point;
+  * the mode it is shown and edited in, `"mode"` in its properties:
+    `"polygon"`, `"rectangle"`, `"circle"`, `"line"` or `"point"`. Without
+    one, the geometry says it: a Polygon is a polygon, a LineString a line,
+    a Point a point.
+
+  A feature exactly as an event delivered it can be given back, and shows
+  the same shape in the same mode. A circle can also be given as its centre,
+  as geofences are often stored: a Point of mode `"circle"` with its
+  `"radius"` in metres in its properties is drawn as the polygon the user
+  would have drawn, and its events carry that polygon, with `"center"` and
+  `"radius"`:
+
+      %{
+        "type" => "Feature",
+        "id" => 42,
+        "geometry" => %{"type" => "Point", "coordinates" => [-3.7038, 40.4168]},
+        "properties" => %{"mode" => "circle", "radius" => 500, "name" => "Depot"}
+      }
+
+  Anything else raises an `ArgumentError` when the component renders: a
+  feature without an id, an id given twice (`42` and `"42"` are one id), a
+  geometry or a mode it cannot draw.
+
+  `features` is the truth for the ids it names. When it changes, a feature
+  the drawing does not hold, or holds as another shape, is added or replaced,
+  and one whose id `features` no longer names is removed; none of that pushes
+  an event. A shape the user drew keeps its id, and stays on the map as long
+  as `features` has never named that id; once `features` names it, it
+  follows `features` like the others. So to keep a shape the user drew, put
+  it in `features` under the id `draw:created` gave it: given back under
+  another id, such as a new database id, it shows twice.
+
+  The user edits the shapes of `features` as any other, in the select mode.
+  A shape being dragged is left as it is until the drag ends, whatever
+  `features` does meanwhile, so it never jumps under the pointer. Its
+  `draw:updated` (or `draw:deleted`) is then pushed, and once the LiveView
+  has answered, the shape follows `features` again: it stays as the user
+  left it if the LiveView put the edit in `features`, and goes back to the
+  LiveView's version if not; a deleted shape comes back unless the LiveView
+  took it out. Without the event in `events`, it goes back at once: the user
+  cannot change a shape of `features` the LiveView does not take. (LiveView
+  1.0 does not say when it has answered: there, an edit stays until
+  `features` changes.)
+
+  With `mode={nil}`, every shape is shown, and none can be drawn or edited:
+
+      <.draw id="zones" map_id="map" features={@zones} />
 
   ## A toolbar
 
@@ -180,6 +245,103 @@ defmodule MaplibreX.Components.Draw do
   The guard keeps a mode the component does not have, sent by a crafted
   click, from reaching it: it raises on one when it renders.
 
+  ## Geofences, from start to end
+
+  The LiveView loads the geofences, the user draws, edits and deletes them,
+  and the LiveView stores each change and puts it back in `features`. A
+  button outside the map deletes one too:
+
+      <.control_group id="fence-tools" map_id="map" position="top-left">
+        <.control_button
+          :for={{mode, icon, tooltip} <- [
+            {"polygon", "⬠", "Draw a geofence"},
+            {"circle", "◯", "Draw a round geofence"},
+            {"select", "↖", "Move, reshape and delete geofences"}
+          ]}
+          id={"fence-\#{mode}"}
+          map_id="map"
+          icon={icon}
+          tooltip={tooltip}
+          active={@mode == mode}
+          phx-click="draw_mode"
+          phx-value-mode={mode}
+        />
+      </.control_group>
+
+      <.draw
+        id="geofences"
+        map_id="map"
+        mode={@mode}
+        modes={[:polygon, :circle, :select]}
+        features={@geofences}
+        events={["draw:created", "draw:updated", "draw:deleted"]}
+      />
+
+      <ul>
+        <li :for={fence <- @geofences}>
+          {fence["properties"]["name"] || fence["id"]}
+          <button phx-click="delete_fence" phx-value-id={fence["id"]}>Delete</button>
+        </li>
+      </ul>
+
+  ```elixir
+  alias MyApp.Geofences
+
+  @draw_modes ~w(polygon circle select)
+
+  def mount(_params, _session, socket) do
+    # Each geofence as a GeoJSON feature, under the id draw:created gave it.
+    {:ok, assign(socket, mode: nil, geofences: Geofences.list_features())}
+  end
+
+  def handle_event("draw_mode", %{"mode" => mode}, socket) when mode in @draw_modes do
+    {:noreply, assign(socket, :mode, if(socket.assigns.mode == mode, do: nil, else: mode))}
+  end
+
+  def handle_event("draw:created", %{"feature" => feature}, socket) do
+    Geofences.save!(feature)
+    {:noreply, update(socket, :geofences, &(&1 ++ [feature]))}
+  end
+
+  def handle_event("draw:updated", %{"feature" => feature}, socket) do
+    Geofences.save!(feature)
+    {:noreply, update(socket, :geofences, &put_feature(&1, feature))}
+  end
+
+  def handle_event("draw:deleted", %{"feature" => %{"id" => id}}, socket) do
+    {:noreply, delete_fence(socket, id)}
+  end
+
+  def handle_event("delete_fence", %{"id" => id}, socket) do
+    {:noreply, delete_fence(socket, id)}
+  end
+
+  defp delete_fence(socket, id) do
+    Geofences.delete!(id)
+    update(socket, :geofences, fn fences -> Enum.reject(fences, &(&1["id"] == id)) end)
+  end
+
+  defp put_feature(features, %{"id" => id} = feature) do
+    Enum.map(features, fn fence -> if fence["id"] == id, do: feature, else: fence end)
+  end
+  ```
+
+  The ids here are the UUIDs `draw:created` gives, which `phx-value-id`
+  sends back as they are; with integer ids, convert the `"id"` a button
+  sends. A geofence stored as a centre and a radius is given as one:
+
+  ```elixir
+  %{
+    "type" => "Feature",
+    "id" => fence.feature_id,
+    "geometry" => %{"type" => "Point", "coordinates" => [fence.lng, fence.lat]},
+    "properties" => %{"mode" => "circle", "radius" => fence.radius, "name" => fence.name}
+  }
+  ```
+
+  and its `draw:updated` gives its new centre and radius as
+  `feature["properties"]["center"]` and `feature["properties"]["radius"]`.
+
   ## On the map
 
   Terra Draw draws the shapes with GeoJSON sources and layers of its own,
@@ -200,7 +362,7 @@ defmodule MaplibreX.Components.Draw do
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.Events
+  alias MaplibreX.Components.{DrawFeatures, Events}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(draw:created draw:updated draw:deleted)
@@ -226,11 +388,17 @@ defmodule MaplibreX.Components.Draw do
     or `nil` (the default) for none, in which the shapes are shown and
     nothing can be drawn. A new value applies at once, to the drawing as it
     is. Anything else raises an `ArgumentError`
-  * `modes` - The modes to set up, as atoms or strings: a non-empty list of
-    `:polygon`, `:rectangle`, `:circle`, `:line`, `:point` and `:select`.
-    Defaults to all of them. A new list sets the drawing up again with the
-    shapes drawn so far; a shape of a mode no longer listed is hidden until
-    its mode is listed again. Anything else raises an `ArgumentError`
+  * `modes` - The modes the user can draw and edit in, as atoms or strings:
+    a non-empty list of `:polygon`, `:rectangle`, `:circle`, `:line`,
+    `:point` and `:select`. Defaults to all of them. A shape of another mode
+    is shown, and cannot be edited. A new list sets the drawing up again with
+    its shapes. Anything else raises an `ArgumentError`
+  * `features` - The shapes to show and edit, such as stored geofences: a
+    list of GeoJSON Features, each with an id of the LiveView's (see
+    Features in the module docs). Defaults to none. A change adds, replaces
+    and removes shapes to match, without an event; anything that is not a
+    Feature with an id and a geometry its mode draws raises an
+    `ArgumentError`
   * `events` - #{Events.doc(@events)}
 
   ## Events
@@ -249,10 +417,15 @@ defmodule MaplibreX.Components.Draw do
     default: [:polygon, :rectangle, :circle, :line, :point, :select],
     doc: "the modes to set up"
 
+  attr :features, :list,
+    default: [],
+    doc: "the shapes to show and edit: GeoJSON Features, each with an id of the LiveView's"
+
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def draw(assigns) do
     modes = modes!(assigns)
+    DrawFeatures.check!(assigns.features, assigns)
 
     config =
       %{id: assigns.id, mapId: assigns.map_id, mode: mode!(assigns, modes), modes: modes}
@@ -261,8 +434,16 @@ defmodule MaplibreX.Components.Draw do
 
     assigns = assign(assigns, :config, config)
 
+    # `data-features` is an expression of `@features` alone: LiveView sends it
+    # to the browser only when they change.
     ~H"""
-    <div id={@id} phx-hook="DrawHook" data-config={@config} style="display: none;" />
+    <div
+      id={@id}
+      phx-hook="DrawHook"
+      data-config={@config}
+      data-features={Jason.encode!(@features || [])}
+      style="display: none;"
+    />
     """
   end
 
