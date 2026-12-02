@@ -145,7 +145,8 @@ defmodule MaplibreX.MixProject do
           MaplibreX.Components.FillExtrusionLayer,
           MaplibreX.Components.BackgroundLayer,
           MaplibreX.Components.HillshadeLayer,
-          MaplibreX.Components.RasterLayer
+          MaplibreX.Components.RasterLayer,
+          MaplibreX.Components.Trail
         ],
         Sources: [
           MaplibreX.Components.VectorTileSource,
