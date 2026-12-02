@@ -391,9 +391,11 @@ and rendered again under the same id (behind `:if`, say). `deckgl_layer` too
 can come before or after its map, follows its assigns and comes back on a map
 rendered again under its id; several on one map draw in the order of the
 template. `draw` lets the user draw and edit shapes, which reach your
-LiveView as GeoJSON; its hook comes from `maplibrex/draw` (see step 3). It
-too can come before or after its map, and its shapes come back after a map
-style change and on a map rendered again under its id.
+LiveView as GeoJSON, and shows and lets the user edit the ones your LiveView
+gives it in `features`, such as stored geofences, under your own ids; its
+hook comes from `maplibrex/draw` (see step 3). It too can come before or
+after its map, and its shapes come back after a map style change and on a
+map rendered again under its id.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on
@@ -414,7 +416,7 @@ ordinary `handle_event/3` calls. The map, markers, layers and drawings push thes
 | `marker:clicked` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
 | `marker:drag_start` / `marker:dragging` / `marker:drag_end` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
 | `layer:feature_clicked` / `layer:feature_mouseenter` / `layer:feature_mouseleave` | `%{"layer_id" => id, "feature" => feature}` (no `feature` on `mouseleave`; `"features"` and `"lngLat"` instead of `"feature"` for `fill_extrusion_layer`) |
-| `draw:created` / `draw:updated` / `draw:deleted` | `%{"draw_id" => id, "feature" => feature}`: the shape drawn, edited or deleted, a circle with its `"center"` and `"radius"` in metres |
+| `draw:created` / `draw:updated` / `draw:deleted` | `%{"draw_id" => id, "feature" => feature}`: the shape drawn, edited or deleted, under the id `features` gave it (a UUID for a shape the user drew), a circle with its `"center"` and `"radius"` in metres |
 
 `map:moved` is debounced by 150 ms so continuous panning does not flood the
 socket.

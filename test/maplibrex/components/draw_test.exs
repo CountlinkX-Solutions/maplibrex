@@ -119,4 +119,146 @@ defmodule MaplibreX.Components.DrawTest do
       end
     end
   end
+
+  describe "draw/1 features" do
+    # `features` (#121): the shapes the LiveView gives the drawing to show
+    # and edit, rendered in `data-features`, apart from `data-config`, so that
+    # LiveView sends them again only when they change. Each is a GeoJSON
+    # Feature with an id of the LiveView's (an integer or a string) and a
+    # geometry its mode can draw; anything else raises when it renders.
+
+    @square [[[0, 0], [1, 0], [1, 1], [0, 0]]]
+
+    defp features(html) do
+      [_, attribute] = Regex.run(~r/data-features="([^"]*)"/, html)
+
+      attribute
+      |> String.replace("&quot;", "\"")
+      |> String.replace("&amp;", "&")
+      |> Jason.decode!()
+    end
+
+    defp fence(id, extra \\ %{}) do
+      Map.merge(
+        %{
+          "type" => "Feature",
+          "id" => id,
+          "geometry" => %{"type" => "Polygon", "coordinates" => @square},
+          "properties" => %{"mode" => "polygon"}
+        },
+        extra
+      )
+    end
+
+    defp raises(features, message) do
+      error = assert_raise ArgumentError, fn -> render_draw(base(%{features: features})) end
+      assert error.message =~ ~s(<.draw id="geofences">)
+      assert error.message =~ message
+      error
+    end
+
+    test "renders none by default, apart from the config" do
+      html = render_draw(base())
+      assert features(html) == []
+      refute config(html) |> Map.has_key?("features")
+    end
+
+    test "renders the features as given, the LiveView's ids with them" do
+      depot = %{
+        "type" => "Feature",
+        "id" => "depot",
+        "geometry" => %{"type" => "Point", "coordinates" => [-3.7038, 40.4168]},
+        "properties" => %{"mode" => "circle", "radius" => 500}
+      }
+
+      assert features(render_draw(base(%{features: [fence(42), depot]}))) == [fence(42), depot]
+    end
+
+    test "takes features with atom keys, as an application builds them, and without properties" do
+      feature = %{
+        type: "Feature",
+        id: 7,
+        geometry: %{type: "LineString", coordinates: [[0, 0], [1, 1]]}
+      }
+
+      assert features(render_draw(base(%{features: [feature]}))) == [
+               %{
+                 "type" => "Feature",
+                 "id" => 7,
+                 "geometry" => %{"type" => "LineString", "coordinates" => [[0, 0], [1, 1]]}
+               }
+             ]
+    end
+
+    test "takes a feature of a mode that is not in modes: it is shown, not edited" do
+      html =
+        render_draw(
+          base(%{
+            modes: [:polygon, :select],
+            features: [fence(1, %{"properties" => %{"mode" => "rectangle"}})]
+          })
+        )
+
+      assert [%{"id" => 1}] = features(html)
+    end
+
+    test "raises for features that is not a list" do
+      raises(
+        %{"type" => "FeatureCollection", "features" => []},
+        "features must be a list of GeoJSON Features"
+      )
+    end
+
+    test "raises for an item that is not a Feature" do
+      raises([%{"type" => "Polygon", "coordinates" => @square}], "a GeoJSON Feature")
+    end
+
+    test "raises for a feature without an id, naming what to give" do
+      raises([Map.delete(fence(nil), "id")], "has no id")
+      raises([fence(nil)], "has no id")
+    end
+
+    test "raises for an id that is neither an integer nor a non-empty string" do
+      raises([fence(1.5)], "an integer or a non-empty string, got: 1.5")
+      raises([fence("")], ~s(got: ""))
+    end
+
+    test "raises for an id given twice, as an integer and as a string too" do
+      raises([fence(42), fence(42)], "the id 42 more than once")
+      raises([fence(42), fence("42")], ~s(the id "42" more than once))
+    end
+
+    test "raises for a geometry it cannot draw" do
+      raises(
+        [fence(1, %{"geometry" => %{"type" => "MultiPolygon", "coordinates" => [@square]}})],
+        "a Polygon, a LineString or a Point"
+      )
+
+      raises([fence(1, %{"geometry" => nil})], "a Polygon, a LineString or a Point")
+
+      raises(
+        [fence(1, %{"geometry" => %{"type" => "Polygon", "coordinates" => @square ++ @square}})],
+        "one ring, without holes"
+      )
+    end
+
+    test "raises for a mode it does not have, or one that cannot draw the geometry" do
+      raises([fence(1, %{"properties" => %{"mode" => "freehand"}})], ~s(mode "freehand"))
+
+      raises(
+        [fence(1, %{"properties" => %{"mode" => "line"}})],
+        ~s(a Polygon, which mode "line" cannot draw)
+      )
+    end
+
+    test "raises for a circle given as a Point without a radius in metres" do
+      point = %{"type" => "Point", "coordinates" => [0, 0]}
+      raises([fence(1, %{"geometry" => point, "properties" => %{"mode" => "circle"}})], "radius")
+
+      raises(
+        [fence(1, %{"geometry" => point, "properties" => %{"mode" => "circle", "radius" => -5}})],
+        "radius"
+      )
+    end
+  end
 end
