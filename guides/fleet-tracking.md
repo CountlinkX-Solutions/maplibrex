@@ -1,0 +1,536 @@
+# Tracking a fleet
+
+A live fleet map shows where each vehicle is as its reports come in. This
+guide builds one with MaplibreX: a position goes from the vehicle to the
+server, through `Phoenix.PubSub` to each LiveView that shows the map, and
+from there to the map in the browser.
+
+It starts with the choice every fleet map makes first, markers or a layer,
+and gives a complete LiveView for each. Then it takes the parts one by one:
+how positions travel, moving between reports, following a vehicle, trails,
+icons, geofences, and what to use at each size of fleet. The numbers it
+gives were measured; the last sections say how, and what the library does
+not do.
+
+## Markers or a layer
+
+A `<.marker>` for each vehicle is an HTML element on the map. It can hold
+any HEEx: an image, an inline SVG, elements animated with CSS, which
+LiveView patches where they are (see "Content" in
+`MaplibreX.Components.Marker`). A click on it pushes `marker:clicked`, the
+map can keep it at its centre (`follow`), and a `<.trail>` can draw where it
+has been. Each marker with content is a few elements on the page, which
+suits tens of vehicles, or a few hundred.
+
+A `<.geojson_layer>` draws every vehicle as a feature of one GeoJSON
+source, on the map's canvas: a circle, or an icon from `<.image>` in a
+symbol layer, turned to its heading and chosen by its state with
+expressions. It suits hundreds or thousands of vehicles. It can take only
+the vehicles that changed from the server (`layer:update_data`), and one
+`<.trail>` keeps a trail for each of its points. Its points have no HTML
+content, and the map cannot follow one: `follow` takes the id of a marker.
+
+| | Markers | A layer |
+| --- | --- | --- |
+| Vehicles | tens, a few hundred | hundreds, thousands |
+| Drawn as | HTML: any HEEx, CSS animations | circles or icons, drawn by the map |
+| Moving between reports | `transition` | `transition`, on up to about a thousand points |
+| New positions | a new `lng_lat` for each marker | new `data`, or only the changed features with `layer:update_data` |
+| Following a vehicle | `follow` on the map | no |
+| Trails | `<.trail marker="...">`, one per marker | `<.trail layer="...">`, one for the layer |
+| Clicks | `marker:clicked` | `layer:feature_clicked` |
+
+## From the report to the page
+
+How reports reach the server, from an HTTP endpoint the vehicles call or
+from a message queue, is the application's. Wherever they arrive, give
+them to one process that keeps the last position of each vehicle and
+broadcasts the ones that moved once per interval, as one message:
+
+```elixir
+defmodule MyApp.Fleet do
+  @moduledoc "The last position of each vehicle, broadcast once per interval."
+  use GenServer
+
+  @topic "fleet"
+  @interval 5_000
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+
+  @doc """
+  Takes a report: a map with `id`, `name`, `lng_lat` (`[longitude, latitude]`),
+  `heading` (whole degrees, clockwise from north) and `alert`.
+  """
+  def report(vehicle), do: GenServer.cast(__MODULE__, {:report, vehicle})
+
+  @doc "The last position of every vehicle."
+  def vehicles, do: for({_id, vehicle} <- :ets.tab2list(__MODULE__), do: vehicle)
+
+  @doc "Subscribes the caller to `{:vehicles_moved, vehicles}`, at most once per interval."
+  def subscribe, do: Phoenix.PubSub.subscribe(MyApp.PubSub, @topic)
+
+  @impl true
+  def init(_opts) do
+    :ets.new(__MODULE__, [:named_table, :protected, read_concurrency: true])
+    :timer.send_interval(@interval, :broadcast)
+    {:ok, %{}}
+  end
+
+  @impl true
+  def handle_cast({:report, vehicle}, moved) do
+    :ets.insert(__MODULE__, {vehicle.id, vehicle})
+    {:noreply, Map.put(moved, vehicle.id, vehicle)}
+  end
+
+  @impl true
+  def handle_info(:broadcast, moved) do
+    if moved != %{} do
+      Phoenix.PubSub.broadcast(MyApp.PubSub, @topic, {:vehicles_moved, Map.values(moved)})
+    end
+
+    {:noreply, %{}}
+  end
+end
+```
+
+Start it in `lib/my_app/application.ex`, after the PubSub:
+
+```elixir
+children = [
+  # ...
+  {Phoenix.PubSub, name: MyApp.PubSub},
+  MyApp.Fleet,
+  # ...
+  MyAppWeb.Endpoint
+]
+```
+
+Three things in it matter for the map:
+
+* It sends one message per interval, not one per report. Each LiveView
+  then renders or pushes once per interval, however many reports came in,
+  and a burst of reports is one update of the page. A vehicle that reports
+  every second goes out once per interval, at its last position: the
+  browser does not need every GPS fix.
+* The positions are kept outside the LiveViews, in an ETS table here; a
+  database or another process does as well. A LiveView reads them when it
+  mounts, and again on a reconnect, when `mount/3` runs again. It
+  subscribes before it reads, so that no broadcast falls in between.
+* The interval is the time the map has to move each vehicle to its next
+  position. Give `transition` the same value (see
+  [Moving between reports](#moving-between-reports)).
+
+## A fleet of markers
+
+Each vehicle is a marker drawn as an image, turned to its heading, moving
+between reports, with a trail of the last five minutes. A click on a
+vehicle makes the map follow it:
+
+```elixir
+defmodule MyAppWeb.FleetLive do
+  use MyAppWeb, :live_view
+  import MaplibreX.Components
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket), do: MyApp.Fleet.subscribe()
+    vehicles = Map.new(MyApp.Fleet.vehicles(), &{&1.id, &1})
+    {:ok, assign(socket, vehicles: vehicles, followed: nil)}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <button :if={@followed} phx-click="stop_following">Stop following</button>
+
+    <.map
+      id="fleet-map"
+      center={[-3.70, 40.42]}
+      zoom={12}
+      class="h-[80vh] w-full"
+      follow={@followed}
+      events={["map:follow_ended"]}
+    >
+      <.marker
+        :for={{id, vehicle} <- @vehicles}
+        id={"vehicle-#{id}"}
+        map_id="fleet-map"
+        lng_lat={vehicle.lng_lat}
+        rotation={vehicle.heading}
+        transition={5_000}
+        transition_max_distance={2_000}
+        events={["marker:clicked"]}
+      >
+        <img
+          src="/images/truck.svg"
+          alt={vehicle.name}
+          width="32"
+          height="32"
+          class={vehicle.alert && "vehicle-alert"}
+        />
+      </.marker>
+      <.trail
+        :for={{id, _vehicle} <- @vehicles}
+        id={"trail-#{id}"}
+        map_id="fleet-map"
+        marker={"vehicle-#{id}"}
+        max_age={300}
+        max_distance={2_000}
+        paint={%{"line-color" => "#2563eb", "line-width" => 2}}
+      />
+    </.map>
+    """
+  end
+
+  @impl true
+  def handle_info({:vehicles_moved, moved}, socket) do
+    vehicles = Enum.reduce(moved, socket.assigns.vehicles, &Map.put(&2, &1.id, &1))
+    {:noreply, assign(socket, :vehicles, vehicles)}
+  end
+
+  @impl true
+  def handle_event("marker:clicked", %{"markerId" => marker_id}, socket) do
+    {:noreply, assign(socket, :followed, marker_id)}
+  end
+
+  def handle_event("map:follow_ended", _params, socket) do
+    {:noreply, assign(socket, :followed, nil)}
+  end
+
+  def handle_event("stop_following", _params, socket) do
+    {:noreply, assign(socket, :followed, nil)}
+  end
+end
+```
+
+* `transition={5_000}` is the interval of `MyApp.Fleet`: each marker
+  reaches a position as the next one arrives, so it keeps moving, one
+  report behind its vehicle.
+* `transition_max_distance={2_000}` makes a vehicle that reappears more
+  than 2 km away, after a tunnel or a lost signal, jump there instead of
+  crossing the map.
+* `rotation` turns the marker, its content included, to the heading, the
+  short way and over the same time as the move. It takes whole degrees.
+* The trail keeps the last five minutes of each vehicle's path
+  (`max_age={300}`), and `max_distance`, the same as
+  `transition_max_distance`, breaks it where the marker jumps.
+* `.vehicle-alert` is a class of your stylesheet. The docs of
+  `MaplibreX.Components.Marker` have a pulsing ring made with CSS only
+  ("A pulsing marker, with CSS only").
+
+## A fleet in a layer
+
+The same fleet drawn by the map, as icons in a symbol layer. The LiveView
+assigns the full state once, at mount, and after that pushes only the
+vehicles that moved:
+
+```elixir
+defmodule MyAppWeb.FleetLayerLive do
+  use MyAppWeb, :live_view
+  import MaplibreX.Components
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket), do: MyApp.Fleet.subscribe()
+    {:ok, assign(socket, :fleet, feature_collection(MyApp.Fleet.vehicles()))}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <.map id="fleet-map" center={[-3.70, 40.42]} zoom={11} class="h-[80vh] w-full">
+      <.image id="truck" map_id="fleet-map" url="/images/truck.png" pixel_ratio={2} />
+      <.image id="alert" map_id="fleet-map" animation={:pulse} color="#ef4444" size={72} pixel_ratio={2} />
+      <.geojson_layer
+        id="fleet"
+        map_id="fleet-map"
+        type="symbol"
+        data={@fleet}
+        promote_id="vehicle_id"
+        transition={5_000}
+        transition_heading="heading"
+        transition_max_distance={2_000}
+        layout={%{
+          "icon-image" => ["case", ["get", "alert"], "alert", "truck"],
+          "icon-rotate" => ["get", "heading"],
+          "icon-rotation-alignment" => "map",
+          "icon-allow-overlap" => true
+        }}
+      />
+      <.trail
+        id="fleet-trail"
+        map_id="fleet-map"
+        layer="fleet"
+        before_id="fleet"
+        max_points={20}
+        max_distance={2_000}
+        paint={%{"line-color" => "#2563eb", "line-width" => 2}}
+      />
+    </.map>
+    """
+  end
+
+  @impl true
+  def handle_info({:vehicles_moved, moved}, socket) do
+    {:noreply,
+     push_event(socket, "layer:update_data", %{
+       layer_id: "fleet",
+       update: Enum.map(moved, &feature/1)
+     })}
+  end
+
+  defp feature_collection(vehicles) do
+    %{type: "FeatureCollection", features: Enum.map(vehicles, &feature/1)}
+  end
+
+  defp feature(vehicle) do
+    %{
+      type: "Feature",
+      geometry: %{type: "Point", coordinates: vehicle.lng_lat},
+      properties: %{vehicle_id: vehicle.id, heading: vehicle.heading, alert: vehicle.alert}
+    }
+  end
+end
+```
+
+* `promote_id="vehicle_id"` gives each feature its id. The push, the
+  movement and the trails all find a vehicle by it. While one feature of
+  the data has no id of its own, the layer refuses pushes, every point
+  jumps, and that feature has no trail.
+* Each feature in `update` replaces the feature of its id, or is added
+  when there is none, so a vehicle that reports for the first time appears.
+  A vehicle taken off the map goes with `remove`, which takes ids:
+  `push_event(socket, "layer:update_data", %{layer_id: "fleet", remove: [id]})`.
+* `@fleet` is assigned once and never changes, so LiveView never sends it
+  again. Assigning it again would send all of it, and replace what the
+  pushes did since. On a reconnect, `mount/3` reads the positions of that
+  moment from `MyApp.Fleet`, and they replace what the pushes built.
+* `transition_heading="heading"` turns the heading property with the move,
+  so that the icon, which `"icon-rotate"` turns by it, turns the short way.
+  `alert` changes at once, and the icon with it.
+* `<.trail layer="fleet">` keeps a trail for each point, under the icons
+  (`before_id="fleet"`). `max_points={20}` keeps each trail short, which
+  costs MapLibre less on every frame of a move.
+
+## How positions travel
+
+A marker gets a new position through a render: a new `lng_lat`. A layer
+gets new positions in one of three ways:
+
+1. **New `data`, features without ids.** LiveView sends all of `data` over
+   the socket, and the layer gives all of it to MapLibre, which indexes it
+   again in its worker. This is how 0.5.0 worked.
+2. **New `data`, every feature with an id** (its `"id"`, or the
+   `promote_id` property). LiveView still sends all of `data`, but the
+   layer works out in the browser which features came, went, moved or
+   changed, and gives MapLibre only those. This saves the map's work, not
+   the socket's. A change to more than half of the features goes whole.
+   The code is the simplest: assign the collection again for each batch.
+
+   ```elixir
+   def handle_info({:vehicles_moved, _moved}, socket) do
+     {:noreply, assign(socket, :fleet, feature_collection(MyApp.Fleet.vehicles()))}
+   end
+   ```
+
+3. **A `layer:update_data` push**, as in the layer LiveView above. Only the
+   changed features go over the socket, and only they go to MapLibre.
+
+For a layer, use the second way or the third, not both: new `data`
+replaces everything, the pushes included. See "Updating part of the data" in
+`MaplibreX.Components.GeoJSONLayer` for the rules of each.
+
+The same change, 10 points moved, sent as new `data` (the second way) and
+as a push. The bytes are the websocket frames the browser received, in
+five samples; the time runs from the frame's arrival in the page to the
+source loaded again, as a median of five:
+
+| Points in the layer | Changed | `data` patch | Push | `data` patch time | Push time |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | 10 | 251,797 to 251,836 bytes | 1,390 to 1,439 bytes | 16.9 ms | 11.4 ms |
+| 10,000 | 10 | 2,586,667 to 2,586,706 bytes | 1,390 to 1,439 bytes | 159.4 ms | 107.3 ms |
+
+The times vary on that machine from one minute to the next: the same
+10,000-point `data` patch measured 122.7 ms a few minutes earlier, in the
+same run, on the same page. The bytes hardly vary: with the push, what
+goes over the socket grows with the vehicles that moved, not with the
+fleet. See [What was measured, and how](#what-was-measured-and-how).
+
+## Moving between reports
+
+`transition` on a `<.marker>`, or on a `<.geojson_layer>` for its Point
+features with ids, moves a vehicle to its new position over that many
+milliseconds instead of jumping there. The rules are in "Moving over a
+time" in `MaplibreX.Components.Marker` and "Moving points over a time" in
+`MaplibreX.Components.GeoJSONLayer`. For a fleet:
+
+* Make `transition` the interval at which a vehicle's positions reach the
+  page, here the interval of `MyApp.Fleet`. Each vehicle then reaches a
+  position as the next one arrives. A position that arrives early starts a
+  new move from where the vehicle is drawn, without a jump; one that arrives
+  late leaves the vehicle waiting at the last one.
+* The path between two positions is a straight line on the map, at a
+  steady speed. A vehicle that turns a corner between two reports cuts it.
+* Give `transition_max_distance` a distance no vehicle covers in one
+  interval: a longer move is a jump.
+* Visitors who ask their system for less motion
+  (`prefers-reduced-motion: reduce`) see the vehicles jump.
+* A hidden tab draws no frames. Shown again, it draws each vehicle where
+  the time elapsed puts it.
+* The points of a clustered layer (`cluster`) jump. MapLibre clusters the
+  whole collection again for each change.
+
+For a layer, the number of points sets how often they can advance:
+MapLibre indexes the whole source again in its worker for each change, and
+takes the next change only after that. With every point of a circle layer
+in view, each moving about 1 km over 2 s:
+
+| Points in the layer | Moving | Source updates a second | Page frames a second |
+| --- | --- | --- | --- |
+| 100 | 100 | 45 to 61 | 44 to 60 |
+| 1,000 | 1,000 | 31 to 60 | 37 to 59 |
+| 10,000 | 10,000 | 6.5 to 11.5 | 32 to 56 |
+| 10,000 | 1,000 | 9 to 14 | 36 to 60 |
+
+At 10,000 points the vehicles move in visible steps, however many of them
+move, and with all of them moving each step held the page up for 25 to 50
+ms. Use `transition` on layers of up to about a thousand points. A larger
+layer still ends its moves on time, in steps. The indexing runs in
+MapLibre's worker, on the CPU, so a GPU would make the drawing cheaper but
+not the indexing; no GPU was measured.
+
+## Following a vehicle
+
+`follow` on `<.map>`, the id of a marker, keeps that marker at the centre
+as it moves. With `transition` on the marker, the camera moves with it on
+every frame, so the map travels with the vehicle instead of jumping from
+one report to the next. The marker LiveView above follows the vehicle the
+user clicks.
+
+* The user zooming, rotating or tilting the map keeps following. Dragging
+  the map, panning it with the arrow keys, a box zoom or the geolocate
+  control ends it, and so does a new `center` or `bounds`, or a camera
+  command with a centre or bounds. The map then pushes
+  `map:follow_ended`, with `"reason"` `"user"` or `"command"`.
+* Once following has ended, the map follows again only when `follow`
+  changes. That is why the LiveView sets `@followed` to `nil` on
+  `map:follow_ended`: the next click sets the marker's id again, and the
+  map follows it.
+* The camera keeps its bearing: the map does not turn with the vehicle's
+  heading.
+* Only a marker can be followed. A vehicle drawn by a layer cannot.
+
+See "Following a marker" in `MaplibreX.Components.Map` for the rest.
+
+## Trails
+
+`<.trail>` draws where a vehicle has just been, as a line behind it: with
+`marker`, the path of one marker; with `layer`, a line for each point of a
+`<.geojson_layer>` that has an id. The trail is kept in the browser, from
+where the map draws the vehicle: the LiveView sends the new positions only,
+as it does without a trail, and never the history.
+
+* With `transition`, the line grows under the vehicle on every frame. A
+  straight move is one segment, so `max_points` counts the places where a
+  vehicle turned, stopped or jumped, not frames.
+* `max_age`, in seconds, shows only the last part of the path. Without it,
+  a trail keeps `max_points` positions, 100 unless given, so its memory
+  stays bounded however long the page is open.
+* `max_distance` breaks the line at a longer step. Give it the value of
+  `transition_max_distance`, so that the line breaks where the vehicle
+  jumps.
+* The trail starts empty when the page loads, and again when the LiveView
+  mounts again after a reconnect.
+
+For a layer, each frame of a move gives the trail's source only the lines
+that changed, or all of them when more than half did. With 300 points of a
+layer moving at once, each with a short trail, the trails' source was
+written 60 times in about one second, with the page at 62 frames in that
+second.
+Longer trails cost MapLibre more for each of those writes: keep
+`max_points` low for a large fleet. No larger fleet with trails was
+measured.
+
+See `MaplibreX.Components.Trail` for every attribute, and for a trail that
+fades towards its tail.
+
+## Icons, state and alerts
+
+* For a layer, `<.image>` gives symbol layers your icons, by vehicle type
+  or state, and `animation={:pulse}` a pulsing dot for alerts. The example
+  of `MaplibreX.Components.Image` draws a fleet with one icon per vehicle
+  type, turned to the heading, and the pulse under vehicles with an alert.
+  While a layer draws the pulse, the map repaints on every frame.
+* For markers, the content is HEEx: give it the classes of its state, and
+  animate them with CSS (see "Content" in `MaplibreX.Components.Marker`).
+
+## Geofences
+
+`<.draw>` lets the user draw and edit geofences on the map, and shows the
+ones the LiveView gives it. "Geofences, from start to end" in
+`MaplibreX.Components.Draw` stores them and puts them back.
+
+Test the positions against the geofences on the server, as the reports
+arrive, in `MyApp.Fleet` or next to it, not in the browser: the browser has
+only the positions sent to the page, only while a page is open, and every
+open page would test them again. A round geofence from `<.draw>` is a
+centre and a radius in metres, so its test is a distance. A polygon needs
+a point-in-polygon test, from a geometry library, or from PostGIS
+(`ST_Contains`) when the geofences are in PostgreSQL. An alert raised there
+reaches the map as the vehicle's `alert`, with its next position.
+
+## At each size of fleet
+
+* **Tens of vehicles, up to a few hundred.** Markers, with content, a
+  `transition` equal to the interval, `follow`, and a trail per marker.
+* **Hundreds, up to about a thousand.** A symbol layer with ids, icons from
+  `<.image>`, `transition`, and one `<.trail layer="...">` with a low
+  `max_points`. New `data` works, but sends the whole fleet for each
+  batch: 251,797 to 251,836 bytes for 1,000 points in the measure above,
+  where a push of the 10 that moved was 1,390 to 1,439 bytes.
+* **Thousands.** A layer fed with pushes. `transition` moves the points in
+  visible steps there: leave it off, or accept the steps. The points of a
+  clustered layer jump. Trails at this size were not measured.
+
+Whatever the size, send positions once per interval, and keep the interval
+and `transition` the same.
+
+## What was measured, and how
+
+The numbers in this guide were taken while MaplibreX 0.6.0 was developed,
+on one machine (WSL2, 16 GB of RAM, under memory pressure), in headless
+Chromium 159 with WebGL from SwiftShader, a software renderer, and
+maplibre-gl 6.20.0:
+
+* the bytes and times of a `data` patch and a push: the demo application
+  (Phoenix LiveView 1.2.15) and a LiveView made for the measure, on a map of
+  1000 by 700 pixels with every point in view;
+* the source updates a second: a page that mounts the layer's hook on a
+  real map, without Phoenix, on a map of 1280 by 800 pixels, three runs for
+  each case, the ranges covering all three. One run came before the last
+  change to how the layer works out its frames, and one ran while the demo
+  application's server was running, which made it slower;
+* the trails: the demo application, 300 points moving at once.
+
+Not measured: a GPU, other browsers, phones, a page over a real network,
+many pages open at once, many markers moving at once, and trails on more
+than 300 points.
+
+## What the library does not do
+
+* **Map matching.** Between two positions a vehicle moves in a straight
+  line. Following the roads is the server's work: match the positions to
+  the road network there, and send the matched positions.
+* **Storage and history.** MaplibreX keeps no positions on the server.
+  Where they are kept, and for how long, is the application's.
+* **Trails from the past.** A trail starts empty on a page load and on a
+  reconnect, and the server sends no history for it. To show where a
+  vehicle was before the page opened, draw its stored positions yourself,
+  as a line in a `<.geojson_layer type="line">`.
+* **Batching.** The library applies each position it is given. How often
+  positions go to the page is the server's choice, as in `MyApp.Fleet`
+  above.
+* **Following a point of a layer, or turning the map with the heading.**
+  `follow` takes a marker, and keeps the map's bearing.
+* **Geofence tests and routing.** `<.draw>` edits the shapes; testing
+  positions against them, and routes, are the server's work.

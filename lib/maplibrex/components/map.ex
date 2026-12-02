@@ -394,6 +394,9 @@ defmodule MaplibreX.Components.Map do
   kept: it runs first, and is the map's again when following stops. A
   camera move your own JavaScript makes keeps the marker at the centre too:
   render `follow={nil}` to move the map elsewhere.
+
+  The [Tracking a fleet](fleet-tracking.md) guide has a complete LiveView
+  that follows the vehicle the user clicks.
   """
 
   use Phoenix.Component

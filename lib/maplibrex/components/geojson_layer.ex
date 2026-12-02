@@ -226,6 +226,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   Assigning `@fleet` again for each report would send all of it again, and
   undo what the pushes did since.
 
+  The [Tracking a fleet](fleet-tracking.md) guide has a complete LiveView
+  fed this way, and the bytes and times measured for a push and for new
+  `data`.
+
   ## Moving points over a time
 
   A layer given `transition` moves each Point feature that has an id of its
