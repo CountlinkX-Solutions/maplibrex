@@ -32,7 +32,7 @@ end
 - **Declarative** — components and assigns, not imperative JS glue.
 - **Reactive** — the map follows your assigns; the events you ask for flow back
   into `handle_event/3`.
-- **Small** — the published bundle is about 112 KB (34 KB gzipped). MapLibre GL is a
+- **Small** — the published bundle is about 120 KB (37 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
 - **Complete** — 35 components covering layers, sources, your own icons for
   symbol layers, controls, drawing and editing shapes, 3D terrain and sky,
