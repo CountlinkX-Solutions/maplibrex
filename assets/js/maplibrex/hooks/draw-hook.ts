@@ -63,14 +63,14 @@
  *
  * Events. A shape the user finishes is pushed as `draw:created`; an edit in
  * the select mode, once it ends (the drag of a shape or a vertex is
- * released, a vertex is deleted), as `draw:updated`, with the shape as it is
- * then; a shape the user deletes, as `draw:deleted`, with the shape as it was
- * last pushed. Each payload is `{draw_id, feature}`. A vertex inserted at the
- * midpoint of an edge pushes nothing: the shape is the same, and the next
- * edit pushes it with the new vertex. Shapes Terra Draw is given or takes
- * away through its API (when it starts again, and for `features`) push
- * nothing. As for every component, only the events in `events` are pushed
- * (core/push.ts).
+ * released, a vertex is deleted, or added at the midpoint of an edge), as
+ * `draw:updated`, with the shape as it is then; a shape the user deletes, as
+ * `draw:deleted`, with the shape as it was last pushed. Each payload is
+ * `{draw_id, feature}`. The drag of a midpoint adds a vertex and moves it,
+ * and pushes once, as it ends (`pushInserted`). Shapes Terra Draw is given
+ * or takes away through its API (when it starts again, and for `features`)
+ * push nothing. As for every component, only the events in `events` are
+ * pushed (core/push.ts).
  *
  * The cursor. Terra Draw sets a cursor over the map's canvas as its modes
  * change and the pointer moves over shapes. It goes through the canvas's
@@ -118,12 +118,17 @@ const FEATURES_ATTRIBUTE = 'data-features';
 /** The edits that end with Terra Draw's `finish` event and change a shape; see the module comment. */
 const EDITS = new Set(['dragFeature', 'dragCoordinate', 'dragCoordinateResize', 'deleteCoordinate', 'edit']);
 
+/** Terra Draw's `finish` action for a vertex added at the midpoint of an edge: see `Drawing.pushInserted`. */
+const INSERT_MIDPOINT = 'insertMidpoint';
+
 /** One Terra Draw running on a map, from its start to its stop. */
 interface Session {
   map: MapLibreMap;
   draw?: TerraDraw;
   /** `start()` and the shapes and mode it was given are done. */
   started: boolean;
+  /** The shapes a vertex was added to at the midpoint of an edge, not pushed yet: see `Drawing.pushInserted`. */
+  inserted: Set<FeatureId>;
 }
 
 class Drawing {
@@ -420,7 +425,7 @@ class Drawing {
   private start(map: MapLibreMap): void {
     const { terraDraw, adapter } = this.modules!;
     const config = this.config;
-    const session: Session = { map, started: false };
+    const session: Session = { map, started: false, inserted: new Set() };
     this.session = session;
     let registered = false;
 
@@ -429,6 +434,12 @@ class Drawing {
       mapAdapter.setCursor = (cursor) => {
         if (cursor === 'unset') releaseCursor(session);
         else claimCursor(map.getCanvas(), session, cursor);
+      };
+      // Terra Draw gives the map's dragging back as a click or a drag ends.
+      const setDraggability = mapAdapter.setDraggability.bind(mapAdapter);
+      mapAdapter.setDraggability = (enabled) => {
+        setDraggability(enabled);
+        if (enabled) this.pushInserted(session);
       };
 
       const draw = new terraDraw.TerraDraw({
@@ -475,6 +486,7 @@ class Drawing {
     const { mode, modes } = this.config;
     // Terra Draw gives up a drag when its mode changes: no edit is in progress then.
     this.editing.clear();
+    session.inserted.clear();
     try {
       session.draw?.setMode(mode && modes.includes(mode) ? mode : STATIC_MODE);
     } catch (error) {
@@ -505,10 +517,47 @@ class Drawing {
   /** Terra Draw's `finish`: the user finished drawing the shape `id`, or an edit of it. */
   private finished(session: Session, id: FeatureId, action: string): void {
     if (session !== this.session) return;
+    if (action === INSERT_MIDPOINT) {
+      // Still being edited, until it is pushed.
+      session.inserted.add(id);
+      return;
+    }
     this.editing.delete(id);
     const created = action === 'draw';
     if (!created && !EDITS.has(action)) return;
 
+    // The shape pushed has the vertex added as the drag of a midpoint started.
+    session.inserted.delete(id);
+    this.pushShape(session, id, created);
+  }
+
+  /**
+   * Push the shapes a vertex was added to at the midpoint of an edge, as
+   * the gesture that added it ends, which Terra Draw's adapter says by giving
+   * the map's dragging back. A click on the midpoint adds the vertex, and
+   * the shape is pushed then. A drag of the midpoint (draw/modes.ts) adds it
+   * as the drag starts and moves it until the drag ends, whose own `finish`,
+   * before the map's dragging comes back, pushes the shape with the vertex
+   * where it was let go: one push for one gesture. Terra Draw's `finish`
+   * says `insertMidpoint` alike for both, so only the end of the gesture
+   * tells them apart.
+   */
+  private pushInserted(session: Session): void {
+    if (session !== this.session || session.inserted.size === 0) return;
+    const ids = [...session.inserted];
+    session.inserted.clear();
+    for (const id of ids) {
+      this.editing.delete(id);
+      this.pushShape(session, id, false);
+    }
+  }
+
+  /**
+   * Hold the shape `id` as Terra Draw has it now, and push it as
+   * `draw:created`, for a shape the user finished drawing, or as
+   * `draw:updated`.
+   */
+  private pushShape(session: Session, id: FeatureId, created: boolean): void {
     const feature = session.draw?.getSnapshotFeature(id);
     if (!feature) return;
     const shape = shapeOf(feature);

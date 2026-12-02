@@ -98,8 +98,9 @@ defmodule MaplibreX.Components.Draw do
 
   * `draw:created` - The user finished drawing a shape
   * `draw:updated` - The user edited a shape in the select mode, once the
-    edit ends: a drag released, a corner deleted. A drag pushes once, at
-    its end, not as the pointer moves
+    edit ends: a drag released, a corner deleted or added. A drag pushes
+    once, at its end, not as the pointer moves; so does the drag of the
+    midpoint of an edge, which adds a corner and moves it
   * `draw:deleted` - The user deleted a shape
 
   Each payload is `%{"draw_id" => id, "feature" => feature}`: the component's

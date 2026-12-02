@@ -30,6 +30,7 @@ const fake = vi.hoisted(() => {
       FakeAdapter.instances.push(this);
     }
     setCursor(_cursor: string): void {}
+    setDraggability(_enabled: boolean): void {}
   }
 
   /** A Terra Draw mode class: its instances are named `kind`, or the `modeName` they are given. */
@@ -174,6 +175,24 @@ const fake = vi.hoisted(() => {
       this.store.get(id as string).geometry = structuredClone(geometry);
       this.emit('change', [id], 'update', { target: 'geometry' });
       this.emit('finish', id, { action, mode: 'select' });
+    }
+
+    /**
+     * The user adds a vertex at the midpoint of an edge of the feature `id`,
+     * which leaves it with `geometry`: with a click, at the end of which the
+     * adapter gives the map's dragging back; or, `dragging`, as a drag of the
+     * midpoint starts, after which Terra Draw holds the map still for the
+     * drag of the new vertex, until `endDrag`.
+     */
+    insertMidpoint(id: unknown, geometry: unknown, { dragging = false } = {}): void {
+      this.finishEdit(id, geometry, 'insertMidpoint');
+      this.adapter.setDraggability(!dragging);
+    }
+
+    /** The user lets go of the vertex of the feature `id` being dragged, which leaves it with `geometry`. */
+    endDrag(id: unknown, geometry: unknown): void {
+      this.finishEdit(id, geometry, 'dragCoordinate');
+      this.adapter.setDraggability(true);
     }
 
     /** The feature `id` is deleted: by the user, or through the API with `{ origin: 'api' }`. */
@@ -483,14 +502,45 @@ describe('<.draw> events (#121)', () => {
     }
   );
 
-  it('pushes nothing for a vertex inserted at a midpoint: the shape is the same', async () => {
-    registerMap();
-    const mounted = await mountDraw({ mode: 'select' });
-    terraDraw().finishDrawing(drawnPolygon());
+  describe('a vertex added at the midpoint of an edge (#156)', () => {
+    /** `drawnPolygon()` with a vertex added at the midpoint of its first edge. */
+    const added = { type: 'Polygon', coordinates: [[[-3.71, 40.41], [-3.7, 40.41], [-3.69, 40.41], [-3.69, 40.39], [-3.71, 40.41]]] };
+    /** That polygon, its new vertex dragged away. */
+    const dragged = { type: 'Polygon', coordinates: [[[-3.71, 40.41], [-3.7, 40.43], [-3.69, 40.41], [-3.69, 40.39], [-3.71, 40.41]]] };
 
-    terraDraw().finishEdit(drawnPolygon().id, drawnPolygon().geometry, 'insertMidpoint');
+    it('with a click pushes draw:updated with the shape as it is then', async () => {
+      registerMap();
+      const mounted = await mountDraw({ mode: 'select' });
+      terraDraw().finishDrawing(drawnPolygon());
 
-    expect(pushes(mounted).map(([event]) => event)).toEqual(['draw:created']);
+      terraDraw().insertMidpoint(drawnPolygon().id, added);
+
+      expect(pushes(mounted).slice(1)).toEqual([['draw:updated', { draw_id: 'geo', feature: polygonShape(undefined, added) }]]);
+    });
+
+    it('by a drag pushes draw:updated once, when the drag ends, with the vertex where it was let go', async () => {
+      registerMap();
+      const mounted = await mountDraw({ mode: 'select' });
+      terraDraw().finishDrawing(drawnPolygon());
+
+      terraDraw().insertMidpoint(drawnPolygon().id, added, { dragging: true });
+      terraDraw().drag(drawnPolygon().id, dragged);
+      expect(pushes(mounted)).toHaveLength(1);
+      terraDraw().endDrag(drawnPolygon().id, dragged);
+
+      expect(pushes(mounted).slice(1)).toEqual([['draw:updated', { draw_id: 'geo', feature: polygonShape(undefined, dragged) }]]);
+    });
+
+    it('is held: Terra Draw set up again has it', async () => {
+      registerMap();
+      const mounted = await mountDraw({ mode: 'select' });
+      terraDraw().finishDrawing(drawnPolygon());
+      terraDraw().insertMidpoint(drawnPolygon().id, added);
+
+      mounted.update(drawConfig({ mode: 'select', modes: ['polygon', 'select'] }));
+
+      expect(terraDraw().added).toEqual([[polygonShape(undefined, added)]]);
+    });
   });
 
   it('pushes draw:deleted with the shape as it was last pushed, for a shape the user deletes', async () => {
