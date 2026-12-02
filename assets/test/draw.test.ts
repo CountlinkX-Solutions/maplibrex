@@ -387,7 +387,8 @@ describe('<.draw> modes (#121)', () => {
     await mountDraw();
 
     const { flags } = terraDraw().modes[5].options;
-    const vertices = { draggable: true, midpoints: true, deletable: true };
+    // A midpoint adds a vertex when clicked, and when dragged too (#155).
+    const vertices = { draggable: true, midpoints: { draggable: true }, deletable: true };
     expect(flags).toEqual({
       polygon: { feature: { draggable: true, coordinates: vertices } },
       rectangle: { feature: { draggable: true, coordinates: { resizable: 'opposite' } } },

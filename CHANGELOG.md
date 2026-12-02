@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- In the select mode of `<.draw>`, dragging the midpoint of an edge of a
+  polygon or a line adds a vertex there and moves it, in one gesture, as
+  documented ([#155]). Only a click on the midpoint added one, and only a
+  click with no pointer movement at all: a drag panned the map, or moved
+  the shape or its nearest corner instead. A click still adds a vertex.
+
 ## [0.6.0] - 2026-12-02
 
 Live tracking. A `<.marker>` and the points of a `<.geojson_layer>` move to
@@ -2131,6 +2139,7 @@ First public release.
 [#139]: https://github.com/CountlinkX-Solutions/maplibrex/issues/139
 [#140]: https://github.com/CountlinkX-Solutions/maplibrex/issues/140
 [#141]: https://github.com/CountlinkX-Solutions/maplibrex/issues/141
+[#155]: https://github.com/CountlinkX-Solutions/maplibrex/issues/155
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...HEAD
 [0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0

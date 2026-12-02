@@ -202,6 +202,46 @@ describe('<.draw> with Terra Draw (#121)', () => {
     expect(updated[0][1].feature.geometry.coordinates).toEqual([0.15, -0.2]);
   });
 
+  describe('a vertex added at the midpoint of an edge, in the select mode', () => {
+    // A square from (100, 100) to (300, 300) on the canvas, and a line from (100, 400) to (300, 400).
+    const square = {
+      type: 'Feature',
+      id: 7,
+      geometry: { type: 'Polygon', coordinates: [[[0.1, -0.1], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.1]]] },
+      properties: {}
+    };
+    const route = {
+      type: 'Feature',
+      id: 'route',
+      geometry: { type: 'LineString', coordinates: [[0.1, -0.4], [0.3, -0.4]] },
+      properties: {}
+    };
+
+    /** The user presses at (x, y), drags the pointer up to (x, y - 50) and lets go. */
+    function dragUp(map: FakeMap, x: number, y: number): void {
+      pointer(map, 'pointerdown', x, y);
+      for (const dy of [10, 20, 30, 40, 50]) pointer(map, 'pointermove', x, y - dy);
+      pointer(map, 'pointerup', x, y - 50);
+    }
+
+    // Each shape: where a click selects it, the midpoint of its first edge, and its coordinates once that midpoint is dragged up 50 pixels.
+    it.each([
+      ['polygon', square, [200, 200], [200, 100], [[[0.1, -0.1], [0.2, -0.05], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.1]]]],
+      ['line', route, [150, 400], [200, 400], [[0.1, -0.4], [0.2, -0.35], [0.3, -0.4]]]
+    ])('dragging the midpoint of an edge of a %s adds a vertex and moves it: draw:updated once, when the drag ends (#155)', async (_kind, feature, [x, y], [midX, midY], coordinates) => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw({ mode: 'select', events: 'all' }, [feature]);
+      click(map, x, y);
+
+      dragUp(map, midX, midY);
+
+      expect(pushes(mounted)).toEqual([
+        ['draw:updated', { draw_id: 'geo', feature: expect.objectContaining({ id: feature.id, geometry: { type: feature.geometry.type, coordinates } }) }]
+      ]);
+      expect(error).not.toHaveBeenCalled();
+    });
+  });
+
   it('after a style change, Terra Draw takes the shapes back: a point drawn before can be selected and deleted', async () => {
     const map = mapForDrawing();
     const mounted = await mountDraw({ mode: 'point' });
