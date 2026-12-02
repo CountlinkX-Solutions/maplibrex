@@ -326,7 +326,8 @@ that map is on it. Warnings and errors are always logged.
 **Sources** — `vector_tile_source`, `raster_tile_source`, `raster_dem_source`,
 `image_source`, `video_source`
 
-**Images** — `image`, an icon of your own for symbol layers to draw
+**Images** — `image`, an icon of your own (or a pulsing dot) for symbol layers
+to draw
 
 **Controls** — `navigation_control`, `scale_control`, `fullscreen_control`,
 `geolocate_control`, `attribution_control`, `terrain_control`, `control`,

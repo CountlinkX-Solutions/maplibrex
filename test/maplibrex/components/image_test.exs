@@ -134,4 +134,93 @@ defmodule MaplibreX.Components.ImageTest do
       assert %{"sdf" => false, "pixelRatio" => 1} = config(sdf: nil, pixel_ratio: nil)
     end
   end
+
+  describe "image/1 with an animation" do
+    @pulse %{url: nil, animation: :pulse}
+
+    test "renders the pulse with its defaults, and no url" do
+      assert config(@pulse) == %{
+               "id" => "truck",
+               "mapId" => "map",
+               "animation" => %{
+                 "type" => "pulse",
+                 "color" => "#3FB1CE",
+                 "size" => 64,
+                 "period" => 1000
+               },
+               "sdf" => false,
+               "pixelRatio" => 1,
+               "events" => []
+             }
+    end
+
+    test "renders the color, size, period and pixel_ratio given" do
+      assert %{
+               "animation" => %{
+                 "type" => "pulse",
+                 "color" => "#ef4444",
+                 "size" => 96,
+                 "period" => 1500
+               },
+               "pixelRatio" => 2
+             } =
+               config(
+                 Map.merge(@pulse, %{color: "#ef4444", size: 96, period: 1500, pixel_ratio: 2})
+               )
+    end
+
+    test "raises for a url and an animation together" do
+      message = error(animation: :pulse)
+      assert message =~ "url or an animation, not both"
+      assert message =~ ~s("/images/truck.png")
+      assert message =~ ":pulse"
+    end
+
+    test "raises for neither a url nor an animation" do
+      assert error(url: nil) =~ "needs a url or an animation"
+    end
+
+    test "raises for an animation it does not have, naming the ones it has" do
+      for animation <- [:sparkle, "pulse", 1] do
+        message = error(%{@pulse | animation: animation})
+        assert message =~ "animation must be one of :pulse"
+        assert message =~ inspect(animation)
+      end
+    end
+
+    test "raises for color, size or period without an animation" do
+      for {name, value} <- [color: "#ef4444", size: 96, period: 1500] do
+        message = error(%{name => value})
+        assert message =~ "#{name} is an option of an animation"
+        assert message =~ inspect(value)
+      end
+    end
+
+    test "raises for width and height, or sdf, with an animation" do
+      assert error(Map.merge(@pulse, %{width: 24, height: 24})) =~
+               "width and height are for an image from a url"
+
+      assert error(Map.put(@pulse, :sdf, true)) =~ "sdf is for an image from a url"
+    end
+
+    test "raises for a color that is not in hexadecimal" do
+      for color <- ["red", "#ef444", 42] do
+        message = error(Map.put(@pulse, :color, color))
+        assert message =~ "color must be a colour in hexadecimal"
+        assert message =~ inspect(color)
+      end
+    end
+
+    test "raises for a size that is not an integer from 1 to 512" do
+      for size <- [0, 513, 32.5, "64"] do
+        assert error(Map.put(@pulse, :size, size)) =~ "size must be an integer from 1 to 512"
+      end
+    end
+
+    test "raises for a period that is not a number over 0" do
+      for period <- [0, -100, "1000"] do
+        assert error(Map.put(@pulse, :period, period)) =~ "period must be a number over 0"
+      end
+    end
+  end
 end

@@ -61,6 +61,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `image:error` when asked for. An image with the same name already on the
   map, from the style's sprite or other code, is taken over, as layers and
   sources are. `MapHooks` has a new key, `ImageHook`.
+- `<.image animation={:pulse}>` is an animated image ([#123]): the pulsing
+  dot of MapLibre's "add an animated icon" example, a dot of `color` with a
+  white rim and a halo that grows and fades every `period` milliseconds,
+  `size` CSS pixels on each side (defaults `"#3FB1CE"`, 64 and 1000), for
+  symbol layers to draw like any image:
+  `<.image id="alert" map_id="map" animation={:pulse} color="#ef4444" size={72} />`.
+  MapLibre draws it again for each frame that shows it (its
+  `StyleImageInterface`), and the map repaints continuously while a layer
+  draws it, through the same repaint the animated custom and flow layers
+  share, paused during a style change; once no layer draws it, the map
+  rests. With `prefers-reduced-motion: reduce` it is drawn still and asks
+  for no repaint, and it follows the setting while the page is open. A new
+  `color` or `period` changes it from the next frame; a new `size` or
+  `pixel_ratio` replaces it. `:pulse` is the only animation. `url` and
+  `animation` go one or the other; `width`, `height` or `sdf` with
+  `animation`, `color`, `size` or `period` without it, an unknown
+  animation, a colour not in hexadecimal, a `size` outside 1 to 512 and a
+  `period` that is not a number over 0 raise an `ArgumentError`.
 
 ## [0.4.1] - 2026-12-01
 
