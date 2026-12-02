@@ -1,9 +1,11 @@
 import Config
 
-# `maplibre-gl` and the `@deck.gl/*` packages are deliberately marked as
-# external: they are peer dependencies installed by the host application, so the
-# published bundle stays small and there is never a second copy of MapLibre GL
-# on the page. The output is ESM so the host bundler can resolve those imports.
+# `maplibre-gl`, the `@deck.gl/*` packages and Terra Draw (`terra-draw` and
+# `terra-draw-maplibre-gl-adapter`) are deliberately marked as external: they
+# are peer dependencies installed by the host application, so the published
+# bundle stays small and there is never a second copy of MapLibre GL on the
+# page. deck.gl and Terra Draw are imported only when a `<.deckgl_layer>` or a
+# `<.draw>` mounts. The output is ESM so the host bundler can resolve those imports.
 external_peers = ~w(
   --external:maplibre-gl
   --external:maplibre-gl/*
@@ -11,6 +13,8 @@ external_peers = ~w(
   --external:@deck.gl/layers
   --external:@deck.gl/aggregation-layers
   --external:@deck.gl/maplibre
+  --external:terra-draw
+  --external:terra-draw-maplibre-gl-adapter
 )
 
 # esbuild builds two files into priv/static, from two entry points: the hook
