@@ -39,9 +39,12 @@ function marker(slot: string | null, config: Record<string, unknown> = {}): stri
     events: 'all',
     ...config
   };
+  // With a slot the element is hidden but laid out, so that the content keeps its CSS animations.
+  const hidden =
+    slot === null ? 'display: none;' : 'position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden;';
   const content =
-    slot === null ? '' : `\n  <div id="pin-content" data-marker-content style="display: contents;">\n    ${slot}\n  </div>\n`;
-  return `<div id="pin" phx-hook="MarkerHook" data-config="${attr(full)}" style="display: none;">${content}</div>`;
+    slot === null ? '' : `<div id="pin-content" data-marker-content style="display: contents;">\n    ${slot}\n  </div>`;
+  return `<div id="pin" phx-hook="MarkerHook" data-config="${attr(full)}" style="${hidden}">${content}</div>`;
 }
 
 const dot = (state = 'idle', child = '<span id="ring"></span>') => `<span id="dot" class="${state}">${child}</span>`;

@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `<.marker>` takes its content from its slot ([#122]): a marker with a
+  slot is drawn as that content instead of MapLibre's default pin. It can
+  be any HEEx, such as an `<img>`, an inline SVG, or elements styled and
+  animated with CSS classes:
+  `<.marker id="truck" map_id="map" lng_lat={@lng_lat} rotation={@heading}><img src="/images/truck.svg" alt="Truck" /></.marker>`.
+  As in a `<.popup>`, the content is the slot's own elements, shown on the
+  map and patched by LiveView where they are: a class or a child that
+  changes with an assign shows without the marker being rebuilt, and the
+  content stays through the marker moving, a map style change, a rebuild
+  for a new `anchor` and a map rendered again under its id. `rotation`,
+  `anchor`, `offset`, `draggable`, `pitch_alignment`, `rotation_alignment`,
+  the events and the popup of `popup_text` or `popup_html` work with it as
+  with the pin; MapLibre opens that popup with its tip at the marker's
+  position, over part of the content. `color` and `scale` draw the default
+  pin, so a marker with content ignores them. A click on the content stays
+  with the marker, as one on the pin does, so `phx-click` bindings in the
+  content do not fire. The component's docs have a recipe for a pulsing
+  marker in CSS only, which holds still for visitors who ask for less
+  motion. A marker without a slot is drawn and rendered as in 0.4.1. On
+  the page, the content is wrapped in a `<maplibrex-marker-body>` element
+  and the component's `[data-marker-content]` element, both
+  `display: contents`, and a `<maplibrex-marker-placeholder>` takes its
+  place in the component's element while the marker is on the map; the
+  library defines those two custom elements. With a slot, the component's
+  element is hidden without `display: none` (zero size, clipped,
+  `visibility: hidden`), because the content comes back into it for each
+  re-render and an element moved into a `display: none` one loses its CSS
+  animations. So in browsers with `Node.moveBefore` an animation in the
+  content keeps running through re-renders; in the others it starts over
+  each time LiveView re-renders the marker.
+
 ## [0.4.1] - 2026-12-01
 
 ### Added
@@ -1780,6 +1813,7 @@ First public release.
 [#111]: https://github.com/CountlinkX-Solutions/maplibrex/issues/111
 [#114]: https://github.com/CountlinkX-Solutions/maplibrex/issues/114
 [#115]: https://github.com/CountlinkX-Solutions/maplibrex/issues/115
+[#122]: https://github.com/CountlinkX-Solutions/maplibrex/issues/122
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...HEAD
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.3.0...v0.4.0
