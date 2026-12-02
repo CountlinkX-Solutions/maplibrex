@@ -131,7 +131,7 @@ in its `phx-hook` attribute:
 `DeckGlLayerHook`, `FillExtrusionLayerHook`, `FillLayerHook`,
 `FlowLayerHook`, `FullscreenControlHook`, `GeoJSONLayerHook`,
 `GeolocateControlHook`, `HeatmapLayerHook`, `HillshadeLayerHook`,
-`ImageSourceHook`, `LineLayerHook`, `MapHook`, `MarkerHook`,
+`ImageHook`, `ImageSourceHook`, `LineLayerHook`, `MapHook`, `MarkerHook`,
 `NavigationControlHook`, `PopupHook`, `RasterDEMSourceHook`,
 `RasterLayerHook`, `RasterTileSourceHook`, `ScaleControlHook`, `SkyHook`,
 `SymbolLayerHook`, `TerrainControlHook`, `TerrainHook`,
