@@ -32,6 +32,21 @@
  * a marker's element that stay on it after `remove()`. `color` and `scale`
  * draw the default pin, so they mean nothing to a marker with content; a
  * slot that comes or goes rebuilds the marker.
+ *
+ * Moves (#136). With `transition`, a new `lngLat` or `rotation` takes the
+ * marker from where it is drawn now to the new pose over that time, on the
+ * rules of core/movement.ts, which also decide when it jumps instead (no
+ * `transition`, a move longer than `transitionMaxDistance`, reduced motion).
+ * A new pose during a move goes on from where the marker is by the clock.
+ * The marker is never rebuilt to move: each frame sets its position and
+ * rotation, and MapLibre moves its popup with it. A rebuild during a move
+ * (a new `anchor`, say) builds the new marker where the old one was, and
+ * the move goes on on it. A position is only ever set at once on mount, on
+ * the map that arrives and on a map rendered again, where a move in
+ * progress is at its destination. A drag stops a move: the pointer owns the
+ * position, so the marker turns at once to its rotation, and a `lngLat`
+ * sent during the drag is not applied, as without `transition`; the next
+ * one moves the marker from where it was dropped.
  */
 
 // maplibre-gl v6 is ESM-only and no longer has a default export.
@@ -41,6 +56,7 @@ import { followMap } from '../core/map-manager';
 
 import { logger } from '../core/logger';
 import { isEqual } from '../core/managed-item';
+import { Mover, type Pose } from '../core/movement';
 import { given } from '../core/options';
 import { type EventPusher, push } from '../core/push';
 import { SlotContent, type SlotElements } from '../core/slot-content';
@@ -71,6 +87,8 @@ interface MarkerHookState {
   withContent: boolean;
   /** A recreation requested during a drag, waiting for it to end. */
   recreateOnDragEnd?: boolean;
+  /** Moves the marker, whichever one it is now, to a new pose over `transition` (#136). */
+  mover: Mover;
 }
 
 /** What a marker whose map was removed takes to the next map (#82). */
@@ -171,6 +189,75 @@ function syncContent(hook: MarkerHookContext): boolean {
   return true;
 }
 
+/** The pose `config` gives the marker. */
+function poseOf(config: MarkerConfig): Pose {
+  return { lngLat: config.lngLat, rotation: config.rotation || 0 };
+}
+
+/** Where `marker` is drawn now, and how it is turned. */
+function drawnPose(marker: maplibregl.Marker): Pose {
+  return { lngLat: marker.getLngLat().toArray() as [number, number], rotation: marker.getRotation() };
+}
+
+/** Where the marker is now: where a move in progress has it by the clock, or where it is drawn. */
+function currentPose(state: MarkerHookState): Pose {
+  return state.mover.pose() ?? drawnPose(state.marker);
+}
+
+/** Draw the marker at `pose`: a frame of a move, or a jump (#136). */
+function draw(state: MarkerHookState, pose: Pose): void {
+  const { marker } = state;
+  const [lng, lat] = marker.getLngLat().toArray();
+  if (lng !== pose.lngLat[0] || lat !== pose.lngLat[1]) marker.setLngLat(pose.lngLat);
+  if (marker.getRotation() !== pose.rotation) marker.setRotation(pose.rotation);
+}
+
+/**
+ * Bring the marker to the position and rotation of `next`, those that
+ * changed (#136): at once without `transition` and no move in progress,
+ * as in 0.5.0; otherwise from where it is now, over `transition`, or
+ * at once where the rules of core/movement.ts make it a jump. A position
+ * that did not change is the one the marker is going to, and so is a
+ * rotation. During a drag the pointer owns the position, which does not
+ * change then: a new rotation applies at once.
+ */
+function moveMarker(
+  state: MarkerHookState,
+  next: MarkerConfig,
+  changed: { lngLat: boolean; rotation: boolean },
+  dragging: boolean
+): void {
+  if (!changed.lngLat && !changed.rotation) return;
+  const destination = state.mover.target();
+  if (dragging || (!destination && !(next.transition && next.transition > 0))) {
+    if (changed.lngLat) state.marker.setLngLat(next.lngLat);
+    if (changed.rotation) state.marker.setRotation(next.rotation);
+    return;
+  }
+
+  const from = currentPose(state);
+  const to: Pose = {
+    lngLat: changed.lngLat ? next.lngLat : (destination?.lngLat ?? from.lngLat),
+    rotation: changed.rotation ? poseOf(next).rotation : (destination?.rotation ?? from.rotation)
+  };
+  state.mover.moveTo(from, to, { duration: next.transition, maxDistance: next.transitionMaxDistance });
+}
+
+/**
+ * A drag by the user stops a move in progress (#136): the pointer owns the
+ * position from then on, and the marker turns at once to the rotation it
+ * was turning to, which the pointer does not own.
+ */
+function stopMovingOnDrag(state: MarkerHookState): void {
+  const marker = state.marker;
+  marker.on('dragstart', () => {
+    if (state.marker !== marker) return;
+    const destination = state.mover.target();
+    state.mover.stop();
+    if (destination) marker.setRotation(destination.rotation);
+  });
+}
+
 /**
  * Builds a marker from `config`, adds it to the map and wires its events.
  * With `content`, the marker is drawn as the slot (#122), in an element of
@@ -180,18 +267,19 @@ function syncContent(hook: MarkerHookContext): boolean {
  * Shared by mount and by recreation: MapLibre cannot change a marker's color,
  * scale, anchor or element in place. The drag listeners are always attached
  * because MapLibre only fires them while the marker is draggable, which can
- * change after mount.
+ * change after mount. The marker is drawn at `pose`: the config's, or,
+ * for a recreation, where the marker it replaces was (#136).
  */
 function createMarker(
   hook: EventPusher,
   map: maplibregl.Map,
   config: MarkerConfig,
   popup: maplibregl.Popup | undefined,
-  lngLat: [number, number] = config.lngLat,
+  pose: Pose = poseOf(config),
   content?: SlotContent
 ): Pick<MarkerHookState, 'marker' | 'isDragging' | 'dispose'> {
   const markerOptions: maplibregl.MarkerOptions = {
-    rotation: config.rotation || 0,
+    rotation: pose.rotation,
     draggable: config.draggable || false,
     pitchAlignment: config.pitchAlignment || 'auto',
     rotationAlignment: config.rotationAlignment || 'auto'
@@ -215,7 +303,7 @@ function createMarker(
     markerOptions.offset = config.offset;
   }
 
-  const marker = new maplibregl.Marker(markerOptions).setLngLat(lngLat).addTo(map);
+  const marker = new maplibregl.Marker(markerOptions).setLngLat(pose.lngLat).addTo(map);
 
   if (popup) {
     marker.setPopup(popup);
@@ -264,8 +352,9 @@ function createMarker(
 }
 
 /**
- * Replaces the marker with one built from `config` at `lngLat`, drawn as
- * `content` if given. MapLibre's remove() also closes the marker's popup, so
+ * Replaces the marker with one built from `config` at `pose`, drawn as
+ * `content` if given; a move in progress goes on on the new marker (#136).
+ * MapLibre's remove() also closes the marker's popup, so
  * an open one is reopened. MapLibre gives a popup without an offset the one
  * that suits the marker it is first set on (above the default pin, or at an
  * element's offset) and keeps it: a marker of the other kind gets a new
@@ -275,7 +364,7 @@ function recreateMarker(
   hook: EventPusher,
   state: MarkerHookState,
   config: MarkerConfig,
-  lngLat: [number, number],
+  pose: Pose,
   content: SlotContent | undefined
 ): void {
   const popupWasOpen = state.popup?.isOpen() ?? false;
@@ -283,10 +372,11 @@ function recreateMarker(
   state.marker.remove();
   if (state.popup && config.popup && !!content !== state.withContent) state.popup = createPopup(config.popup);
   state.withContent = !!content;
-  const next = createMarker(hook, state.map, config, state.popup, lngLat, content);
+  const next = createMarker(hook, state.map, config, state.popup, pose, content);
   state.marker = next.marker;
   state.isDragging = next.isDragging;
   state.dispose = next.dispose;
+  stopMovingOnDrag(state);
   if (popupWasOpen) {
     state.marker.togglePopup();
   }
@@ -315,19 +405,35 @@ export const MarkerHook: LiveViewHook = {
         const lngLat = left && isEqual(current.lngLat, left.config.lngLat) ? left.lngLat : current.lngLat;
         const popup = current.popup ? createPopup(current.popup) : undefined;
         const content: SlotContent | undefined = this._maplibrex_marker_content;
-        const { marker, isDragging, dispose } = createMarker(this, map, current, popup, lngLat, content);
+        // Set at once, never moved from somewhere else (#136).
+        const pose = { ...poseOf(current), lngLat };
+        const { marker, isDragging, dispose } = createMarker(this, map, current, popup, pose, content);
         if (popup && left?.popupOpen) marker.togglePopup();
         left = undefined;
 
-        const state: MarkerHookState = { marker, isDragging, dispose, map, config: current, popup, withContent: !!content };
+        const state: MarkerHookState = {
+          marker,
+          isDragging,
+          dispose,
+          map,
+          config: current,
+          popup,
+          withContent: !!content,
+          mover: new Mover((next) => draw(state, next))
+        };
+        stopMovingOnDrag(state);
         this._maplibrex_marker = state;
         logger.debug(`[MaplibreX] Marker "${current.id}" created`);
 
         return (mapRemoved) => {
           if (this._maplibrex_marker !== state) return;
           this._maplibrex_marker = undefined;
+          // A move in progress ends here: on a map rendered again, the
+          // marker is at its destination at once (#136).
+          const destination = state.mover.target();
+          state.mover.stop();
           if (mapRemoved) {
-            const position = state.marker.getLngLat().toArray() as [number, number];
+            const position = destination?.lngLat ?? (state.marker.getLngLat().toArray() as [number, number]);
             left = { lngLat: position, config: state.config, popupOpen: state.popup?.isOpen() ?? false };
           }
           // Remove the marker; MapLibre closes its popup with it.
@@ -376,6 +482,7 @@ export const MarkerHook: LiveViewHook = {
         !dragging &&
         (newConfig.lngLat[0] !== oldConfig.lngLat[0] ||
           newConfig.lngLat[1] !== oldConfig.lngLat[1]);
+      const rotationChanged = newConfig.rotation !== undefined && newConfig.rotation !== oldConfig.rotation;
 
       // Color, scale, anchor and element are construction-time options in
       // MapLibre, so a change means building a new marker. Position, popup,
@@ -387,10 +494,8 @@ export const MarkerHook: LiveViewHook = {
         (!content && (newConfig.color !== oldConfig.color || newConfig.scale !== oldConfig.scale));
 
       if (needsRecreate && !dragging) {
-        const lngLat = lngLatChanged
-          ? newConfig.lngLat
-          : (state.marker.getLngLat().toArray() as [number, number]);
-        recreateMarker(this, state, newConfig, lngLat, content);
+        // Where the marker is now, mid-move too; a new pose follows below.
+        recreateMarker(this, state, newConfig, currentPose(state), content);
       } else {
         // Removing the marker mid-drag would drop the map listener MapLibre
         // fires `dragend` from: the drag would stop and `marker:drag_end`
@@ -401,17 +506,9 @@ export const MarkerHook: LiveViewHook = {
           state.recreateOnDragEnd = true;
           state.marker.once('dragend', () => {
             state.recreateOnDragEnd = false;
-            const droppedAt = state.marker.getLngLat().toArray() as [number, number];
-            recreateMarker(this, state, state.config, droppedAt, this._maplibrex_marker_content);
+            const dropped = drawnPose(state.marker);
+            recreateMarker(this, state, state.config, dropped, this._maplibrex_marker_content);
           });
-        }
-
-        if (lngLatChanged) {
-          state.marker.setLngLat(newConfig.lngLat);
-        }
-
-        if (newConfig.rotation !== undefined && newConfig.rotation !== oldConfig.rotation) {
-          state.marker.setRotation(newConfig.rotation);
         }
 
         if (newConfig.draggable !== oldConfig.draggable) {
@@ -431,6 +528,7 @@ export const MarkerHook: LiveViewHook = {
         }
       }
 
+      moveMarker(state, newConfig, { lngLat: lngLatChanged, rotation: rotationChanged }, dragging);
       updatePopup(state, newConfig.popup, oldConfig.popup);
 
       // Store the new configuration

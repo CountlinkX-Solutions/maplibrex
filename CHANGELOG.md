@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `transition` on `<.marker>`: how long, in milliseconds, the marker takes
+  to move to a new `lng_lat` instead of jumping there ([#136]). It goes
+  from where it is drawn to the new position in a straight line on the
+  map, at a steady speed, the short way round across the antimeridian,
+  and turns to a new `rotation` the short way (from 350° to 10° it turns
+  through 0°) over the same time. A position that arrives during a move
+  starts a new move from where the marker is, without a jump. For a fleet
+  whose vehicles report every few seconds, `transition` equal to the
+  reporting interval keeps each marker moving between reports, one report
+  behind its vehicle; the path between two reports is a straight line, and
+  following the road is map matching, the server's work.
+  `transition_max_distance` makes a move longer than that many metres on
+  the ground a jump, so that a vehicle that reappears far away does not
+  fly across the map. Under `prefers-reduced-motion: reduce` markers jump,
+  and a change to that setting applies while the page is open. The first
+  position of a marker, and its position on a map rendered again, are set
+  at once. The marker is not rebuilt to move: its popup moves with it, and
+  a marker drawn as its slot content moves as the pin does. A drag by the
+  user stops a move, and a `lng_lat` that arrives during the drag is still
+  not applied. All the moving markers of a page share one animation frame
+  loop, which stops when none moves, and a tab shown again after being
+  hidden shows each marker where the time elapsed puts it. Without
+  `transition`, or with `0`, a marker jumps, as in 0.5.0. A `transition`
+  that is not a non-negative integer, or a `transition_max_distance` that
+  is not a positive number, raises an `ArgumentError` when the component
+  renders.
+
 ## [0.5.0] - 2026-12-02
 
 What an application needs to track a fleet and manage geofences on the map.
@@ -1956,6 +1985,7 @@ First public release.
 [#123]: https://github.com/CountlinkX-Solutions/maplibrex/issues/123
 [#125]: https://github.com/CountlinkX-Solutions/maplibrex/issues/125
 [#131]: https://github.com/CountlinkX-Solutions/maplibrex/issues/131
+[#136]: https://github.com/CountlinkX-Solutions/maplibrex/issues/136
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1
