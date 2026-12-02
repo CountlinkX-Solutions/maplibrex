@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-02
+
+Fixes to editing shapes in the select mode of `<.draw>`. The midpoint of an
+edge can be dragged to add a vertex, as documented; a vertex added with a
+click reaches the LiveView; two quick edits of a shape no longer deselect
+it; and an edit under way when the mode changes is pushed. An application
+written for 0.6.0 needs no changes. `draw:updated` is pushed on two more
+occasions: when a vertex is added, and when a change of `mode` ends an
+edit.
+
 ### Fixed
 
 - In the select mode of `<.draw>`, dragging the midpoint of an edge of a
@@ -2164,7 +2174,8 @@ First public release.
 [#156]: https://github.com/CountlinkX-Solutions/maplibrex/issues/156
 [#157]: https://github.com/CountlinkX-Solutions/maplibrex/issues/157
 [#161]: https://github.com/CountlinkX-Solutions/maplibrex/issues/161
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.0...v0.4.1
