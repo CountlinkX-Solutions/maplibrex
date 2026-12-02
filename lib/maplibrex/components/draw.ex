@@ -87,10 +87,12 @@ defmodule MaplibreX.Components.Draw do
   selected.
 
   A new `mode` applies to the drawing as it is: the shapes stay, and only a
-  shape still being drawn is given up. The shapes also stay through a map
-  style change and on a map rendered again under the same id. They are kept
-  in the browser: to keep them across reloads, the LiveView stores them from
-  the events below, and gives them back in `features`.
+  shape still being drawn is given up. A shape being dragged in the select
+  mode stays where the drag left it, and its edit is pushed (see Events).
+  The shapes also stay through a map style change and on a map rendered
+  again under the same id. They are kept in the browser: to keep them
+  across reloads, the LiveView stores them from the events below, and gives
+  them back in `features`.
 
   ## Events
 
@@ -100,7 +102,8 @@ defmodule MaplibreX.Components.Draw do
   * `draw:updated` - The user edited a shape in the select mode, once the
     edit ends: a drag released, a corner deleted or added. A drag pushes
     once, at its end, not as the pointer moves; so does the drag of the
-    midpoint of an edge, which adds a corner and moves it
+    midpoint of an edge, which adds a corner and moves it. A new `mode`
+    during a drag ends it: the shape is pushed then, if the drag changed it
   * `draw:deleted` - The user deleted a shape
 
   Each payload is `%{"draw_id" => id, "feature" => feature}`: the component's
@@ -190,18 +193,19 @@ defmodule MaplibreX.Components.Draw do
   Replies need LiveView 1.1 or later.
 
   The user edits the shapes of `features` as any other, in the select mode.
-  A shape being dragged is left as it is until the drag ends, whatever
-  `features` does meanwhile, so it never jumps under the pointer. Its
-  `draw:updated` (or `draw:deleted`) is then pushed, and once the LiveView
-  has answered, the shape follows `features` again: it stays as the user
-  left it if the LiveView put the edit in `features`, and goes back to the
-  LiveView's version if not; a deleted shape comes back unless the LiveView
-  took it out. A shape edited again before the LiveView has answered stays
-  as the user left it, and follows `features` once the LiveView has
-  answered its last edit. Without the event in `events`, it goes back at
-  once: the user cannot change a shape of `features` the LiveView does not
-  take. (LiveView 1.0 does not say when it has answered: there, an edit
-  stays until `features` changes.)
+  A shape being dragged is left as it is until the drag ends (it is
+  released, or `mode` changes), whatever `features` does meanwhile, so it
+  never jumps under the pointer. Its `draw:updated` (or `draw:deleted`) is
+  then pushed, and once the LiveView has answered, the shape follows
+  `features` again: it stays as the user left it if the LiveView put the
+  edit in `features`, and goes back to the LiveView's version if not; a
+  deleted shape comes back unless the LiveView took it out. A shape edited
+  again before the LiveView has answered stays as the user left it, and
+  follows `features` once the LiveView has answered its last edit. Without
+  the event in `events`, it goes back at once: the user cannot change a
+  shape of `features` the LiveView does not take. (LiveView 1.0 does not
+  say when it has answered: there, an edit stays until `features`
+  changes.)
 
   With `mode={nil}`, every shape is shown, and none can be drawn or edited:
 
