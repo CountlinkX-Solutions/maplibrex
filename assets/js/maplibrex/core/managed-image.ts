@@ -62,6 +62,18 @@
  * inside `addImage`; the class ignores a reconcile while it changes its
  * image (`changing`).
  *
+ * Animated images. An `animation` instead of a URL is one of the built-in
+ * animations (images/animations.ts), drawn each frame by an AnimatedImage
+ * (images/animated-image.ts), which MapLibre takes as a
+ * `StyleImageInterface` and which asks for continuous repaint while a layer
+ * draws it. It has nothing to load: it is on the map, with its first frame,
+ * as soon as the style takes it. New options of the same size go to the
+ * same image, which draws them from the next frame; a new size (or pixel
+ * ratio, or another animation) makes a new image, which replaces it. An
+ * animated image is never changed in place with `updateImage`, nor put in
+ * place of one: it is removed and added. The image the class no longer
+ * needs is disposed of, and draws its still frame until it is replaced.
+ *
  * An image with its name already on the map, from the style's sprite or
  * other code, is taken over (#46; see ManagedItem): pixels of its size and
  * options go in place, any other change is skipped with a warning, and
@@ -71,17 +83,26 @@
 
 import type { Map, StyleImageMetadata } from 'maplibre-gl';
 
+import { AnimatedImage } from '../images/animated-image';
+import { ANIMATIONS } from '../images/animations';
 import { drawImage } from '../images/draw-image';
 import { logger } from './logger';
 import { ManagedItem, isEqual, whilePaused } from './managed-item';
 import { isStyleReady } from './style-ready';
 
-/** The image a component wants on the map. */
+/** A built-in animated image: its name in `ANIMATIONS`, and its options. */
+export interface AnimationSpec {
+  type: string;
+  [option: string]: unknown;
+}
+
+/** The image a component wants on the map: from a URL, or a built-in animation. */
 export interface ImageSpec {
-  url: string;
+  url?: string;
   /** The size to draw the image at in the browser, before `pixelRatio`: both or neither. */
   width?: number;
   height?: number;
+  animation?: AnimationSpec;
   sdf: boolean;
   pixelRatio: number;
 }
@@ -93,8 +114,8 @@ export interface ManagedImageOptions {
   onError?: (url: string, error: unknown) => void;
 }
 
-/** Pixels `addImage` and `updateImage` take. */
-type Pixels = HTMLImageElement | ImageBitmap | ImageData | { width: number; height: number; data: Uint8Array };
+/** Pixels `addImage` and `updateImage` take, or an animated image `addImage` takes. */
+type Pixels = HTMLImageElement | ImageBitmap | ImageData | { width: number; height: number; data: Uint8Array } | AnimatedImage;
 
 /** What the image on the map was last given, by an add or an update. */
 interface Applied {
@@ -113,10 +134,16 @@ function drawSize(spec: ImageSpec): { width: number; height: number } | undefine
   return { width: pixels(spec.width), height: pixels(spec.height) };
 }
 
-/** What a load of `spec` loads: its URL, and the size it is drawn at, if any. */
+/** What a load of `spec` loads: its URL, and the size it is drawn at, if any; empty without a URL. */
 function loadKey(spec: ImageSpec): string {
+  const url = spec.url ?? '';
   const size = drawSize(spec);
-  return size ? `${size.width}x${size.height} ${spec.url}` : spec.url;
+  return size ? `${size.width}x${size.height} ${url}` : url;
+}
+
+/** The options of an animation: its spec without `type`. */
+function optionsOf({ type: _type, ...options }: AnimationSpec): Record<string, unknown> {
+  return options;
 }
 
 function sameApplied(a: Applied | undefined, b: Applied): boolean {
@@ -136,6 +163,8 @@ export class ManagedImage extends ManagedItem {
   private refused = false;
   /** The class is adding, replacing or removing its image: see the module comment. */
   private changing = false;
+  /** The animated image of the desired animation, with the frames it draws, by their options and pixel ratio. */
+  private animated?: { key: string; image: AnimatedImage };
   private readonly label: string;
 
   /** Start keeping image `id` on map `mapId`, from `spec`. */
@@ -148,6 +177,7 @@ export class ManagedImage extends ManagedItem {
     super(mapId, id, ['styledata']);
     this.desired = spec;
     this.label = options.label ?? `image "${id}"`;
+    this.animate();
     this.start();
   }
 
@@ -162,6 +192,7 @@ export class ManagedImage extends ManagedItem {
     if (loadKey(spec) !== loadKey(this.desired)) this.failed = undefined;
     this.desired = spec;
     this.refused = false;
+    this.animate();
     this.load();
     this.whenStyleSettles(() => this.sync());
   }
@@ -175,6 +206,7 @@ export class ManagedImage extends ManagedItem {
     if (this.destroyed) return;
     this.destroyed = true;
     this.loading = undefined;
+    this.animated?.image.dispose();
     this.stopWatching();
     const map = this.map;
     if (!map) return;
@@ -188,7 +220,8 @@ export class ManagedImage extends ManagedItem {
   }
 
   /** The map was removed (#82): what was on it went with it. */
-  protected mapRemoved(): void {
+  protected mapRemoved(map: Map): void {
+    this.animated?.image.leave(map);
     this.applied = undefined;
     this.refused = false;
   }
@@ -217,6 +250,7 @@ export class ManagedImage extends ManagedItem {
 
   private add(map: Map): void {
     const wanted = this.wanted();
+    if (!wanted) return;
     const options: Partial<StyleImageMetadata> = { sdf: wanted.sdf, pixelRatio: wanted.pixelRatio };
     this.change(map, () => map.addImage(this.id, wanted.pixels, options));
     const image = map.getImage(this.id);
@@ -230,12 +264,17 @@ export class ManagedImage extends ManagedItem {
   }
 
   /**
-   * What the image is to be given now: the pixels loaded for the desired
-   * specification, with its options. Until those are in, what the image on
-   * the map was given stays; an image added meanwhile gets the pixels the
-   * class has, or the placeholder.
+   * What the image is to be given now: the animated image of the desired
+   * animation, or the pixels loaded for the desired URL, with the desired
+   * options. Until those pixels are in, what the image on the map was given
+   * stays; an image added meanwhile gets the pixels the class has, or the
+   * placeholder. Nothing for an animation the library does not have.
    */
-  private wanted(): Applied {
+  private wanted(): Applied | undefined {
+    if (this.desired.animation) {
+      const image = this.animated?.image;
+      return image && { pixels: image, sdf: this.desired.sdf, pixelRatio: this.desired.pixelRatio };
+    }
     const current = this.loaded?.key === loadKey(this.desired) ? this.loaded.pixels : undefined;
     if (!current && this.applied) return this.applied;
     const pixels = current ?? this.loaded?.pixels ?? PLACEHOLDER;
@@ -253,10 +292,13 @@ export class ManagedImage extends ManagedItem {
     }
     const owned = this.owns(image);
     const wanted = this.wanted();
-    if (owned ? sameApplied(this.applied, wanted) : wanted.pixels === PLACEHOLDER) return;
+    if (!wanted || (owned ? sameApplied(this.applied, wanted) : wanted.pixels === PLACEHOLDER)) return;
 
     try {
+      // An image drawn by its own `render()` is never changed in place, nor put in place of another.
       const inPlace =
+        !(wanted.pixels instanceof AnimatedImage) &&
+        !image.userImage?.render &&
         image.data.width === wanted.pixels.width &&
         image.data.height === wanted.pixels.height &&
         Boolean(image.sdf) === wanted.sdf &&
@@ -279,14 +321,48 @@ export class ManagedImage extends ManagedItem {
     }
   }
 
+  /**
+   * Make `animated` the animated image of the desired animation: the same
+   * one, with new frames, for new options of the same size; a new one
+   * otherwise. One the class no longer needs is disposed of.
+   */
+  private animate(): void {
+    const animation = this.desired.animation;
+    const previous = this.animated;
+    if (!animation) {
+      previous?.image.dispose();
+      this.animated = undefined;
+      return;
+    }
+    const make = ANIMATIONS[animation.type];
+    if (!make) {
+      previous?.image.dispose();
+      this.animated = undefined;
+      const known = Object.keys(ANIMATIONS).map((name) => `"${name}"`).join(', ');
+      logger.error(`[MaplibreX] ${this.label} asks for the animation "${animation.type}", which MaplibreX does not have: it has ${known}.`);
+      return;
+    }
+    const key = JSON.stringify([animation, this.desired.pixelRatio]);
+    if (previous?.key === key) return;
+    const frames = make(optionsOf(animation), this.desired.pixelRatio);
+    if (previous && previous.image.width === frames.width && previous.image.height === frames.height) {
+      previous.image.setFrames(frames);
+      this.animated = { key, image: previous.image };
+      return;
+    }
+    previous?.image.dispose();
+    this.animated = { key, image: new AnimatedImage(frames, (map) => !this.isRegistered(map)) };
+  }
+
   /** Load the pixels of the desired specification, unless the class has them or is loading them. */
   private load(): void {
     const map = this.map;
     if (!map || this.destroyed) return;
     const spec = this.desired;
+    const url = spec.url;
     const key = loadKey(spec);
     // What loads for an earlier specification is dropped.
-    if (this.loaded?.key === key || this.failed === key) {
+    if (!url || this.loaded?.key === key || this.failed === key) {
       this.loading = undefined;
       return;
     }
@@ -296,7 +372,7 @@ export class ManagedImage extends ManagedItem {
     const size = drawSize(spec);
     let pending: Promise<Pixels>;
     try {
-      pending = size ? drawImage(spec.url, size.width, size.height) : map.loadImage(spec.url).then((response) => response.data);
+      pending = size ? drawImage(url, size.width, size.height) : map.loadImage(url).then((response) => response.data);
     } catch (error) {
       pending = Promise.reject(error);
     }
@@ -311,8 +387,8 @@ export class ManagedImage extends ManagedItem {
         if (this.loading !== key) return;
         this.loading = undefined;
         this.failed = key;
-        logger.error(`[MaplibreX] The image "${this.id}" on map "${this.mapId}" cannot be loaded from "${spec.url}":`, error);
-        this.options.onError?.(spec.url, error);
+        logger.error(`[MaplibreX] The image "${this.id}" on map "${this.mapId}" cannot be loaded from "${url}":`, error);
+        this.options.onError?.(url, error);
       }
     );
   }
