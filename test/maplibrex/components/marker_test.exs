@@ -420,4 +420,63 @@ defmodule MaplibreX.Components.MarkerTest do
       assert html =~ ~s(style="display: none;")
     end
   end
+
+  describe "marker/1 popup_offset (#125)" do
+    # The offset of the popup of `popup_text` or `popup_html`, as MapLibre's
+    # Popup `offset` takes it: a number, a point [x, y], or a map of anchor to
+    # point. Without it the popup config has no `offset` key at all: MapLibre
+    # then gives the popup the marker's own offset, above the pin, where an
+    # `offset` key, even undefined, would cover the pin (#35).
+
+    defp popup(assigns) do
+      html =
+        assigns
+        |> Map.merge(%{id: "truck", map_id: "map", lng_lat: [1, 2], __changed__: nil})
+        |> MaplibreX.Components.Marker.marker()
+        |> rendered_to_string()
+
+      [_, attribute] = Regex.run(~r/data-config="([^"]*)"/, html)
+
+      config =
+        attribute
+        |> String.replace("&quot;", "\"")
+        |> String.replace("&amp;", "&")
+        |> Jason.decode!()
+
+      config["popup"]
+    end
+
+    test "gives the popup no offset key without one" do
+      refute Map.has_key?(popup(%{popup_text: "Truck 7"}), "offset")
+      refute Map.has_key?(popup(%{popup_text: "Truck 7", popup_offset: nil}), "offset")
+    end
+
+    test "takes a number, a point and a map of anchor to point" do
+      assert popup(%{popup_text: "Truck 7", popup_offset: 18})["offset"] == 18
+      assert popup(%{popup_html: "<b>7</b>", popup_offset: 12.5})["offset"] == 12.5
+      assert popup(%{popup_text: "Truck 7", popup_offset: [0, -24]})["offset"] == [0, -24]
+
+      assert popup(%{
+               popup_text: "Truck 7",
+               popup_offset: %{"bottom" => [0, -24], top: [0, 24], top_left: [5, 5]}
+             })["offset"] ==
+               %{"bottom" => [0, -24], "top" => [0, 24], "top-left" => [5, 5]}
+    end
+
+    test "has no popup, and so no offset, without popup_text or popup_html" do
+      assert popup(%{popup_offset: 18}) == nil
+    end
+
+    test "raises for anything else, naming the marker and what it takes" do
+      for offset <- ["18px", [0], [0, "1"], %{"middle" => [0, 1]}, %{"top" => 4}] do
+        error =
+          assert_raise ArgumentError, fn ->
+            popup(%{popup_text: "Truck 7", popup_offset: offset})
+          end
+
+        assert error.message =~ ~s(<.marker id="truck">: popup_offset must be)
+        assert error.message =~ inspect(offset)
+      end
+    end
+  end
 end

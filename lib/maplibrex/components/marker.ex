@@ -76,7 +76,9 @@ defmodule MaplibreX.Components.Marker do
     closes the popup of `popup_text` or `popup_html`. MapLibre puts that
     popup's tip at the marker's position, moved by `offset`, so the popup
     covers part of the content, where on the default pin it opens above
-    the pin.
+    the pin. `popup_offset` moves it off the content: `popup_offset={18}`
+    puts its tip 18 pixels from the position, above it when the popup opens
+    above, so content 32 pixels tall, centred there, stays clear of it.
 
   A click on the content stays with the marker, as one on the pin does: it
   reaches neither the map nor LiveView bindings such as `phx-click` on
@@ -196,6 +198,15 @@ defmodule MaplibreX.Components.Marker do
     in `popup_html`) as it opens, MapLibre's `focusAfterOpen`. Defaults to
     `true`; `false` leaves the focus where it is. A change rebuilds the
     popup, open if it was
+  * `popup_offset` - How far from the marker's position that popup's tip
+    sits, in pixels, as MapLibre's Popup `offset` takes it: a number, the
+    distance in the direction the popup opens; a point `[x, y]`; or a map
+    of anchor to point, such as `%{"bottom" => [0, -24], "top" => [0, 24]}`
+    (string keys, or atoms like `:top_left`), for each side the popup may
+    open on. Without it (or `nil`), MapLibre places the popup as before:
+    above the default pin, or at the marker's position for content (see
+    Content in the module docs). A change rebuilds the popup, open if it
+    was; the marker stays. Anything else raises an `ArgumentError`
   * `events` - #{Events.doc(@events)}
 
   ## Slots
@@ -250,11 +261,19 @@ defmodule MaplibreX.Components.Marker do
   attr :popup_text, :string, default: nil
   attr :popup_html, :string, default: nil
   attr :popup_focus_after_open, :boolean, default: true
+
+  attr :popup_offset, :any,
+    default: nil,
+    doc:
+      "the offset of the popup's tip from the marker's position: a number, [x, y], or a map of anchor to [x, y]"
+
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   slot :inner_block
 
   def marker(assigns) do
+    popup_offset = popup_offset!(assigns)
+
     # A popup only for text or HTML that is given and not empty (#36)
     popup_config =
       cond do
@@ -262,6 +281,11 @@ defmodule MaplibreX.Components.Marker do
         present?(assigns.popup_html) -> popup_config(assigns, :html, assigns.popup_html)
         true -> nil
       end
+
+    # An `offset` key only for an offset that is given: MapLibre gives a
+    # popup without one the marker's own offset, and one with an undefined
+    # offset covers the pin (#35).
+    popup_config = popup_config && maybe_put(popup_config, :offset, popup_offset)
 
     # Build marker configuration
     config =
@@ -309,6 +333,39 @@ defmodule MaplibreX.Components.Marker do
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
   defp present?(value), do: value not in [nil, false, ""]
+
+  # The anchors MapLibre's Popup `offset` takes a point for.
+  @popup_anchors ~w(center top bottom left right top-left top-right bottom-left bottom-right)
+
+  # `popup_offset` as MapLibre's Popup takes it (#125): a number, a point, or
+  # a map of anchor to point, its anchors as strings (`:top_left` is
+  # "top-left"); nil for none.
+  defp popup_offset!(%{popup_offset: nil}), do: nil
+  defp popup_offset!(%{popup_offset: offset}) when is_number(offset), do: offset
+
+  defp popup_offset!(%{popup_offset: [x, y] = point}) when is_number(x) and is_number(y),
+    do: point
+
+  defp popup_offset!(%{popup_offset: offsets} = assigns)
+       when is_map(offsets) and map_size(offsets) > 0 do
+    Map.new(offsets, fn {anchor, point} ->
+      name = anchor |> to_string() |> String.replace("_", "-")
+
+      case point do
+        [x, y] when name in @popup_anchors and is_number(x) and is_number(y) -> {name, point}
+        _ -> raise_popup_offset!(assigns)
+      end
+    end)
+  end
+
+  defp popup_offset!(assigns), do: raise_popup_offset!(assigns)
+
+  defp raise_popup_offset!(assigns) do
+    raise ArgumentError,
+          ~s(<.marker id="#{assigns[:id]}">: popup_offset must be a number, a point [x, y], ) <>
+            "or a map of anchor (#{Enum.join(@popup_anchors, ", ")}) to [x, y], " <>
+            "got: #{inspect(assigns.popup_offset)}"
+  end
 
   # The marker's popup, with `content` as its `text` or `html`.
   defp popup_config(assigns, content_key, content) do

@@ -4,7 +4,7 @@
  * Comprehensive type definitions for MapLibre GL JS integration with Phoenix LiveView
  */
 
-import type { Map } from 'maplibre-gl';
+import type { Map, Offset } from 'maplibre-gl';
 
 /**
  * Phoenix LiveView Hook interface
@@ -122,7 +122,13 @@ export interface PopupConfig extends MaplibreXConfig {
   closeButton?: boolean;
   closeOnClick?: boolean;
   closeOnMove?: boolean;
-  offset?: number | [number, number];
+  /**
+   * MapLibre's Popup `offset`: a number, a point, or a point for each anchor
+   * (#125). MapLibre gives an anchor a map leaves out [0, 0]
+   * (`normalizeOffset`, maplibre-gl 5 and 6), so `<.marker>`'s `popup_offset`
+   * may name some anchors only, though MapLibre's type names all.
+   */
+  offset?: Offset;
   anchor?: 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'auto';
   className?: string;
   open?: boolean;

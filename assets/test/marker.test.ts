@@ -121,6 +121,31 @@ describe('MarkerHook (#8)', () => {
 
       expect(Marker.instances[0].popup!.options.offset).toEqual([0, -30]);
     });
+
+    it.each([
+      ['a number', 18],
+      ['a map of anchor to point', { bottom: [0, -20], top: [0, 20] }]
+    ])('passes %s as MapLibre takes it (#125)', (_form, offset) => {
+      mountHook(MarkerHook, { ...base, popup: { ...popup, offset } });
+
+      expect(Marker.instances[0].popup!.options.offset).toEqual(offset);
+    });
+
+    it('follows a new offset without the marker being recreated, the popup open if it was, and the default again without one (#125)', () => {
+      const m = mountHook(MarkerHook, { ...base, popup });
+      const marker = Marker.instances[0];
+      marker.togglePopup();
+
+      m.update({ ...base, popup: { ...popup, offset: 18 } });
+      expect(Marker.instances).toHaveLength(1);
+      expect(marker.popup!.options.offset).toBe(18);
+      expect(marker.popup!.isOpen()).toBe(true);
+
+      m.update({ ...base, popup });
+      expect(Marker.instances).toHaveLength(1);
+      expect(marker.popup!.options.offset).toEqual(MARKER_POPUP_OFFSET);
+      expect(marker.popup!.isOpen()).toBe(true);
+    });
   });
 
   describe('the popup and the focus (#75)', () => {
