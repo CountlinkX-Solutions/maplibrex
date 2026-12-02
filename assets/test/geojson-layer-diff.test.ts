@@ -28,6 +28,8 @@ const SOURCE_ID = 'fleet-source';
 type Feature = { type: 'Feature'; id?: unknown; geometry: unknown; properties: Record<string, unknown> | null };
 
 const point = (x: number, y = 0) => ({ type: 'Point', coordinates: [x, y] });
+/** A feature drawn at `point(x)` instead of its data's geometry. */
+const at = (x: number) => ({ geometry: point(x) });
 const vehicle = (id: unknown, x: number, properties: Record<string, unknown> = {}): Feature => ({
   type: 'Feature',
   ...(id === undefined ? {} : { id }),
@@ -389,12 +391,45 @@ describe('what later features build on (#138, #140)', () => {
     expect(heard).toEqual([
       [
         [
-          { id: 'v0', from: point(0), to: point(5) },
-          { id: 'v10', from: undefined, to: point(10) },
-          { id: 'v2', from: point(2), to: undefined }
+          { id: 'v0', from: vehicle('v0', 0, { speed: 0 }), to: vehicle('v0', 5, { speed: 3 }) },
+          { id: 'v10', from: undefined, to: vehicle('v10', 10) },
+          { id: 'v2', from: vehicle('v2', 2, { speed: 0 }), to: undefined }
         ],
         0
       ]
+    ]);
+  });
+
+  it('tells each listener of a change of the properties it watches too, the geometry unchanged', () => {
+    register();
+    const m = mountLayer(collection([vehicle('v0', 0, { heading: 10 }), vehicle('v1', 1, { heading: 10 })]));
+    const watching: unknown[] = [];
+    const notWatching: unknown[] = [];
+    writerOf(m).onMoves((moves: unknown) => watching.push(moves), ['heading']);
+    writerOf(m).onMoves((moves: unknown) => notWatching.push(moves));
+
+    rerender(m, collection([vehicle('v0', 0, { heading: 20 }), vehicle('v1', 1, { heading: 10 })]));
+
+    expect(watching).toEqual([[{ id: 'v0', from: vehicle('v0', 0, { heading: 10 }), to: vehicle('v0', 0, { heading: 20 }) }]]);
+    expect(notWatching).toEqual([]);
+  });
+
+  it('tells who listens that every feature went when the new data has none by id, and came when it has them again', () => {
+    register();
+    const m = mountLayer(collection(fleet(2)));
+    const heard: unknown[] = [];
+    writerOf(m).onMoves((moves: unknown) => heard.push(moves));
+
+    rerender(m, collection([vehicle(undefined, 0), vehicle(undefined, 1)]));
+    rerender(m, 'https://example.com/fleet.geojson');
+    rerender(m, collection(fleet(1)));
+
+    expect(heard).toEqual([
+      [
+        { id: 'v0', from: vehicle('v0', 0, { speed: 0 }), to: undefined },
+        { id: 'v1', from: vehicle('v1', 1, { speed: 0 }), to: undefined }
+      ],
+      [{ id: 'v0', from: undefined, to: vehicle('v0', 0, { speed: 0 }) }]
     ]);
   });
 
@@ -403,7 +438,7 @@ describe('what later features build on (#138, #140)', () => {
     const m = mountLayer(collection(fleet(10)));
     const source = map.getSource(SOURCE_ID);
 
-    writerOf(m).draw(new Map([['v3', point(3.5)], ['v4', point(4.5)], ['nobody', point(0)]]));
+    writerOf(m).draw(new Map([['v3', at(3.5)], ['v4', at(4.5)], ['nobody', at(0)]]));
     expect(source.updateData).toHaveBeenLastCalledWith({
       remove: [],
       add: [],
@@ -430,13 +465,30 @@ describe('what later features build on (#138, #140)', () => {
     expect(source.setData).not.toHaveBeenCalled();
   });
 
+  it('draws features with other values of some properties than their data, and back', () => {
+    const map = register();
+    const m = mountLayer(collection([vehicle('v0', 0, { heading: 0, speed: 1 }), vehicle('v1', 1, { heading: 0 })]));
+    const source = map.getSource(SOURCE_ID);
+
+    writerOf(m).draw(new Map([['v0', { geometry: point(0.5), properties: { heading: 45 } }]]));
+    expect(source.updateData).toHaveBeenLastCalledWith({
+      remove: [],
+      add: [],
+      update: [{ id: 'v0', newGeometry: point(0.5), addOrUpdateProperties: [{ key: 'heading', value: 45 }] }]
+    });
+    expect(byId(source.data)['"v0"']).toEqual(vehicle('v0', 0.5, { heading: 45, speed: 1 }));
+
+    writerOf(m).draw(new Map([['v0', null]]));
+    expect(byId(source.data)['"v0"']).toEqual(vehicle('v0', 0, { heading: 0, speed: 1 }));
+  });
+
   it('draws them again on the new source after a style change, once it is done with its data', () => {
     const map = register();
     const m = mountLayer(collection(fleet(10)));
-    writerOf(m).draw(new Map([['v3', point(3.5)]]));
+    writerOf(m).draw(new Map([['v3', at(3.5)]]));
 
     changeStyle(map as never, 'https://example.com/style.json');
-    writerOf(m).draw(new Map([['v4', point(4.5)]]));
+    writerOf(m).draw(new Map([['v4', at(4.5)]]));
     map.respondToStyleRequest();
 
     const source = map.getSource(SOURCE_ID);

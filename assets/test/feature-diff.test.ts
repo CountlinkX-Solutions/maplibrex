@@ -207,11 +207,32 @@ describe('diffFeatures', () => {
   it('draws a feature at the geometry it is given instead of its own', () => {
     const before = index(collection(feat(1, point(0, 0)), feat(2, point(0, 0))));
     const after = index(collection(feat(1, point(9, 9)), feat(2, point(0, 0))));
-    const drawn = new Map([[1, point(4, 4)], [2, point(1, 1)], [3, point(7, 7)]]);
+    const drawn = new Map([
+      [1, { geometry: point(4, 4) }],
+      [2, { geometry: point(1, 1) }],
+      [3, { geometry: point(7, 7) }]
+    ]);
 
     expect(diffFeatures(before, after, drawn).diff.update).toEqual([
       { id: 1, newGeometry: point(4, 4), addOrUpdateProperties: [] },
       { id: 2, newGeometry: point(1, 1), addOrUpdateProperties: [] }
+    ]);
+  });
+
+  it('draws a feature with the values it is given of some properties instead of its own, keeping the others', () => {
+    const before = index(collection(feat(1, point(0, 0), { heading: 0, speed: 1 })));
+    const after = index(collection(feat(1, point(9, 9), { heading: 90, speed: 2 })));
+    const drawn = new Map([[1, { geometry: point(4, 4), properties: { heading: 45 } }]]);
+
+    expect(diffFeatures(before, after, drawn).diff.update).toEqual([
+      {
+        id: 1,
+        newGeometry: point(4, 4),
+        addOrUpdateProperties: [
+          { key: 'heading', value: 45 },
+          { key: 'speed', value: 2 }
+        ]
+      }
     ]);
   });
 
@@ -227,15 +248,23 @@ describe('diffFeatures', () => {
 });
 
 describe('featureMoves', () => {
-  it('lists the features whose geometry changed, came or went, by id', () => {
+  it('lists the features whose geometry changed, came or went, by id, as they were and as they are', () => {
     const from = index(collection(feat(1, point(0, 0)), feat(2, point(0, 0), { a: 1 }), feat(3, point(3, 3))));
     const to = index(collection(feat(1, point(1, 1)), feat(2, point(0, 0), { a: 2 }), feat(4, null)));
 
     expect(featureMoves(from, to)).toEqual([
-      { id: 1, from: point(0, 0), to: point(1, 1) },
-      { id: 4, from: undefined, to: null },
-      { id: 3, from: point(3, 3), to: undefined }
+      { id: 1, from: from.get(1), to: to.get(1) },
+      { id: 4, from: undefined, to: to.get(4) },
+      { id: 3, from: from.get(3), to: undefined }
     ]);
+  });
+
+  it('also lists those of the same geometry whose value of one of the properties given changed', () => {
+    const from = index(collection(feat(1, point(0, 0), { heading: 10, speed: 1 }), feat(2, point(0, 0), { heading: 10 }), feat(3)));
+    const to = index(collection(feat(1, point(0, 0), { heading: 10, speed: 2 }), feat(2, point(0, 0), { heading: 20 }), feat(3, point(0, 0), null)));
+
+    expect(featureMoves(from, to, ['heading'])).toEqual([{ id: 2, from: from.get(2), to: to.get(2) }]);
+    expect(featureMoves(from, to)).toEqual([]);
   });
 });
 
