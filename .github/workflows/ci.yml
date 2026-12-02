@@ -156,10 +156,20 @@ jobs:
           fi
           grep -q 'from"maplibre-gl"' "$bundle" \
             || { echo "::error::maplibre-gl is not an external import."; exit 1; }
-          # Terra Draw is imported when a <.draw> mounts: by name, never inlined.
+
+      # Terra Draw is for applications that draw (#121): the bundle never
+      # names it, so an application that does not draw needs neither the
+      # packages nor a build flag. maplibrex/draw imports it by name when a
+      # <.draw> mounts, and never inlines it.
+      - name: Assert Terra Draw is only in maplibrex/draw, and external there
+        run: |
+          if grep -q 'terra-draw' priv/static/assets/js/maplibrex.js; then
+            echo "::error::priv/static/assets/js/maplibrex.js names Terra Draw."
+            exit 1
+          fi
           for package in terra-draw terra-draw-maplibre-gl-adapter; do
-            grep -q "import(\"$package\")" "$bundle" \
-              || { echo "::error::$package is not an external import."; exit 1; }
+            grep -q "import(\"$package\")" priv/static/assets/js/draw.js \
+              || { echo "::error::maplibrex/draw does not import $package by name."; exit 1; }
           done
 
       # maplibrex/map-manager loads where maplibre-gl cannot, such as a Node

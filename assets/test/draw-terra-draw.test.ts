@@ -11,7 +11,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changeStyle } from '../js/maplibrex/core/style-change';
-import { DrawHook } from '../js/maplibrex/hooks';
+import { DrawHook } from '../js/maplibrex/hooks/draw-hook';
 import { loadTerraDraw } from '../js/maplibrex/utils/terra-draw-lazy-loader';
 import type { FakeMap } from './mocks/maplibre-gl';
 import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';

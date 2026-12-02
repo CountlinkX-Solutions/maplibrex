@@ -32,7 +32,7 @@ end
 - **Declarative** — components and assigns, not imperative JS glue.
 - **Reactive** — the map follows your assigns; the events you ask for flow back
   into `handle_event/3`.
-- **Small** — the published bundle is about 118 KB (36 KB gzipped). MapLibre GL is a
+- **Small** — the published bundle is about 112 KB (34 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
 - **Complete** — 35 components covering layers, sources, your own icons for
   symbol layers, controls, drawing and editing shapes, 3D terrain and sky,
@@ -135,7 +135,7 @@ in its `phx-hook` attribute:
 
 `AttributionControlHook`, `BackgroundLayerHook`, `CircleLayerHook`,
 `ControlButtonHook`, `ControlGroupHook`, `ControlHook`, `CustomLayerHook`,
-`DeckGlLayerHook`, `DrawHook`, `FillExtrusionLayerHook`, `FillLayerHook`,
+`DeckGlLayerHook`, `FillExtrusionLayerHook`, `FillLayerHook`,
 `FlowLayerHook`, `FullscreenControlHook`, `GeoJSONLayerHook`,
 `GeolocateControlHook`, `HeatmapLayerHook`, `HillshadeLayerHook`,
 `ImageHook`, `ImageSourceHook`, `LineLayerHook`, `MapHook`, `MarkerHook`,
@@ -143,6 +143,10 @@ in its `phx-hook` attribute:
 `RasterLayerHook`, `RasterTileSourceHook`, `ScaleControlHook`, `SkyHook`,
 `SymbolLayerHook`, `TerrainControlHook`, `TerrainHook`,
 `VectorTileSourceHook`, `VideoSourceHook`, `ZoomRangeHook`.
+
+`DrawHooks`, from `maplibrex/draw`, adds `DrawHook`, the hook of `<.draw>`,
+which is not in `MapHooks`: only an application that draws imports it,
+with Terra Draw (see [Drawing](#drawing)).
 
 If your application has a hook of its own under one of these names, a
 `MapHook` that wrapped a map before you adopted MaplibreX say, the two
