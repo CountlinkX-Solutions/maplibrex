@@ -1,8 +1,9 @@
 defmodule MaplibreX.DocExamplesTest.Examples do
   @moduledoc false
 
-  # Finds the HEEx examples in the README and in the docs of every module
-  # of the library, and compiles each one as a template (#29).
+  # Finds the HEEx examples in the README, in the guides of the docs extras
+  # (#120) and in the docs of every module of the library, and compiles each
+  # one as a template (#29).
   #
   # An example is markup in a code block: a paragraph of an indented or
   # fenced block whose first line starts with a tag (consecutive ones make
@@ -13,7 +14,7 @@ defmodule MaplibreX.DocExamplesTest.Examples do
   # attribute, a few map entries) on purpose. A paragraph of Elixir that has
   # markup in it, which is neither Elixir nor HEEx, is reported.
 
-  @readme Path.expand("../../README.md", __DIR__)
+  @root Path.expand("../..", __DIR__)
 
   @doc "The places examples come from: `{label, [markdown]}`."
   def sources do
@@ -24,7 +25,12 @@ defmodule MaplibreX.DocExamplesTest.Examples do
         {inspect(module), texts}
       end
 
-    [{"README.md", [File.read!(@readme)]} | docs]
+    guides =
+      for extra <- Mix.Project.config()[:docs][:extras], String.starts_with?(extra, "guides/") do
+        {extra, [File.read!(Path.join(@root, extra))]}
+      end
+
+    [{"README.md", [File.read!(Path.join(@root, "README.md"))]} | guides ++ docs]
   end
 
   defp doc_texts(module) do

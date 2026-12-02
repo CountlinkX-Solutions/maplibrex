@@ -106,6 +106,7 @@ defmodule MaplibreX.MixProject do
       extras: [
         "README.md",
         "guides/javascript-api.md",
+        "guides/pmtiles.md",
         "CHANGELOG.md",
         "CONTRIBUTING.md",
         "CODE_OF_CONDUCT.md",
