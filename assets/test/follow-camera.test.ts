@@ -321,47 +321,59 @@ describe('the user taking the camera', () => {
     expect(cameraUpdate(map)).not.toBeNull();
   });
 
-  it('follows the marker again right after a wheel zoom’s last frame, while MapLibre still counts it as zooming', () => {
-    const { map } = mountMap({ follow: 'truck' });
+  it('keeps the marker at the centre on every frame after a wheel zoom’s last one, at once, until MapLibre ends the zoom', () => {
+    const { m, map } = mountMap({ follow: 'truck' });
     const t = mountTruck({ lngLat: FAR });
     t.update({ ...truck, lngLat: [1.01, 0] });
     clock.frame(100);
-    map.userMove({ zoom: 11 }, { handler: 'scrollZoom', ended: false });
+    const wheel = new WheelEvent('wheel');
+    map.userMove({ zoom: 11, center: [1.1, 0.1] }, { handler: 'scrollZoom', ended: false, originalEvent: wheel });
 
-    // Its frames are drawn: for 200 ms MapLibre still says it moves, with no frame to come.
+    // Its last frame is drawn: MapLibre counts the wheel as active and
+    // zooming for 200 ms more, with no frame to come (maplibre-gl 5.24, 6.5
+    // and 6.20). The camera is on the marker on the next frame, and on every
+    // one after, with no glide: the zoom's frames had it at the centre.
     map.scrollZoom.active = false;
     map.scrollZoom.settling = true;
     expect(map.isMoving()).toBe(true);
-    clock.frame(200);
+    for (let at = 116; at <= 300; at += 16) {
+      clock.frame(at);
+      expect(map.center).toEqual(markerLngLat());
+    }
 
+    // The 200 ms are over: maplibre-gl 6.20 counts the map as moving until
+    // its next frame, which fires zoomend and moveend.
+    map.scrollZoom.settling = false;
+    expect(map.isMoving()).toBe(true);
+    clock.frame(316);
     expect(map.center).toEqual(markerLngLat());
+    map.userMove({}, { originalEvent: wheel });
+
+    for (let at = 332; at <= 1004; at += 16) {
+      clock.frame(at);
+      expect(map.center).toEqual(markerLngLat());
+    }
+    expect(map.center).toEqual([1.01, 0]);
+    expect(map.zoom).toBe(11);
+    expect(endings(m)).toEqual([]);
+    expect(clock.pending()).toBe(0);
   });
 
-  it('follows the marker again once a wheel zoom still counted as active has drawn no frame for a while, gliding back', () => {
-    // maplibre-gl 6.20 counts the wheel as active for the 200 ms after its last frame.
+  it('a rotation let go, its end still to come, is not stopped: the camera waits for it', () => {
+    // MapLibre ends a gesture, or starts its inertia, on the frame after the
+    // handler lets go; a jump meanwhile would stop it on maplibre-gl 5 and 6.5.
     const { map } = mountMap({ follow: 'truck' });
     const t = mountTruck({ lngLat: FAR });
     t.update({ ...truck, lngLat: [1.01, 0] });
-    clock.frame(100);
-    map.userMove({ zoom: 11 }, { handler: 'scrollZoom', ended: false });
+    map.userMove({ bearing: 10 }, { handler: 'dragRotate', ended: false });
+    map.dragRotate.active = false;
     map.jumpTo.mockClear();
 
-    clock.frame(150);
+    clock.frame(100);
     expect(map.jumpTo).not.toHaveBeenCalled();
-    clock.frame(250);
-    clock.frame(266);
-    expect(map.jumpTo).toHaveBeenCalled();
-    // The gap the marker made meanwhile closes, and never grows.
-    const gap = () => Math.abs(map.center[0] - markerLngLat()[0]);
-    let last = gap();
-    expect(last).toBeGreaterThan(0);
-    for (let at = 282; at <= 750; at += 16) {
-      clock.frame(at);
-      expect(gap()).toBeLessThanOrEqual(last + 1e-12);
-      last = gap();
-    }
-    clock.frame(800);
-    expect(map.center).toEqual(markerLngLat());
+    map.userMove({ bearing: 10 });
+    clock.framesUntil(1000);
+    expect(map.center).toEqual([1.01, 0]);
   });
 
   it('a rotation held still is not stopped: the camera waits for its next frame', () => {
