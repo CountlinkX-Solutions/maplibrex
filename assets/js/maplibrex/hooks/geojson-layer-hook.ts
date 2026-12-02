@@ -39,6 +39,14 @@
  * filter, the data) changes: whichever changed last wins. A `null` value
  * resets the property to its default.
  *
+ * Moves (#138). With `transition`, the Point features with ids of their
+ * own go to the positions new data gives them over that time, from where
+ * they are drawn, and the property `transitionHeading` names turns the
+ * short way with them (core/point-transitions.ts), for new data and pushes
+ * alike; `transitionMaxDistance` and reduced motion make a move a jump, as
+ * for a marker (#136). The source put on the map again ends the moves in
+ * progress, and so does the layer's removal.
+ *
  * `layer:update_data` (#137), from the server only, with `layer_id` and
  * any of `add`, `update` (whole features) and `remove` (ids), changes the
  * features of those ids in the data the layer shows (core/feature-changes.ts),
@@ -73,6 +81,7 @@ import { type ElementData, readData } from '../core/element-data';
 import { type FeatureCollection, indexFeatures } from '../core/feature-diff';
 import { idPlace, noChanges, readChanges, withChanges } from '../core/feature-changes';
 import { FeatureWriter } from '../core/feature-writer';
+import { PointTransitions, type TransitionOptions } from '../core/point-transitions';
 import { sharedState } from '../core/shared-state';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
@@ -107,6 +116,12 @@ interface GeoJSONLayerConfig {
   beforeId?: string | null;
   /** The CSS cursor over the layer's features (#114); see `cursorFor`, layer-hook.ts. */
   cursor?: string;
+  /** How long a point takes to move to a new position, in milliseconds (#138). */
+  transition?: number | null;
+  /** The property holding a point's heading, which turns during a move (#138). */
+  transitionHeading?: string | null;
+  /** The longest move, in metres on the ground: a longer one jumps (#138). */
+  transitionMaxDistance?: number | null;
 }
 
 /** What server commands set, over the rendered config. A command for the filter or data is kept as `{ value }`. */
@@ -127,6 +142,8 @@ interface GeoJSONLayerHookState {
   source: ManagedSource;
   /** Gives the source its data; what #138 and #140 build on. */
   writer: FeatureWriter;
+  /** Moves the points to their new positions over `transition` (#138). */
+  transitions: PointTransitions;
   layer: ManagedLayer;
   /** Every click and hover listener of the layer, made once; those it asks for are on the map. */
   listeners: Record<string, LayerListener>;
@@ -160,6 +177,14 @@ function inPlaceUpdates(writer: FeatureWriter): InPlaceUpdates {
 }
 
 const sourceIdOf = (config: GeoJSONLayerConfig) => `${config.id}-source`;
+
+/** How the points move (#138). */
+const transitionOptionsOf = (config: GeoJSONLayerConfig): TransitionOptions => ({
+  duration: config.transition,
+  maxDistance: config.transitionMaxDistance,
+  heading: config.transitionHeading,
+  cluster: config.source.cluster === true
+});
 
 /** The server command that changes part of the data (#137). */
 const UPDATE_DATA = 'layer:update_data';
@@ -291,10 +316,12 @@ export const GeoJSONLayerHook: LiveViewHook = {
 
       let managed: ManagedSource | undefined;
       const writer = new FeatureWriter(() => managed?.ownSource());
+      const transitions = new PointTransitions(writer);
+      transitions.configure(transitionOptionsOf(config));
       const source = new ManagedSource(mapId, sourceId, desiredSource(config, data, commanded), {
         label: `GeoJSON source "${sourceId}"`,
         inPlace: inPlaceUpdates(writer),
-        onAdd: (added, spec) => writer.added(added, spec),
+        onAdd: (added, spec) => transitions.sourceAdded(() => writer.added(added, spec)),
         listeners: {
           sourcedata: (e, map) => {
             // Data that waited for MapLibre to be done with the last goes now.
@@ -325,6 +352,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
         commanded,
         source,
         writer,
+        transitions,
         layer,
         listeners,
         stopCommands: () => {}
@@ -412,6 +440,8 @@ export const GeoJSONLayerHook: LiveViewHook = {
       // New data from the server is newer than data a command set.
       if (data !== state.data) state.commanded.data = undefined;
       Object.assign(state, { config, configText, data });
+      // Before the data: new data moves as the new options say.
+      state.transitions.configure(transitionOptionsOf(config));
       state.source.update(desiredSource(config, data, state.commanded));
       state.layer.update(desiredLayer(config, state.commanded));
       state.layer.setListeners(featureListenersFor(this, state.listeners));
@@ -429,6 +459,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
 
     try {
       state.stopCommands();
+      state.transitions.destroy();
       // The layer first: its source cannot go while it uses it.
       state.layer.destroy();
       state.source.destroy();

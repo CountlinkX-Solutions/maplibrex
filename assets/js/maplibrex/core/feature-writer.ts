@@ -204,6 +204,12 @@ export class FeatureWriter {
     };
   }
 
+  /** Whether a write would reach the source now: it is there, and done with the last one. */
+  ready(): boolean {
+    const source = this.ownSource();
+    return source != null && this.spec !== undefined && !isBusy(source);
+  }
+
   /** Send what waits, if the source is there and done; for each `sourcedata` of the source, and after each change. */
   flush(): void {
     if (this.telling || (!this.dataWaits && this.drawnWaits.size === 0)) return;
