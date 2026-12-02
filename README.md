@@ -83,14 +83,18 @@ npm install --prefix assets @deck.gl/core @deck.gl/layers \
                             @deck.gl/aggregation-layers @deck.gl/maplibre
 ```
 
-Only if you plan to use `<.draw>`, Terra Draw and its MapLibre adapter:
+If you skip them, step 3 adds the esbuild flag that lets the build succeed
+without them.
+
+Only if you plan to use `<.draw>`, Terra Draw and its MapLibre adapter, for
+the hook step 3 adds from `maplibrex/draw`:
 
 ```bash
 npm install --prefix assets terra-draw terra-draw-maplibre-gl-adapter
 ```
 
-If you skip either, step 3 adds the esbuild flag that lets the build succeed
-without it.
+An application that does not draw installs neither, and needs no flag for
+them: only `maplibrex/draw` imports Terra Draw.
 
 #### Which MapLibre GL version?
 
@@ -145,8 +149,22 @@ in its `phx-hook` attribute:
 `VectorTileSourceHook`, `VideoSourceHook`, `ZoomRangeHook`.
 
 `DrawHooks`, from `maplibrex/draw`, adds `DrawHook`, the hook of `<.draw>`,
-which is not in `MapHooks`: only an application that draws imports it,
-with Terra Draw (see [Drawing](#drawing)).
+which is not in `MapHooks`: only an application that draws imports it, once
+it has installed Terra Draw (step 2), and adds it next to `MapHooks`:
+
+```javascript
+import { MapHooks } from "maplibrex"
+import { DrawHooks } from "maplibrex/draw"
+
+const liveSocket = new LiveSocket("/live", Socket, {
+  longPollFallbackMs: 2500,
+  params: {_csrf_token: csrfToken},
+  hooks: {...colocatedHooks, ...MapHooks, ...DrawHooks},
+})
+```
+
+A `<.draw>` rendered without it draws nothing, and the browser console says
+which lines to add.
 
 If your application has a hook of its own under one of these names, a
 `MapHook` that wrapped a map before you adopted MaplibreX say, the two
@@ -181,19 +199,20 @@ generates. Only the esbuild profile changes; the tailwind profile below it has
 the same `NODE_PATH` line and keeps it.
 
 If you did not install the deck.gl packages, also add `--external:@deck.gl/*`
-at the end of the profile's `args`, and if you did not install Terra Draw,
-`--external:terra-draw*`:
+at the end of the profile's `args`:
 
 ```elixir
     args:
-      ~w(js/app.js --bundle ... --alias:@=. --external:@deck.gl/* --external:terra-draw*),
+      ~w(js/app.js --bundle ... --alias:@=. --external:@deck.gl/*),
 ```
 
-MaplibreX imports deck.gl when a `<.deckgl_layer>` mounts, and Terra Draw
-when a `<.draw>` does, and esbuild resolves those imports at build time:
-with neither the packages nor the flag the build stops with
-`Could not resolve "@deck.gl/core"`, or `"terra-draw"`. With the packages
-installed, leave the flag out; esbuild then includes them in `app.js`.
+MaplibreX imports deck.gl when a `<.deckgl_layer>` mounts, and esbuild
+resolves that import at build time: with neither the packages nor this flag
+the build stops with `Could not resolve "@deck.gl/core"`. With the packages
+installed, leave the flag out; esbuild then includes deck.gl in `app.js`.
+Terra Draw needs no flag: the bundle does not import it, and
+`maplibrex/draw`, which does, is imported only by an application that
+installed it.
 
 With a `path:` dependency there is no `deps/maplibrex` for `NODE_PATH` to find.
 Import the bundle by its path instead, relative to `assets/js/app.js`. For
@@ -201,10 +220,12 @@ Import the bundle by its path instead, relative to `assets/js/app.js`. For
 
 ```javascript
 import { MapHooks } from "../../../maplibrex/priv/static/assets/js/maplibrex.js"
+// Only to draw:
+import { DrawHooks } from "../../../maplibrex/priv/static/assets/js/draw.js"
 ```
 
 Keep the `assets/node_modules` entry in `NODE_PATH`: the bundle still imports
-`maplibre-gl` from there.
+`maplibre-gl` from there, and `draw.js` imports Terra Draw from there.
 
 ### 4. maplibre-gl v6 only: serve the worker
 
@@ -370,8 +391,9 @@ and rendered again under the same id (behind `:if`, say). `deckgl_layer` too
 can come before or after its map, follows its assigns and comes back on a map
 rendered again under its id; several on one map draw in the order of the
 template. `draw` lets the user draw and edit shapes, which reach your
-LiveView as GeoJSON; it too can come before or after its map, and its shapes
-come back after a map style change and on a map rendered again under its id.
+LiveView as GeoJSON; its hook comes from `maplibrex/draw` (see step 3). It
+too can come before or after its map, and its shapes come back after a map
+style change and on a map rendered again under its id.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on

@@ -27,6 +27,10 @@ change, listed under "Breaking" in the changelog (while MaplibreX is below
   `requireMap` and `followMap`, and their types, and nothing else: no
   hooks, and so no maplibre-gl. Code that imports them from there loads in
   Node; see [Testing code that follows a map](#testing-code-that-follows-a-map).
+* `maplibrex/draw`, which exports `DrawHooks`, and nothing else: the hook
+  of `<.draw>`, `DrawHook`, to give `LiveSocket` next to `MapHooks` (see the
+  README). It is apart from `MapHooks` because it imports Terra Draw, which
+  only an application that draws installs.
 
 The rest of what the package exports is internal; see
 [Internal exports](#internal-exports).
@@ -38,9 +42,11 @@ import { MapManager, followMap, useMap, requireMap } from "maplibrex"
 ```
 
 There is one registry of maps on the page, the one the hooks register
-them in: `maplibrex` and `maplibrex/map-manager` keep their maps in it,
-and so does a second copy of the same version of MaplibreX, imported by
-another path.
+them in: `maplibrex`, `maplibrex/map-manager` and `maplibrex/draw` keep
+their maps in it, and so does a second copy of the same version of
+MaplibreX, imported by another path. The same holds for the style changes
+the map hook makes, which the drawing of `maplibrex/draw` waits for, and
+for the cursor over a map's canvas, which its layers and drawings share.
 
 The signatures below are TypeScript, with MapLibre's map type:
 `import type { Map } from "maplibre-gl"`.
