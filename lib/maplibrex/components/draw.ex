@@ -18,21 +18,41 @@ defmodule MaplibreX.Components.Draw do
 
   ## Installation
 
-  Terra Draw and its MapLibre adapter are optional peer dependencies: only an
-  application that uses this component installs them.
+  The component's hook is not in `MapHooks`: it comes from `maplibrex/draw`,
+  which imports Terra Draw, so that an application that does not draw never
+  needs Terra Draw, nor a build flag for it. An application that draws
+  installs Terra Draw and its MapLibre adapter, optional peer dependencies of
+  MaplibreX:
 
   ```bash
   npm install --prefix assets terra-draw terra-draw-maplibre-gl-adapter
   ```
 
-  MaplibreX imports them when the first `<.draw>` mounts. The esbuild profile
-  Phoenix generates then includes them in `app.js`. An application that does
-  not install them adds `--external:terra-draw*` to that profile's `args`, as
-  it adds `--external:@deck.gl/*` without deck.gl: esbuild resolves the import
-  at build time, and stops with `Could not resolve "terra-draw"` otherwise.
-  Without the packages, a `<.draw>` logs an error in the browser console that
-  names them, and draws nothing. The component needs Terra Draw 1.40 or
-  later and its adapter 1.5 or later, which support maplibre-gl 5 and 6.
+  and, in `assets/js/app.js`, adds `DrawHooks` to the LiveSocket's hooks,
+  next to `MapHooks`:
+
+  ```javascript
+  import { MapHooks } from "maplibrex"
+  import { DrawHooks } from "maplibrex/draw"
+
+  const liveSocket = new LiveSocket("/live", Socket, {
+    // ...
+    hooks: {...colocatedHooks, ...MapHooks, ...DrawHooks},
+  })
+  ```
+
+  `maplibrex/draw` resolves as `maplibrex` does (see the README); with a
+  `path:` dependency, import `priv/static/assets/js/draw.js` by its path.
+  The hook imports Terra Draw when the first `<.draw>` mounts, so with an
+  esbuild profile that splits code (`--splitting`) Terra Draw is loaded only
+  then. The component needs Terra Draw 1.40 or later and its adapter 1.5 or
+  later, which support maplibre-gl 5 and 6.
+
+  A `<.draw>` rendered without `DrawHooks` draws nothing. LiveView logs
+  `unknown hook found for "DrawHook"` in the browser console, and the
+  `maplibrex` bundle, which imports no Terra Draw, adds which lines to add,
+  with a LiveView that reports the missing hook to the page (1.2.15
+  does).
 
   ## Modes
 

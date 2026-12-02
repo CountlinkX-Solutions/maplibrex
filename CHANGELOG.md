@@ -7,25 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Upgrading from 0.4.1
-
-1. If your application does not install Terra Draw, add
-   `--external:terra-draw*` to the `args` of its esbuild profile, next to
-   `--external:@deck.gl/*` ([#121]). The bundle imports Terra Draw for
-   `<.draw>`, and esbuild resolves that import at build time: without the
-   packages or the flag, it stops with `Could not resolve "terra-draw"`.
-
 ### Added
 
 - `<.draw>` lets the user draw and edit shapes on the map, such as the
   geofences of a fleet, and sends them to the LiveView as GeoJSON
   ([#121]):
   `<.draw id="geofences" map_id="map" mode={@mode} modes={[:polygon, :rectangle, :circle, :select]} events={["draw:created", "draw:updated", "draw:deleted"]} />`.
-  It draws with Terra Draw, an optional peer dependency as deck.gl is: an
-  application that uses the component installs `terra-draw` and
-  `terra-draw-maplibre-gl-adapter`, which MaplibreX imports when the first
-  `<.draw>` mounts, and which never end up in its bundle; without them, the
-  component logs an error that names them. The modes are `:polygon`,
+  It draws with Terra Draw, which only an application that draws installs:
+  its hook is not in `MapHooks` but in a new entry point, `maplibrex/draw`,
+  so the `maplibrex` bundle imports no Terra Draw, and an application that
+  does not draw changes nothing. One that draws installs `terra-draw` and
+  `terra-draw-maplibre-gl-adapter`, optional peer dependencies, and adds two
+  lines to `app.js`: `import { DrawHooks } from "maplibrex/draw"`, and
+  `...DrawHooks` in the LiveSocket's hooks, after `...MapHooks`.
+  `maplibrex/draw` imports Terra Draw when the first `<.draw>` mounts. A
+  `<.draw>` whose hook is missing draws nothing, and the browser console
+  says which lines to add. The modes are `:polygon`,
   `:rectangle`, `:circle`, `:line`, `:point` and `:select`, in which the
   user moves a shape, drags, adds and deletes the corners of a polygon and
   the points of a line, resizes a rectangle or a circle, which stay a
