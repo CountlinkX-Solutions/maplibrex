@@ -323,5 +323,43 @@ describe('<.draw> with Terra Draw (#121)', () => {
       expect(shown()).toHaveLength(3);
     });
   });
+
+  it('a drawn shape takes the integer id the LiveView replies with: one shape on the map, edited under that id (#131)', async () => {
+    const map = mapForDrawing();
+    const config = (mode: string) => ({ id: 'geo', mapId: 'map', mode, modes: ALL_MODES, events: 'all' });
+    const pushed: [string, any][] = [];
+    let mounted!: MountedHook;
+    // As LiveView 1.1+ answers: the re-render first (the LiveView stored the shape as 42), then the reply.
+    const pushEvent = (event: string, payload: any) => {
+      pushed.push([event, payload]);
+      if (event !== 'draw:created') return Promise.resolve(undefined);
+      return Promise.resolve().then(() => {
+        const stored = { ...payload.feature, id: 42 };
+        mounted.update(config('point'), (el) => el.setAttribute('data-features', JSON.stringify([stored])));
+        return { id: 42 };
+      });
+    };
+    mounted = mountHook(DrawHook, config('point'), '', { pushEvent });
+    await settle();
+
+    click(map, 100, 200);
+    await settle();
+
+    expect(Object.keys(drawn(map, 'point'))).toEqual(['42']);
+    expect(drawn(map, 'point')['42'].id).toBe(42);
+
+    mounted.update(config('select'));
+    click(map, 100, 200);
+    pointer(map, 'pointerdown', 100, 200);
+    for (const x of [110, 120, 130, 140, 150]) pointer(map, 'pointermove', x, 200);
+    pointer(map, 'pointerup', 150, 200);
+    await settle();
+
+    expect(pushed.map(([event, { feature }]) => [event, feature.id])).toEqual([
+      ['draw:created', expect.any(String)],
+      ['draw:updated', 42]
+    ]);
+    expect(error).not.toHaveBeenCalled();
+  });
 });
 
