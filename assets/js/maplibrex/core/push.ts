@@ -78,9 +78,11 @@ export function wantsEvent(hook: EventPusher, event: string): boolean {
  * for the event, or `pushEvent` threw). Otherwise `true`, or, when
  * `pushEvent` returned a promise, a promise that resolves (and never rejects)
  * once that one settles: LiveView has the server's answer, and has patched in
- * the re-render that came with it, or the push failed.
+ * the re-render that came with it, or the push failed. It resolves with the
+ * server's reply, the map of a `{:reply, map, socket}`, which a hook may act
+ * on (#131); with `undefined` when there is none or the push failed.
  */
-export type PushOutcome = boolean | Promise<void>;
+export type PushOutcome = boolean | Promise<unknown>;
 
 /**
  * Push `event` with `payload` from `hook`, if its component asked for it, and
@@ -123,13 +125,17 @@ function deliver(event: string, send: () => unknown): PushOutcome {
 /**
  * Catch the rejection of `result`, if it is a promise: an event that could not
  * be delivered is dropped. Returns a promise that resolves once `result`
- * settles, either way, or `undefined` when `result` is not a promise.
+ * settles, with its value (the server's reply), or with `undefined` when it
+ * rejected; `undefined` when `result` is not a promise.
  */
-function settle(result: unknown, event: string): Promise<void> | undefined {
+function settle(result: unknown, event: string): Promise<unknown> | undefined {
   if (result !== null && typeof result === 'object' && typeof (result as PromiseLike<unknown>).then === 'function') {
     return Promise.resolve(result as PromiseLike<unknown>).then(
-      () => undefined,
-      (error: unknown) => logger.debug(`[MaplibreX] Could not push ${event}:`, error)
+      (reply: unknown) => reply,
+      (error: unknown) => {
+        logger.debug(`[MaplibreX] Could not push ${event}:`, error);
+        return undefined;
+      }
     );
   }
   return undefined;

@@ -687,6 +687,16 @@ describe('push says what became of the push (#49)', () => {
     await flush();
     expect(settled).toEqual(['failed', 'answered']);
   });
+
+  it("resolves with the server's reply: a hook can act on it (#131), and with undefined when it gave none or the push failed", async () => {
+    const replied = push(hook(() => Promise.resolve({ id: 42 }), ALL), 'map:moved', {});
+    const unanswered = push(hook(() => Promise.resolve(undefined), ALL), 'map:moved', {});
+    const failed = push(hook(() => Promise.reject(new Error('push timeout')), ALL), 'map:moved', {});
+
+    await expect(replied).resolves.toEqual({ id: 42 });
+    await expect(unanswered).resolves.toBeUndefined();
+    await expect(failed).resolves.toBeUndefined();
+  });
 });
 
 describe("the map's dispatcher sends the pushes an application asks for itself", () => {
