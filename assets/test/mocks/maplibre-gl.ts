@@ -35,6 +35,11 @@
  *   `prerender`, then `render`, with the arguments MapLibre 5 and 6 pass.
  * - `renderFrame()` throws MapLibre's render-loop `TypeError` while terrain
  *   is on and a style rebuilt from scratch is still loading (#51, #78).
+ * - Images (#123): `addImage` and its siblings keep the style's `images`; a
+ *   style rebuilt from scratch and `remove()` drop them, a style diffed in
+ *   keeps them. `loadImage` waits for the test (`respondToImageRequest`),
+ *   and `requestImages()` is what a tile's symbols get, a missing image
+ *   warned about as maplibre-gl 6 warns.
  * - On a globe the camera works as MapLibre's (#74): a centre given without
  *   a zoom changes the zoom by the latitude, and a new zoom limit leaves a
  *   "globe" map's zoom past it until the next camera change.
@@ -333,6 +338,33 @@ function createSource(id: string, specification: Record<string, any>): Record<st
     }
   }
   return source;
+}
+
+/** An image of the style, as `getImage` returns it: MapLibre's `StyleImage`. */
+export interface FakeStyleImage {
+  /** Its pixels: MapLibre's `RGBAImage`, a copy of what was given. */
+  data: { width: number; height: number; data: Uint8Array };
+  pixelRatio: number;
+  sdf: boolean;
+  /** Bumped by each `updateImage`. */
+  version: number;
+  /** The object `addImage` was given, unless an `HTMLImageElement` or `ImageBitmap`: a `StyleImageInterface` when it has `render`. */
+  userImage?: any;
+}
+
+/** Whether `image` is one MapLibre reads its pixels from (`browser.getImageData`): an `HTMLImageElement` or an `ImageBitmap`. */
+function isDecodedImage(image: unknown): boolean {
+  return (
+    image instanceof HTMLImageElement ||
+    (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap)
+  );
+}
+
+/** A copy of the pixels of `image`: transparent ones for a decoded image, which jsdom cannot read. */
+function pixelsOf(image: any): FakeStyleImage['data'] {
+  const { width, height } = image;
+  const data = !isDecodedImage(image) && image.data ? new Uint8Array(image.data) : new Uint8Array(width * height * 4);
+  return { width, height, data };
 }
 
 export class FakeMap extends Emitter {
@@ -736,6 +768,8 @@ export class FakeMap extends Emitter {
     this.sources.clear();
     this.layers.clear();
     this.layerOrder = [];
+    // The new style has an image manager of its own, empty.
+    this.images.clear();
     // The terrain stays until the new style loads, as MapLibre's map keeps it.
     this.emit('styledataloading', { type: 'styledataloading', dataType: 'style' });
   }
@@ -979,11 +1013,142 @@ export class FakeMap extends Emitter {
   /** Like MapLibre, `undefined` until the style document has loaded. */
   getStyle = (): StyleSpec | undefined => (this.styleDocumentLoaded ? this.serializeStyle() : undefined);
 
-  /** No images are modelled; like MapLibre, it goes through `Style._checkLoaded()`. */
+  /** The ids of the style's images; like MapLibre, it goes through `Style._checkLoaded()`. */
   listImages = (): string[] => {
     this.checkLoaded();
-    return [];
+    return [...this.images.keys()];
   };
+
+  // ---------------------------------------------------------------------
+  // Images (#123), as maplibre-gl 6.5.0 (`ui/map.ts`, `style/style.ts`,
+  // `render/image_manager.ts`) and 5.x handle them
+  // ---------------------------------------------------------------------
+
+  /**
+   * The style's images, by id: MapLibre's `ImageManager.images`. `addImage`
+   * stores a new record (a copy of the pixels, `pixelRatio`, `sdf`, and the
+   * object given as `userImage` unless it is an `HTMLImageElement` or an
+   * `ImageBitmap`), `updateImage` replaces the pixels of the same record.
+   * Unlike MapLibre's style methods, none of them waits for the style to
+   * load: MapLibre does not either. A style rebuilt from scratch, and
+   * `remove()`, drop them without calling any `onRemove` (`Style._remove`
+   * calls none); a style diffed in keeps them.
+   */
+  images = new Map<string, FakeStyleImage>();
+  /**
+   * Test-only: the ids of the images added or removed, in order. MapLibre
+   * marks them changed (`Style._afterImageUpdated`) and reloads the tiles
+   * that asked for them (`_updateTilesForChangedImages`), so a symbol that
+   * names an image shows it once it is added.
+   */
+  imageChanges: string[] = [];
+  /** Test-only: the `loadImage` requests not answered yet; see `respondToImageRequest`. */
+  imageRequests: { url: string; resolve: (response: unknown) => void; reject: (error: unknown) => void }[] = [];
+
+  addImage = vi.fn((id: string, image: any, options: { pixelRatio?: number; sdf?: boolean } = {}) => {
+    this.logStyleCall(`addImage ${id}`);
+    const { pixelRatio = 1, sdf = false } = options;
+    const element = isDecodedImage(image);
+    if (!element && (image?.width === undefined || image?.height === undefined)) {
+      this.fireError(
+        'Invalid arguments to map.addImage(). The second argument must be an `HTMLImageElement`, `ImageData`, `ImageBitmap`, ' +
+          'or object with `width`, `height`, and `data` properties with the same format as `ImageData`'
+      );
+      return this;
+    }
+    if (this.images.has(id)) {
+      this.fireError(`An image named "${id}" already exists.`);
+      return this;
+    }
+    const record: FakeStyleImage = { data: pixelsOf(image), pixelRatio, sdf, version: 0, userImage: element ? undefined : image };
+    this.images.set(id, record);
+    this.imageChanges.push(id);
+    record.userImage?.onAdd?.(this, id);
+    return this;
+  });
+
+  getImage = vi.fn((id: string): FakeStyleImage | undefined => this.images.get(id));
+
+  hasImage = vi.fn((id: string): boolean => {
+    if (!id) {
+      this.fireError('Missing required image id');
+      return false;
+    }
+    return this.images.has(id);
+  });
+
+  updateImage = vi.fn((id: string, image: any) => {
+    const existing = this.images.get(id);
+    if (!existing) {
+      this.fireError('The map has no image with that id. If you are adding a new image use `map.addImage(...)` instead.');
+      return this;
+    }
+    const data = pixelsOf(image);
+    if (data.width !== existing.data.width || data.height !== existing.data.height) {
+      this.fireError('The width and height of the updated image must be that same as the previous version of the image');
+      return this;
+    }
+    existing.data = data;
+    existing.version += 1;
+    return this;
+  });
+
+  removeImage = vi.fn((id: string) => {
+    this.logStyleCall(`removeImage ${id}`);
+    const image = this.images.get(id);
+    if (!image) {
+      this.fireError(`An image named "${id}" does not exist.`);
+      return;
+    }
+    this.images.delete(id);
+    this.imageChanges.push(id);
+    image.userImage?.onRemove?.();
+  });
+
+  /** MapLibre's `loadImage`: a request the test answers (`respondToImageRequest`) or fails (`failImageRequest`). */
+  loadImage = vi.fn(
+    (url: string) => new Promise((resolve, reject) => this.imageRequests.push({ url, resolve, reject }))
+  );
+
+  /** Test-only: answer the oldest `loadImage` request for `url` with `image`, as `{ data: image }`. */
+  respondToImageRequest(url: string, image: unknown): void {
+    this.takeImageRequest(url).resolve({ data: image, cacheControl: undefined, expires: undefined });
+  }
+
+  /** Test-only: fail the oldest `loadImage` request for `url` with `error`. */
+  failImageRequest(url: string, error: unknown = new Error(`Could not load image at ${url}`)): void {
+    this.takeImageRequest(url).reject(error);
+  }
+
+  private takeImageRequest(url: string): (typeof this.imageRequests)[number] {
+    const request = this.imageRequests.find((candidate) => candidate.url === url);
+    if (!request) throw new Error(`FakeMap: no loadImage request for ${url}`);
+    this.imageRequests.splice(this.imageRequests.indexOf(request), 1);
+    return request;
+  }
+
+  /**
+   * Test-only: what a tile's symbols get when they ask for the images
+   * `ids` (`ImageManager._getImagesForIds`, maplibre-gl 6.5.0): the images
+   * the style has. For each missing one MapLibre fires `styleimagemissing`
+   * and then warns, whatever the listeners did (6.x no longer looks again
+   * after the event, as 5.x does).
+   */
+  requestImages(ids: string[]): Record<string, FakeStyleImage> {
+    const found: Record<string, FakeStyleImage> = {};
+    for (const id of ids) {
+      const image = this.images.get(id);
+      if (image) found[id] = image;
+    }
+    for (const id of ids.filter((candidate) => !(candidate in found))) {
+      this.emit('styleimagemissing', { type: 'styleimagemissing', id });
+      console.warn(
+        `Image "${id}" could not be loaded. Please make sure you have added the image before it is needed with map.addImage(), ` +
+          'resolved it with map.setMissingStyleImageResolver(), or included it in a "sprite" property in your style.'
+      );
+    }
+    return found;
+  }
 
   addSource = vi.fn((id: string, spec: any) => {
     this.logStyleCall(`addSource ${id}`);
@@ -1393,6 +1558,7 @@ export class FakeMap extends Emitter {
     this.sources.clear();
     this.layers.clear();
     this.layerOrder = [];
+    this.images.clear();
     this.gl.loseContext();
     this.removed = true;
     this.emit('remove', { type: 'remove' });

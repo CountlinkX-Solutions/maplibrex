@@ -53,7 +53,8 @@ import {
   ControlHook,
   ControlButtonHook,
   ControlGroupHook,
-  ZoomRangeHook
+  ZoomRangeHook,
+  ImageHook
 } from './maplibrex/hooks';
 
 /**
@@ -93,7 +94,8 @@ export const MapHooks = {
   ControlHook,
   ControlButtonHook,
   ControlGroupHook,
-  ZoomRangeHook
+  ZoomRangeHook,
+  ImageHook
 };
 
 // Export individual hooks for advanced usage
@@ -130,7 +132,8 @@ export {
   ControlHook,
   ControlButtonHook,
   ControlGroupHook,
-  ZoomRangeHook
+  ZoomRangeHook,
+  ImageHook
 } from './maplibrex/hooks';
 
 // The JavaScript API for application code (guides/javascript-api.md, #101):
