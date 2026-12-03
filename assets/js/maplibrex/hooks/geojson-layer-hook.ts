@@ -412,7 +412,10 @@ export const GeoJSONLayerHook: LiveViewHook = {
           sourcedata: (e, map) => {
             try {
               // What MapLibre shows from its next render, before anything new goes to the source (#172).
-              writer.shownIf(() => sourceSettled(map, sourceId));
+              // Not at `metadata`: once its worker is done with a write, the source fires it right before
+              // `content`, on which the tiles start reloading, so it finds the source settled before the
+              // tiles have the write (`GeoJSONSource._dispatchWorkerUpdate`, maplibre-gl 5.15.0 and 6.5.0).
+              if (e?.sourceDataType !== 'metadata') writer.shownIf(() => sourceSettled(map, sourceId));
               // Data that waited for MapLibre to be done with the last goes now.
               writer.flush();
             } catch (error) {

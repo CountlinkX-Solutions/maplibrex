@@ -172,6 +172,28 @@ function settle(map: FakeMap, id = FLEET): void {
   map.emit('sourcedata', { type: 'sourcedata', sourceId, dataType: 'source', isSourceLoaded: true, tile: {} });
 }
 
+/**
+ * MapLibre takes the last write of the layer's source as maplibre-gl 5 and
+ * 6 do (`GeoJSONSource._dispatchWorkerUpdate`): its worker done, the source
+ * fires `metadata`, then `content`, on which the tiles that hold the
+ * changed features start reloading; each of them fires once it has
+ * loaded. `between` runs after each event before the last tile's.
+ */
+function mapLibreDrawsTheWrite(map: FakeMap, between: () => void, id = FLEET): void {
+  const sourceId = `${id}-source`;
+  const event = (extra: Record<string, unknown>) => map.emit('sourcedata', { type: 'sourcedata', sourceId, dataType: 'source', ...extra });
+  map.getSource(sourceId).workerBusy = false;
+  event({ sourceDataType: 'metadata', isSourceLoaded: true });
+  between();
+  map.setTilesLoading(true);
+  event({ sourceDataType: 'content', isSourceLoaded: false });
+  between();
+  event({ tile: {}, isSourceLoaded: false });
+  between();
+  map.setTilesLoading(false);
+  event({ tile: {}, isSourceLoaded: true });
+}
+
 /** Where the layer's source holds the feature `featureId`. */
 function written(map: FakeMap, featureId: unknown, id = FLEET): [number, number] {
   return map.getSource(`${id}-source`).data.features.find((f: Feature) => f.id === featureId).geometry.coordinates;
@@ -227,6 +249,16 @@ describe('following a feature of a layer', () => {
 
     map.setTilesLoading(false);
     settle(map);
+    expect(map.center).toEqual([2, 0]);
+  });
+
+  it('stays on the point MapLibre shows through the events MapLibre fires before it reloads the tiles of a write', () => {
+    const { map } = mountMap({ follow: feature('v1') });
+    const layer = mountLayer([vehicle('v1', FAR)]);
+    settle(map);
+
+    rerenderLayer(layer, [vehicle('v1', [2, 0])]);
+    mapLibreDrawsTheWrite(map, () => expect(map.center).toEqual(FAR));
     expect(map.center).toEqual([2, 0]);
   });
 
