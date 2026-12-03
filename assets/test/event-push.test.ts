@@ -420,7 +420,7 @@ function sourceScenario(hook: unknown, config: Config, change: Config, reportsEv
       ...(reportsEvents
         ? ([
             ['source:data', { ...src, data_type: 'source', source_data_type: 'content', tile: { coord: { x: 1, y: 2, z: 3 }, isSourceLoaded: false } }],
-            ['source:error', { ...src, error: 'Tile failed', tile }]
+            ['source:error', { ...src, error: 'Tile failed', tile: { z: 3, x: 1, y: 2 } }]
           ] as Push[])
         : []),
       ['source:removed', src]

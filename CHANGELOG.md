@@ -23,6 +23,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Phoenix logs at the debug level. "Errors" in `MaplibreX.Components.Map`
   documents the payload.
 
+### Fixed
+
+- `source:error` reaches the LiveView when a tile of a vector tile source
+  fails to load ([#180]). Its payload carried MapLibre's whole tile object,
+  which for a vector tile refers back to the window: it could not be
+  encoded as JSON, and the push was dropped, said in the browser console
+  only with debug logging on. `"tile"` is now the tile's coordinates,
+  `%{"z" => z, "x" => x, "y" => y}`, as in `map:error`. Where the event
+  did arrive, as for a raster tile source, `"tile"` changes shape: it was
+  MapLibre's undocumented internals of the tile, nulls included, and is
+  now those coordinates. `source:error` also carries `"status"` and
+  `"url"` for a request that failed, with the same rules as `map:error`:
+  each of them, and `"tile"`, only when MapLibre gives it. `"source_id"`
+  and `"error"` are as before.
+
 ## [0.6.1] - 2026-12-02
 
 Fixes to editing shapes in the select mode of `<.draw>`. The midpoint of an
@@ -2191,6 +2206,7 @@ First public release.
 [#157]: https://github.com/CountlinkX-Solutions/maplibrex/issues/157
 [#161]: https://github.com/CountlinkX-Solutions/maplibrex/issues/161
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
+[#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.1...HEAD
 [0.6.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0

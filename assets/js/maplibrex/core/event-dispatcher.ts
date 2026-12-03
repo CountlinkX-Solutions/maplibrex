@@ -17,50 +17,13 @@ import type {
 } from '../types';
 import { debounce } from '../utils/debounce';
 import { type Camera, CameraReports } from './camera-reports';
+import { type MapLibreErrorEvent, errorOrigin } from './error-origin';
 import { essentialOption, given } from './options';
 import { type PushOutcome, push, request } from './push';
 import { changeStyle } from './style-change';
 
 /** The map event names MapLibre accepts. */
 type MapEventName = keyof MapEventType;
-
-/**
- * What MapLibre's `error` event carries that `map:error` reads (#167), the
- * same in maplibre-gl 5 and 6. An error of a source (its TileJSON or its data
- * failed to load, or one of its tiles) has the source's `sourceId`, and an
- * error of one tile has the `tile` too. A request that failed rejects with an
- * AJAXError, the event's `error`, which has the HTTP `status` (0 when no
- * response came) and the `url` requested. The other fields are typed
- * `unknown` and checked before use: neither major declares them on the
- * event, and maplibre-gl 5 types the event as the DOM's `ErrorEvent`.
- */
-interface MapLibreErrorEvent {
-  error?: { message?: string; status?: unknown; url?: unknown } | null;
-  sourceId?: unknown;
-  tile?: { tileID?: { canonical?: { z?: unknown; x?: unknown; y?: unknown } | null } | null } | null;
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-/**
- * Where the error of `event` came from, as far as MapLibre says: each key
- * only when MapLibre gives a value of its type, so that the LiveView never
- * gets a `nil` for one.
- */
-function errorOrigin(event: MapLibreErrorEvent): Pick<MapErrorEventPayload, 'sourceId' | 'status' | 'url' | 'tile'> {
-  const origin: Pick<MapErrorEventPayload, 'sourceId' | 'status' | 'url' | 'tile'> = {};
-  if (typeof event.sourceId === 'string') origin.sourceId = event.sourceId;
-
-  const { status, url } = event.error ?? {};
-  if (isFiniteNumber(status)) origin.status = status;
-  if (typeof url === 'string') origin.url = url;
-
-  const { z, x, y } = event.tile?.tileID?.canonical ?? {};
-  if (isFiniteNumber(z) && isFiniteNumber(x) && isFiniteNumber(y)) origin.tile = { z, x, y };
-  return origin;
-}
 
 export class EventDispatcher {
   private hook: HookContext;

@@ -25,7 +25,8 @@
  *   `source:added` was pushed: right away, or, while layers still use the
  *   source, when the last of them leaves the map;
  * - `source:data` and `source:error`, for the source's map events, from the
- *   sources that report them;
+ *   sources that report them; `source:error` says where the error came from
+ *   as `map:error` does (core/error-origin.ts), the tile as its coordinates;
  * - `source:error`, when MapLibre throws while adding or replacing the source.
  *
  * The map listeners behind `source:data` (`sourcedata` and
@@ -36,6 +37,7 @@
  */
 
 import type { HookContext, LiveViewHook } from '../types';
+import { errorOrigin } from '../core/error-origin';
 import { type InPlaceUpdates, ManagedSource, type SourceListener, type SourceSpec } from '../core/managed-source';
 import { type EventPusher, push, wantsEvent } from '../core/push';
 
@@ -111,12 +113,16 @@ export function createSourceHook(definition: SourceHookDefinition): LiveViewHook
     return {
       sourcedata: data,
       sourcedataloading: data,
-      error: (e) =>
+      error: (e) => {
+        // Where it came from as map:error says it (#180), but for the
+        // source's id: the event is about this source, which `source_id` names.
+        const { sourceId: _sourceId, ...origin } = errorOrigin(e);
         push(hook, 'source:error', {
           source_id: id,
           error: e.error ? e.error.message : 'Unknown error',
-          tile: e.tile
-        })
+          ...origin
+        });
+      }
     };
   }
 

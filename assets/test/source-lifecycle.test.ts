@@ -20,7 +20,7 @@ import {
   VideoSourceHook
 } from '../js/maplibrex/hooks';
 import { FakeMap } from './mocks/maplibre-gl';
-import { type MountedHook, mountHook, renderLiveView, resetEnvironment, withEvents } from './helpers';
+import { AJAXError, type MountedHook, mountHook, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
 interface InPlaceChange {
   /** The config keys changed. */
@@ -693,7 +693,7 @@ describe('a source with its id already on the map (#46)', () => {
 describe('source events', () => {
   const tile = { tileID: { canonical: { x: 1, y: 2, z: 3 } } };
 
-  it.each(REPORTING)('%s pushes source:data and source:error with the same payloads as before, for its own source only', (_name, c) => {
+  it.each(REPORTING)('%s pushes source:data and source:error for its own source only', (_name, c) => {
     const map = register();
     const m = mountHook(c.hook, configFor(c));
     m.hook.pushEvent.mockClear();
@@ -711,8 +711,8 @@ describe('source events', () => {
         tile: { coord: { x: 1, y: 2, z: 3 }, isSourceLoaded: false }
       }],
       ['source:data', { source_id: ID, data_type: 'source', source_data_type: 'metadata', tile: undefined }],
-      ['source:error', { source_id: ID, error: 'Tile failed', tile }],
-      ['source:error', { source_id: ID, error: 'Unknown error', tile: undefined }]
+      ['source:error', { source_id: ID, error: 'Tile failed', tile: { z: 3, x: 1, y: 2 } }],
+      ['source:error', { source_id: ID, error: 'Unknown error' }]
     ]);
   });
 
@@ -743,6 +743,84 @@ describe('source events', () => {
     m.update(configFor(c, c.inPlace[0].change));
     expect(onMap(map)).toEqual(specFor(c, c.inPlace[0].change));
     expect(lifecycle(m)).toEqual([ADDED]);
+  });
+});
+
+// source:error reads the same error event of MapLibre's as map:error (#167),
+// the one about this source: an error of its TileJSON, of one of its tiles,
+// or of its data. It says where the error came from with the same keys and
+// rules, apart from the source's id, which `source_id` already gives.
+describe('source:error says where the error came from (#180)', () => {
+  const TILEJSON_URL = 'https://tiles.example.com/places.json?key=SECRET';
+  const TILE_URL = 'https://tiles.example.com/places/3/1/2.pbf?key=SECRET';
+  const source = { type: 'vector', url: TILEJSON_URL };
+
+  /**
+   * A tile as MapLibre gives it in the event: its id, its state, and objects
+   * that refer back to the page. A vector tile's do, and its push failed to
+   * encode before #180 ("Converting circular structure to JSON").
+   */
+  function failedTile(): Record<string, unknown> {
+    const page: Record<string, unknown> = {};
+    page.window = page;
+    return {
+      tileID: { canonical: { z: 3, x: 1, y: 2, key: 97 }, overscaledZ: 4, wrap: 0, key: 'a1' },
+      state: 'errored',
+      uid: 12,
+      expirationTime: null,
+      actor: { target: page }
+    };
+  }
+
+  /** A source that pushes source:error, and the payloads it sent, encoded as the socket encodes them. */
+  function errors(c: SourceCase) {
+    const map = register();
+    const sent: [string, unknown][] = [];
+    const pushEvent = (event: string, payload: unknown) => {
+      sent.push([event, JSON.parse(JSON.stringify(payload))]);
+      return Promise.resolve();
+    };
+    mountHook(c.hook, configFor(c, { events: ['source:error'] }), '', { pushEvent });
+    return {
+      emit: (event: object) => map.emit('error', { type: 'error', target: map, sourceId: ID, source, ...event }),
+      sent
+    };
+  }
+
+  it.each(REPORTING)('%s: a tile that failed to load: the status, the URL and its coordinates, not the tile itself', (_name, c) => {
+    const { emit, sent } = errors(c);
+    const error = new AJAXError(503, 'Service Unavailable', TILE_URL);
+    emit({ error, tile: failedTile(), isSourceLoaded: false });
+    expect(sent).toEqual([
+      ['source:error', { source_id: ID, error: error.message, status: 503, url: TILE_URL, tile: { z: 3, x: 1, y: 2 } }]
+    ]);
+  });
+
+  it.each(REPORTING)('%s: a TileJSON that failed to load: the status and the URL, and no tile', (_name, c) => {
+    const { emit, sent } = errors(c);
+    const error = new AJAXError(0, 'Failed to fetch', TILEJSON_URL);
+    emit({ error, isSourceLoaded: true });
+    expect(sent).toEqual([['source:error', { source_id: ID, error: error.message, status: 0, url: TILEJSON_URL }]]);
+  });
+
+  it.each(REPORTING)('%s: a tile that failed but not as a request: its coordinates only', (_name, c) => {
+    const { emit, sent } = errors(c);
+    emit({ error: new Error('Unimplemented type: 4'), tile: failedTile() });
+    expect(sent).toEqual([['source:error', { source_id: ID, error: 'Unimplemented type: 4', tile: { z: 3, x: 1, y: 2 } }]]);
+  });
+
+  it.each(REPORTING)('%s leaves out a value of the wrong type, rather than pushing it or a null', (_name, c) => {
+    const { emit, sent } = errors(c);
+    emit({
+      error: Object.assign(new Error('Tile failed'), { status: '404', url: 42 }),
+      tile: { tileID: { canonical: { z: 3, x: '1', y: 2 } } }
+    });
+    emit({ error: Object.assign(new Error('Tile failed'), { status: Number.NaN, url: null }), tile: null });
+    emit({ error: Object.assign(new Error('Tile failed'), { status: Infinity }), tile: { tileID: null } });
+    for (const [, payload] of sent) {
+      expect(Object.keys(payload as object).sort()).toEqual(['error', 'source_id']);
+    }
+    expect(sent).toHaveLength(3);
   });
 });
 

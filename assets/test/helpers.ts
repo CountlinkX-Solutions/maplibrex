@@ -292,6 +292,20 @@ export function mountHook(
   };
 }
 
+/**
+ * MapLibre's AJAXError: what a request that failed rejects with, and the
+ * `error` of the map's error event for it (#167, #180).
+ */
+export class AJAXError extends Error {
+  constructor(
+    public status: number,
+    public statusText: string,
+    public url: string
+  ) {
+    super(`AJAXError: ${statusText} (${status}): ${url}`);
+  }
+}
+
 /** Clean slate between tests. */
 export function resetEnvironment(): void {
   boundListeners.splice(0).forEach(([type, listener, options]) => window.removeEventListener(type, listener, options));

@@ -156,8 +156,18 @@ defmodule MaplibreX.Components.RasterTileSource do
     source or one of its tiles, or fails to add or replace the source
     - `source_id` - ID of the source
     - `error` - Error message
-    - `tile` - Only for an error about one tile: the tile, as MapLibre
-      reports it
+    - `status` - For a request that failed, of its TileJSON or of a tile,
+      the HTTP status of the response, or `0` when no response came
+    - `url` - For a request that failed, the URL requested
+    - `tile` - Only for an error about one tile: its coordinates, as
+      `%{"z" => z, "x" => x, "y" => y}`
+
+    `"source_id"` and `"error"` are always there. Each of the others is
+    there only when MapLibre gives it, never as `nil`, as the map gives it
+    in its own error event for the same error. "Errors" in
+    `MaplibreX.Components.Map` says what `"url"` can carry, such as an
+    access token in the tile URLs, and which failures MapLibre does not
+    report, such as a tile the server answers with 404.
 
   ## Notes
 
