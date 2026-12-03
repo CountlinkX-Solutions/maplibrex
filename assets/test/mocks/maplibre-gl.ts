@@ -1355,20 +1355,30 @@ export class FakeMap extends Emitter {
     if (key && typeof target.id !== 'string' && typeof target.id !== 'number') {
       return this.fireError('A feature id is required to remove its specific state property.');
     }
-    const states = this.featureStates.get(source);
-    if (!states) return;
+    const states = this.featureStates.get(source) ?? new Map<string, Record<string, unknown>>();
+    this.featureStates.set(source, states);
+    // MapLibre keeps an emptied feature's state object (`coalesceChanges` sets it to `{}`).
     if (target.id === undefined) {
       const layer = `${sourceLayer ?? ''}/`;
-      for (const stored of [...states.keys()]) if (stored.startsWith(layer)) states.delete(stored);
+      for (const stored of [...states.keys()]) if (stored.startsWith(layer)) states.set(stored, {});
       return;
     }
     const stored = featureKey({ ...target, sourceLayer });
     if (!key) {
-      states.delete(stored);
+      states.set(stored, {});
       return;
     }
     const state = states.get(stored);
-    if (state) delete state[key];
+    if (!state) {
+      // maplibre-gl 5 deletes the key from the feature's state object on the next frame, and
+      // throws there, on every frame after: `SourceFeatureState.coalesceChanges`.
+      featureStateViolations.push(
+        `removeFeatureState of key "${key}" of feature "${String(target.id)}" on source "${target.source}", ` +
+          'which has no state on that source: maplibre-gl 5 throws on every frame after it'
+      );
+      throw new TypeError('Cannot convert undefined or null to object');
+    }
+    delete state[key];
   });
 
   /** The feature state of each source object on the map; see `setFeatureState`. */
@@ -3048,7 +3058,17 @@ export class FullscreenControl extends BuiltInControl {
 }
 
 /** Forget instances created by earlier tests. */
+/** Each `removeFeatureState` that maplibre-gl 5 would throw for on every frame after it; `resetMocks` reports them. */
+const featureStateViolations: string[] = [];
+
+/**
+ * Reset the mocks between tests. Throws, after the reset, for any
+ * `removeFeatureState` since the last reset that maplibre-gl 5 would throw
+ * for on every frame: code that catches the throw at the call still fails
+ * the test.
+ */
 export function resetMocks(): void {
+  const violations = featureStateViolations.splice(0);
   Marker.instances = [];
   Popup.instances = [];
   NavigationControl.instances = [];
@@ -3061,4 +3081,5 @@ export function resetMocks(): void {
   FullscreenControl.instances = [];
   MapLibreMap.deferStyleLoad = false;
   MapLibreMap.failToCreate = undefined;
+  if (violations.length > 0) throw new Error(violations.join('\n'));
 }
