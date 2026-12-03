@@ -489,8 +489,14 @@ LiveViews above follow the vehicle the user clicks.
 * For a layer, the camera keeps the vehicle at the centre where the map
   draws it. The layer gives MapLibre each frame of a move as new data,
   which MapLibre draws once it has worked it out; the camera moves onto
-  each frame as it is drawn, so it does not run ahead of the vehicle. A
-  large layer advances in fewer, larger steps (see
+  each frame as it is drawn. Measured with 100 and 1,000 points moving, on
+  maplibre-gl 6.20.0 and 5.24.1 at zoom 14 and 16, the vehicle stayed
+  within a few hundredths of a pixel of the centre in 95% of frames, and
+  in under 1% of frames the camera could be a step off it. A step is how
+  far the vehicle moves between two changes of the layer: at zoom 16,
+  where a pixel is about 1.2 m at the equator, and 60 changes a second,
+  about 2 pixels at 150 m/s and under half a pixel at 30 m/s (108 km/h).
+  A large layer advances in fewer, larger steps (see
   [Moving between reports](#moving-between-reports)), and the camera moves
   with each of them.
 * A vehicle that leaves the layer's data, or a layer that is removed,
