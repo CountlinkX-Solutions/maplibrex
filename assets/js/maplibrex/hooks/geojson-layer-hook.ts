@@ -83,7 +83,10 @@
  * `unhover`, pushes and DOM events, light one feature from outside the map
  * (core/layer-hover.ts), through the same record of the layer's source,
  * checked against the same rules: with `generateId` the pointer lights the
- * features all the same, while `hover` from outside is refused.
+ * features all the same, while `hover` from outside is refused. The layer
+ * knows its data's ids, and tells the record of its source when MapLibre
+ * reports them as 0 under the pointer (`unreadableIdOf`), for itself and
+ * the layers over its source.
  *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
@@ -110,7 +113,7 @@ import { type ElementData, readData } from '../core/element-data';
 import { type FeatureCollection, indexFeatures } from '../core/feature-diff';
 import { idPlace, noChanges, readChanges, withChanges } from '../core/feature-changes';
 import { FeatureWriter } from '../core/feature-writer';
-import { FeatureStateTable } from '../core/feature-state-table';
+import { FeatureStateTable, needsPromoteId } from '../core/feature-state-table';
 import { type FeatureStateRules, LayerFeatureState } from '../core/layer-feature-state';
 import { LayerHover } from '../core/layer-hover';
 import { FEATURE_STATE_COMMANDS, UPDATE_DATA, listenForUnmountedLayerUpdates, refuse, takePushes } from '../core/layer-pushes';
@@ -244,12 +247,36 @@ const NUMBERED_IDS =
   'the layer has generate_id, which numbers the features in the order of the data, so that an id does not stay ' +
   'with its feature; give the features ids of their own (an "id", or promote_id)';
 
+/**
+ * An "id" of the features of `data` that MapLibre reports as 0 under the
+ * pointer (#171): a string that is not a number, the same rule as the
+ * warning for feature state (`needsPromoteId`), on a source that takes
+ * the features' ids from neither `promoteId` nor `generateId`. None for
+ * data the browser fetches, whose ids the layer does not know.
+ */
+function unreadableIdOf(config: GeoJSONLayerConfig, data: unknown): string | undefined {
+  if (config.source.promoteId || config.source.generateId) return undefined;
+  const given = data as { type?: unknown; features?: unknown } | null | undefined;
+  const features =
+    given?.type === 'FeatureCollection' && Array.isArray(given.features) ? given.features : given?.type === 'Feature' ? [given] : [];
+  for (const feature of features as { id?: unknown }[]) {
+    if (typeof feature?.id === 'string' && needsPromoteId(feature.id)) return feature.id;
+  }
+  return undefined;
+}
+
 /** What the feature state of a geojson layer is checked against: its own config (core/layer-feature-state.ts). */
 const featureStateRules = (config: () => GeoJSONLayerConfig): FeatureStateRules => ({
   refusal: () => (config().source.generateId ? NUMBERED_IDS : undefined),
   promoted: () => !!config().source.promoteId,
   advice: 'give the layer promote_id to address its features by a string id.'
 });
+
+/** Tell the layer's source, and the layers over it, whether MapLibre reports the ids of the data as 0 (#171). */
+function noteIds(state: GeoJSONLayerHookState): void {
+  const data = state.commanded.data ? state.commanded.data.value : state.data.value;
+  state.featureStates.table.setUnreadableId(unreadableIdOf(state.config, data));
+}
 
 /** `rendered` with the commanded properties on top; a commanded `null` removes the property. */
 function withCommanded(rendered: Record<string, unknown> | undefined, commanded: Record<string, unknown>) {
@@ -407,6 +434,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       this._maplibrex_geojson_layer = state;
       // With the source kept: set at once when it is on the map, and kept for its add otherwise.
       state.featureStates.attribute(state.featureState.value);
+      noteIds(state);
       state.hover = new LayerHover(this, mapId, layerId, { source: sourceId }, {
         component: `<.geojson_layer id="${layerId}">`,
         idAdvice:
@@ -432,6 +460,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
         }],
         ['set_data', (payload) => {
           commanded.data = { value: payload.data };
+          noteIds(state);
           source.update(desiredSource(state.config, state.data, commanded));
         }],
         ['set_feature_state', (payload) => state.featureStates.set(payload)],
@@ -464,6 +493,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
         }
         if (noChanges(changes)) return;
         commanded.data = { value: withChanges(current as FeatureCollection, changes, promoteId) };
+        noteIds(state);
         source.update(desiredSource(state.config, state.data, commanded));
       };
       this.handleEvent(UPDATE_DATA, (payload: any) => {
@@ -513,6 +543,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       state.featureStates.checkHeld();
       // Before the data: new data moves as the new options say.
       state.transitions.configure(transitionOptionsOf(config));
+      noteIds(state);
       state.source.update(desiredSource(config, data, state.commanded));
       state.layer.update(desiredLayer(config, state.commanded));
       // On the source as it is now; again when generate_id changes, which decides whether the layer takes it.

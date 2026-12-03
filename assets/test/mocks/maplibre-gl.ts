@@ -1399,6 +1399,9 @@ export class FakeMap extends Emitter {
    * in their order from the top. As in MapLibre (`Style.queryRenderedFeatures`,
    * 6.5.0 and 5.15.0 `src/style/style.ts`), a layer that is not in the style
    * fires an error event, and nothing is found.
+   *
+   * A feature of a GeoJSON source has the id MapLibre reports there
+   * (`reportedId`): a test draws the feature as its data has it.
    */
   queryRenderedFeatures = vi.fn((point?: unknown, options: { layers?: string[] } = {}): any[] => {
     const layers = options.layers ?? [...this.layerOrder];
@@ -1408,8 +1411,32 @@ export class FakeMap extends Emitter {
       return [];
     }
     const fromTop = [...this.layerOrder].reverse().filter((id) => layers.includes(id));
-    return fromTop.flatMap((id) => this.featuresDrawn.get(id)?.(point) ?? []);
+    return fromTop.flatMap((id) => (this.featuresDrawn.get(id)?.(point) ?? []).map((feature) => this.reportedId(id, feature)));
   });
+
+  /**
+   * `feature`, of layer `layerId`, with the id a query of maplibre-gl 5 and
+   * 6 reports for it on a GeoJSON source without `generateId`: the property
+   * `promoteId` names (`FeatureIndex.getId`, `src/data/feature_index.ts`, a
+   * boolean as a number); without it the feature's "id" as the tile holds
+   * it, a string through `parseInt` (@maplibre/vt-pbf `FeatureWrapper`), so
+   * that one that is not a number is `NaN`, which the tile writes as 0 (pbf
+   * `writeVarint`, `+val || 0`), and a number that is `NaN` no id at all.
+   */
+  private reportedId(layerId: string, feature: any): any {
+    const sourceId = this.layers.get(layerId)?.source;
+    const source = typeof sourceId === 'string' ? this.sources.get(sourceId) : undefined;
+    if (source?.type !== 'geojson' || source.generateId === true) return feature;
+    if (typeof source.promoteId === 'string') {
+      const id = feature.properties?.[source.promoteId];
+      return { ...feature, id: typeof id === 'boolean' ? Number(id) : id };
+    }
+    if (typeof feature.id === 'string') {
+      const id = Number.parseInt(feature.id, 10);
+      return { ...feature, id: Number.isNaN(id) ? 0 : id };
+    }
+    return typeof feature.id === 'number' && Number.isNaN(feature.id) ? { ...feature, id: undefined } : feature;
+  }
 
   /** What each layer draws under a point, for `queryRenderedFeatures`; see `drawFeatures`. */
   private featuresDrawn = new Map<string, (point: any) => any[]>();
