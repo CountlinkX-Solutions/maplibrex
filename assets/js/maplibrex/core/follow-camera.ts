@@ -13,8 +13,8 @@
  * (`pointShown`). A layer gives MapLibre each frame of a move as a write of
  * its source, which MapLibre draws once its worker is done with it and the
  * source's tiles have loaded again, in the render after the source's last
- * `sourcedata`; a position given to the source is ahead of the screen until
- * then. The camera moves onto each position as MapLibre is about to draw
+ * `sourcedata` (not its `metadata`, which comes before the tiles reload); a
+ * position given to the source is ahead of the screen until then. The camera moves onto each position as MapLibre is about to draw
  * it, in that `sourcedata`, so that the render draws the point and the
  * camera moved together. A marker has no such delay: MapLibre moves its
  * element at once.

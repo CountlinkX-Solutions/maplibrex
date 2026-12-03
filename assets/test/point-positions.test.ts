@@ -413,6 +413,27 @@ describe('where MapLibre shows a point (#172)', () => {
       expect(heard).toHaveLength(1);
     });
 
+    it('shows a write only once its tiles have reloaded, not at the metadata event MapLibre fires before it reloads them', () => {
+      const m = mountFleet(collection([vehicle('a', 1)]));
+      settle();
+      const heard = listenShown('a');
+      rerender(m, collection([vehicle('a', 5)]));
+      busy();
+
+      // maplibre-gl 5 and 6: its worker done, the source fires `metadata`, then `content`, which
+      // starts reloading the tiles (`GeoJSONSource._dispatchWorkerUpdate`).
+      map.getSource(SOURCE_ID).workerBusy = false;
+      map.emit('sourcedata', { type: 'sourcedata', sourceId: SOURCE_ID, dataType: 'source', sourceDataType: 'metadata', isSourceLoaded: true });
+      expect(pointShown('map', ID, 'a')).toEqual([1, 0]);
+      map.setTilesLoading(true);
+      map.emit('sourcedata', { type: 'sourcedata', sourceId: SOURCE_ID, dataType: 'source', sourceDataType: 'content' });
+      expect(heard).toEqual([]);
+
+      map.setTilesLoading(false);
+      settle();
+      expect(heard).toEqual([[5, 0]]);
+    });
+
     it('shows the write MapLibre was done with before the next goes to the source, which waited for it', () => {
       const m = mountFleet(collection([vehicle('a', 1)]));
       settle();
