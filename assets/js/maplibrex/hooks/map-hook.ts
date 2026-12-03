@@ -44,7 +44,7 @@ interface MapHookState {
   projection?: MapProjection;
   /** The loading curtain of a map with `curtain` (#57), until the map is removed. */
   curtain?: Curtain;
-  /** The camera following the marker `follow` names (#139). */
+  /** The camera following the marker, or the feature of a layer (#172), `follow` names (#139). */
   follow?: FollowCamera;
   cleanup?: () => void;
 }
@@ -367,14 +367,17 @@ export const MapHook: LiveViewHook = {
       // projection, and holds the opening flight until it is gone (#57).
       if (curtain) curtain.watch(map, flight?.hold());
 
-      // The camera follows the marker `follow` names (#139). Going onto it
-      // is a camera move of its own: the opening flight gives way, as to a
-      // command. When the user or a command takes the camera, the LiveView
-      // is told, so that it can clear its `follow`.
+      // The camera follows the marker, or the feature of a layer (#172),
+      // `follow` names (#139). Going onto it is a camera move of its own: the
+      // opening flight gives way, as to a command. When the user or a command
+      // takes the camera, the LiveView is told, so that it can clear its
+      // `follow`.
       const hook = this;
       state.follow = new FollowCamera(map, mapId, {
-        ended: (markerId, reason) => {
-          push(hook, 'map:follow_ended', { mapId, markerId, reason });
+        ended: (target, reason) => {
+          const followed =
+            typeof target === 'string' ? { markerId: target } : { layerId: target.layerId, featureId: target.featureId };
+          push(hook, 'map:follow_ended', { mapId, ...followed, reason });
         },
         taking: () => state.flight?.abandon()
       });

@@ -279,13 +279,42 @@ defmodule MaplibreX.Components.MapTest do
       assert "map:follow_ended" in MaplibreX.Components.Map.__events__()
     end
 
+    test "a feature of a layer, the layer's id and the feature's, is sent as the layer and the feature (#172)" do
+      for {follow, feature_id} <- [
+            {{"fleet", 21}, 21},
+            {{"fleet", "V-21"}, "V-21"},
+            {{"fleet", 0}, 0}
+          ] do
+        assigns = %{follow: follow}
+
+        html = rendered_to_string(~H"<.map id='m' follow={@follow} />")
+
+        assert config_of(html)["follow"] == %{"layerId" => "fleet", "featureId" => feature_id}
+      end
+    end
+
     test "other values raise, naming the map" do
-      for follow <- [true, 7, :truck, ["truck"], ""] do
+      for follow <- [
+            true,
+            7,
+            :truck,
+            ["truck"],
+            "",
+            {"", 1},
+            {:fleet, 1},
+            {"fleet", nil},
+            {"fleet", ""},
+            {"fleet", 1.5},
+            {"fleet", :v1},
+            {"fleet", 1, 2},
+            {"fleet"}
+          ] do
         assigns = %{follow: follow}
 
         message =
           ~s|<.map id="m">: follow must be the id of a marker on the map, a non-empty string, | <>
-            ~s|or nil or false, got: #{inspect(follow)}|
+            ~s|or a tuple of the id of a <.geojson_layer> on the map and the id of one of its features, | <>
+            ~s|a non-empty string or an integer, or nil or false, got: #{inspect(follow)}|
 
         assert_raise ArgumentError, message, fn ->
           rendered_to_string(~H"<.map id='m' follow={@follow} />")

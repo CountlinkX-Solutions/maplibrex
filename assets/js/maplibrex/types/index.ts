@@ -73,8 +73,19 @@ export interface MapConfig extends MaplibreXConfig {
    * the curtain inside the map element. Read when the map mounts only.
    */
   curtain?: CurtainConfig;
-  /** The id of the marker the camera follows (#139), when the component has `follow`. */
-  follow?: string | null;
+  /**
+   * What the camera follows, when the component has `follow`: the id of a
+   * marker (#139), or a feature of a `<.geojson_layer>`, by the layer's id
+   * and the feature's (#172).
+   */
+  follow?: string | FollowedFeatureConfig | null;
+}
+
+/** A feature of a `<.geojson_layer>` the camera follows (#172), as `follow={{layer_id, feature_id}}` renders it. */
+export interface FollowedFeatureConfig {
+  layerId: string;
+  /** The feature's id as the layer's data has it: its `id`, or its `promote_id` property. */
+  featureId: string | number;
 }
 
 /**
