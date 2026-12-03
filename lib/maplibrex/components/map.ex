@@ -439,7 +439,8 @@ defmodule MaplibreX.Components.Map do
     draws it, as a marker that is not on the map yet. A feature that leaves
     the data, and a layer that is removed, leave the camera where it is,
     and the feature is followed again when it comes back. A feature that is
-    not a Point is not followed until it is one.
+    not a Point is not followed until it is one, and the browser console
+    says so.
   * In a clustered layer (`cluster`), the camera follows the point's own
     position, also while the map draws it inside a cluster.
   * Only a `<.geojson_layer>` whose features have ids of their own can be
@@ -447,7 +448,9 @@ defmodule MaplibreX.Components.Map do
     with data given as a URL, which the browser fetches, and for the other
     layer components (`<.circle_layer>` and the rest), whose features the
     browser does not hold, nothing is followed: the camera stays where it
-    is, as for a marker that is not on the map.
+    is, as for a marker that is not on the map, and the browser console
+    says why, once for each feature followed. A feature or a layer that is
+    not there yet may come, and nothing is said of it.
   * A new `follow` moves the camera to the marker or the feature it names,
     from a marker to a feature or back, to another feature or to a feature
     of another layer, gliding or jumping as when following starts. `nil`

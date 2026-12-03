@@ -496,9 +496,11 @@ LiveViews above follow the vehicle the user clicks.
 * A vehicle that leaves the layer's data, or a layer that is removed,
   leaves the camera where it is, and the vehicle is followed again when it
   comes back. In a clustered layer the camera follows the vehicle's own
-  position, also while it is drawn inside a cluster. Only a
+  position, also while it is drawn inside a cluster. Only a Point of a
   `<.geojson_layer>` whose features have ids of their own (`promote_id`,
-  or an `"id"`) can be followed.
+  or an `"id"`) can be followed. For a vehicle that cannot be as its layer
+  is, the browser console says why, once; one not in the data yet may
+  come, and nothing is said.
 
 See "Following a marker" and "Following a feature of a layer" in
 `MaplibreX.Components.Map` for the rest.

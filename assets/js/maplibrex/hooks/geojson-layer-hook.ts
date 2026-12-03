@@ -116,7 +116,7 @@ import { type InPlaceUpdate, type InPlaceUpdates, ManagedSource, type SourceSpec
 import { dispatchedCommand, listenForCommands } from '../core/dom-commands';
 import { isEqual } from '../core/managed-item';
 import { type ElementData, readData } from '../core/element-data';
-import { type FeatureCollection, indexFeatures } from '../core/feature-diff';
+import { type FeatureCollection, type FeatureId, indexFeatures } from '../core/feature-diff';
 import { idPlace, noChanges, readChanges, withChanges } from '../core/feature-changes';
 import { FeatureWriter } from '../core/feature-writer';
 import { FeatureStateTable, needsPromoteId } from '../core/feature-state-table';
@@ -286,6 +286,26 @@ const featureStateRules = (config: () => GeoJSONLayerConfig): FeatureStateRules 
   advice: 'give the layer promote_id to address its features by a string id.'
 });
 
+/**
+ * Why the layer does not show the feature `id` as a Point, and will not as
+ * it is now (#172): its features have no ids the browser can find them by,
+ * or that feature is not a Point. Undefined when it is one, or not in the
+ * data yet.
+ */
+function whyNotFollowable(state: GeoJSONLayerHookState, id: FeatureId): string | undefined {
+  const { generateId, promoteId } = state.config.source;
+  if (generateId) return NUMBERED_IDS;
+  const data = state.commanded.data ? state.commanded.data.value : state.data.value;
+  if (typeof data === 'string') return 'its data is a URL, which the browser fetches: the library does not hold its features';
+  const index = indexFeatures(data, promoteId);
+  if (!index) return `its data is not a FeatureCollection in which every feature has an id of its own (${idPlace(promoteId)})`;
+  const feature = index.get(id);
+  if (!feature || positionOf(feature.geometry)) return undefined;
+  const type = feature.geometry?.type;
+  if (!type) return 'the feature has no geometry';
+  return type === 'Point' ? 'the coordinates of its Point are not a position' : `the feature is a ${type}, not a Point`;
+}
+
 /** Tell the layer's source, and the layers over it, whether MapLibre reports the ids of the data as 0 (#171). */
 function noteIds(state: GeoJSONLayerHookState): void {
   const data = state.commanded.data ? state.commanded.data.value : state.data.value;
@@ -390,12 +410,18 @@ export const GeoJSONLayerHook: LiveViewHook = {
         stopShowing?.();
         stopShowing = watching ? writer.onShown((ids) => published.shown(ids)) : undefined;
       };
+      const hook = this;
       const published = publishPoints(mapId, layerId, {
         ids: () => writer.ids(),
         position: (id) => positionOf(writer.drawnGeometry(id)),
         moving: () => transitions.moving,
         shown: (id) => positionOf(writer.shownGeometry(id)),
-        watchShown
+        watchShown,
+        // From the layer's state, once it has one.
+        whyNotShown: (id) => {
+          const layerState = hook._maplibrex_geojson_layer;
+          return layerState && whyNotFollowable(layerState, id);
+        }
       });
       const stopPublishing = writer.onDrawn((ids) => published.moved(ids));
       // The feature state the layer sets on its source, through the record of that source (#170).
