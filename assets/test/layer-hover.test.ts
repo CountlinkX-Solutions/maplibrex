@@ -28,6 +28,7 @@ import {
   GeoJSONLayerHook,
   HeatmapLayerHook,
   LineLayerHook,
+  MarkerHook,
   SymbolLayerHook
 } from '../js/maplibrex/hooks';
 import type { FakeMap } from './mocks/maplibre-gl';
@@ -418,9 +419,11 @@ describe('the record of feature state the source shares', () => {
   });
 });
 
-describe('a hover survives nothing', () => {
+describe('how a hover ends', () => {
   const zones = geojson();
   const zone = (id: string) => ({ source: 'zones-source', id });
+  const BASEMAP = { version: 8, sources: {}, layers: [{ id: 'background', type: 'background' }] };
+  const idle = (map: FakeMap) => map.emit('idle', { type: 'idle' });
 
   function hoveredZones(): { map: FakeMap; m: MountedHook } {
     const map = zones.map();
@@ -431,21 +434,8 @@ describe('a hover survives nothing', () => {
     return { map, m };
   }
 
-  it('a style change ends both, and they are not set on the new source', () => {
-    const { map } = hoveredZones();
-
-    changeStyle(map as never, { version: 8, sources: {}, layers: [{ id: 'background', type: 'background' }] } as never);
-
-    expect(map.getSource('zones-source')).toBeDefined();
-    expect(map.getFeatureState(zone('A'))).toEqual({});
-    expect(map.getFeatureState(zone('B'))).toEqual({});
-    expect(details()).toEqual([
-      { layer_id: 'zones', feature_id: 'A' },
-      { layer_id: 'zones', feature_id: null }
-    ]);
-  });
-
-  it('a style change that keeps the source ends both, once the new style is in place', () => {
+  /** A fill layer with `hover` over `regions`, a source of the map's style; the pointer on A, B hovered from outside. */
+  function hoveredRegions(): { map: FakeMap; at: (id: string) => unknown; regions: Record<string, unknown> } {
     const kind = named(FillLayerHook);
     const map = registerMap('map', undefined, { loaded: false });
     const regions = { type: 'geojson', data: EMPTY, promoteId: 'code' };
@@ -454,15 +444,85 @@ describe('a hover survives nothing', () => {
     map.drawFeatures(kind.layerId, drawn);
     move(map, 1);
     m.pushFromServer('layer:hover', { layer_id: kind.layerId, feature_id: 'B' });
+    map.setFeatureState.mockClear();
+    map.removeFeatureState.mockClear();
+    return { map, at: (id) => map.getFeatureState({ source: 'regions', id }), regions };
+  }
+
+  it('a style change by URL that keeps the source: while it loads, the drawing and the page stay as they were', () => {
+    const { map, at, regions } = hoveredRegions();
     const source = map.getSource('regions');
 
     changeStyle(map as never, 'https://example.com/style.json');
-    expect(details().at(-1)).toEqual({ layer_id: kind.layerId, feature_id: null });
+    move(map, 2);
+    move(map, 0);
+    move(map, 2);
+    idle(map);
+    expect(at('A')).toEqual({ hover: true });
+    expect(map.setFeatureState).not.toHaveBeenCalled();
+    expect(map.removeFeatureState).not.toHaveBeenCalled();
+    expect(details()).toEqual([{ layer_id: 'regions-layer', feature_id: 'A' }]);
+
+    // In place: the hover from outside ends, the pointer's waits for the map to draw the new style.
+    map.respondToStyleRequest({ version: 8, sources: { regions }, layers: [] } as never);
+    expect(map.getSource('regions')).toBe(source);
+    expect(at('A')).toEqual({ hover: true });
+    expect(at('B')).toEqual({});
+    expect(details()).toHaveLength(1);
+
+    // Drawn: it settles once, from where the pointer is.
+    idle(map);
+    expect(at('A')).toEqual({});
+    expect(at('B')).toEqual({ hover: true });
+    expect(details()).toEqual([
+      { layer_id: 'regions-layer', feature_id: 'A' },
+      { layer_id: 'regions-layer', feature_id: 'B' }
+    ]);
+    idle(map);
+    expect(details()).toHaveLength(2);
+  });
+
+  it('a mouse move once the new style is in place settles at once', () => {
+    const { map, at, regions } = hoveredRegions();
+    changeStyle(map as never, 'https://example.com/style.json');
     map.respondToStyleRequest({ version: 8, sources: { regions }, layers: [] } as never);
 
-    expect(map.getSource('regions')).toBe(source);
-    expect(map.getFeatureState({ source: 'regions', id: 'A' })).toEqual({});
-    expect(map.getFeatureState({ source: 'regions', id: 'B' })).toEqual({});
+    move(map, 2);
+
+    expect(at('A')).toEqual({});
+    expect(at('B')).toEqual({ hover: true });
+    expect(details().at(-1)).toEqual({ layer_id: 'regions-layer', feature_id: 'B' });
+  });
+
+  it('a style change that adds the source again: the pointer still on the feature keeps it lit on the new source, with no event', () => {
+    const { map } = hoveredZones();
+    const source = map.getSource('zones-source');
+
+    changeStyle(map as never, BASEMAP as never);
+    expect(map.getSource('zones-source')).not.toBe(source);
+    expect(map.getFeatureState(zone('A'))).toEqual({ hover: true });
+    // The hover from outside ends.
+    expect(map.getFeatureState(zone('B'))).toEqual({});
+
+    idle(map);
+    expect(map.getFeatureState(zone('A'))).toEqual({ hover: true });
+    expect(details()).toEqual([{ layer_id: 'zones', feature_id: 'A' }]);
+  });
+
+  it('the pointer leaving the map during a style change ends the hover once the map has drawn the new style', () => {
+    const { map } = hoveredZones();
+
+    changeStyle(map as never, 'https://example.com/style.json');
+    out(map);
+    expect(details()).toHaveLength(1);
+    map.respondToStyleRequest(BASEMAP as never);
+    idle(map);
+
+    expect(map.getFeatureState(zone('A'))).toEqual({});
+    expect(details()).toEqual([
+      { layer_id: 'zones', feature_id: 'A' },
+      { layer_id: 'zones', feature_id: null }
+    ]);
   });
 
   it('a new source ends both, and they are not set on it', () => {
@@ -545,6 +605,162 @@ describe('ids', () => {
       '[MaplibreX] <.geojson_layer id="zones">: feature state for "V-21": MapLibre draws the state of a feature by its ' +
         '"id" only when that is a number; give the layer promote_id to address its features by a string id.'
     ]);
+  });
+});
+
+describe('string ids that MapLibre reports as 0', () => {
+  const point = (id: unknown, x: number) => ({ type: 'Feature', id, properties: {}, geometry: { type: 'Point', coordinates: [x, 0] } });
+  const plain = geojson({ promoteId: undefined });
+
+  /** `<.geojson_layer id="zones" hover>` without promote_id, its data `ids`, and a line layer with hover over its source. */
+  function mountPlain(ids: unknown[]): { map: FakeMap; m: MountedHook } {
+    const map = plain.map();
+    const data = { type: 'FeatureCollection', features: ids.map((id, x) => point(id, x)) };
+    const m = mountHook(GeoJSONLayerHook, plain.config({ hover: true }), '', {
+      attributes: { 'data-geojson': JSON.stringify(data) }
+    });
+    mountHook(LineLayerHook, { id: 'zones-ring', mapId: 'map', sourceId: 'zones-source', paint: {}, layout: {}, events: [], hover: true });
+    return { map, m };
+  }
+
+  it('lights none of them, on the layer and on a layer over its source, each warning once', () => {
+    const { map, m } = mountPlain(['Z-1', 'Z-2']);
+    map.drawFeatures('zones', (at: { x: number }) => (at.x === 1 ? [point('Z-1', 1)] : at.x === 2 ? [point('Z-2', 2)] : []));
+    map.drawFeatures('zones-ring', (at: { x: number }) => (at.x === 2 ? [point('Z-2', 2)] : []));
+    // As MapLibre reports them: all as 0.
+    expect(map.queryRenderedFeatures({ x: 1, y: 0 }, { layers: ['zones'] })[0].id).toBe(0);
+
+    move(map, 1);
+    move(map, 2);
+    move(map, 1);
+    move(map, 0);
+
+    expect(map.setFeatureState).not.toHaveBeenCalled();
+    expect(map.getFeatureState({ source: 'zones-source', id: 0 })).toEqual({});
+    expect(hovered).toEqual([]);
+    expect(logged(consoleWarn)).toEqual([
+      '[MaplibreX] <.geojson_layer id="zones">: hover: the features of its source have "id"s such as "Z-1", strings ' +
+        'that are not numbers, which MapLibre reports as 0 under the pointer, so none of them is lit; give the ' +
+        'features ids: an "id" that is a number, or a string of one, promote_id for ids such as "V-21", or generate_id.',
+      '[MaplibreX] <.line_layer id="zones-ring">: hover: the features of its source have "id"s such as "Z-1", strings ' +
+        'that are not numbers, which MapLibre reports as 0 under the pointer, so none of them is lit; give the ' +
+        'features ids: an "id" that is a number, or a string of one, or a property the promoteId of its source ' +
+        'names (promote_id on the component that adds it).'
+    ]);
+
+    // The feature state warning of #170 is its own, for an id given state.
+    m.pushFromServer('layer:set_feature_state', { layer_id: 'zones', states: { 'Z-1': { selected: true } } });
+    expect(logged(consoleWarn)).toHaveLength(3);
+    expect(logged(consoleWarn)[2]).toMatch(/feature state for "Z-1": MapLibre draws the state of a feature by its "id" only/);
+  });
+
+  it('ids that are numbers, or strings of one, are lit; data that brings such a string ends a hover', () => {
+    const { map, m } = mountPlain([21, '7']);
+    let under = [point(21, 0)];
+    map.drawFeatures('zones', () => under);
+
+    move(map, 1);
+    under = [point('7', 1)];
+    move(map, 1);
+    expect(map.getFeatureState({ source: 'zones-source', id: 7 })).toEqual({ hover: true });
+
+    m.update(plain.config({ hover: true }), (el) =>
+      el.setAttribute('data-geojson', JSON.stringify({ type: 'FeatureCollection', features: [point('Z-1', 1)] }))
+    );
+    under = [point('Z-1', 1)];
+    map.emit('sourcedata', { type: 'sourcedata', dataType: 'source', sourceId: 'zones-source', isSourceLoaded: true });
+
+    expect(map.getFeatureState({ source: 'zones-source', id: 7 })).toEqual({});
+    expect(details()).toEqual([
+      { layer_id: 'zones', feature_id: 21 },
+      { layer_id: 'zones', feature_id: 7 },
+      { layer_id: 'zones', feature_id: null }
+    ]);
+  });
+});
+
+describe('a marker over a feature', () => {
+  const mouseout = (map: FakeMap, relatedTarget: EventTarget | null) =>
+    map.emit('mouseout', { type: 'mouseout', originalEvent: new MouseEvent('mouseout', { relatedTarget }) });
+
+  it('keeps the feature under it lit, with no writes; leaving to a control or off the map ends it once', () => {
+    const kind = named(FillLayerHook);
+    const map = kind.map();
+    mountHook(FillLayerHook, kind.config({ hover: true }));
+    map.drawFeatures(kind.layerId, drawn);
+    const marker = { id: 'pin', mapId: 'map', lngLat: [0, 0], scale: 1, rotation: 0, draggable: false };
+    mountHook(MarkerHook, marker, '<div data-marker-content><span class="pin"><b>V-21</b></span></div>');
+    const inMarker = map.getCanvasContainer().querySelector('b');
+    const outer = map.getCanvasContainer().querySelector('.pin');
+    expect(inMarker).not.toBeNull();
+    move(map, 1);
+    map.setFeatureState.mockClear();
+
+    // Onto the marker, from one of its elements to another, and back onto the canvas.
+    mouseout(map, outer);
+    move(map, 1);
+    mouseout(map, inMarker);
+    mouseout(map, map.getCanvas());
+    move(map, 1);
+    expect(map.getFeatureState({ source: 'regions', id: 'A' })).toEqual({ hover: true });
+    expect(map.setFeatureState).not.toHaveBeenCalled();
+    expect(map.removeFeatureState).not.toHaveBeenCalled();
+
+    mouseout(map, map.getContainer().querySelector('.maplibregl-ctrl-top-right'));
+    mouseout(map, null);
+    expect(map.getFeatureState({ source: 'regions', id: 'A' })).toEqual({});
+    expect(map.removeFeatureState).toHaveBeenCalledTimes(1);
+    expect(details()).toEqual([
+      { layer_id: 'regions-layer', feature_id: 'A' },
+      { layer_id: 'regions-layer', feature_id: null }
+    ]);
+  });
+});
+
+describe('the camera moving under a still pointer', () => {
+  const kind = named(FillLayerHook);
+  const button = (map: FakeMap, type: string, x: number) =>
+    map.emit(type, { type, point: { x, y: 0 }, originalEvent: { timeStamp: later() } });
+
+  function setUp(): { map: FakeMap; draw: (features: unknown[]) => void } {
+    const map = kind.map();
+    mountHook(FillLayerHook, kind.config({ hover: true }));
+    let under: unknown[] = [];
+    map.drawFeatures(kind.layerId, () => under);
+    return { map, draw: (features) => (under = features) };
+  }
+
+  it('lights, once the move ends, the feature then under the pointer', () => {
+    const { map, draw } = setUp();
+    move(map, 1);
+
+    draw([A]);
+    map.emit('moveend', { type: 'moveend' });
+    draw([B]);
+    map.emit('moveend', { type: 'moveend' });
+    draw([]);
+    map.emit('moveend', { type: 'moveend' });
+
+    expect(details()).toEqual([
+      { layer_id: 'regions-layer', feature_id: 'A' },
+      { layer_id: 'regions-layer', feature_id: 'B' },
+      { layer_id: 'regions-layer', feature_id: null }
+    ]);
+  });
+
+  it('takes where a drag ends for where the pointer is, and nothing once the pointer is off the map', () => {
+    const { map, draw } = setUp();
+    draw([A]);
+    button(map, 'mousedown', 1);
+    // MapLibre fires no map mousemove during the drag: the button comes up elsewhere.
+    draw([B]);
+    button(map, 'mouseup', 2);
+    expect(map.getFeatureState({ source: 'regions', id: 'B' })).toEqual({ hover: true });
+
+    out(map);
+    draw([A]);
+    map.emit('moveend', { type: 'moveend' });
+    expect(details().at(-1)).toEqual({ layer_id: 'regions-layer', feature_id: null });
   });
 });
 

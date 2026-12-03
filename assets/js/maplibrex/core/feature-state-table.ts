@@ -63,7 +63,10 @@
  *   is not one). A GeoJSON feature's "id" reaches the tiles as a number
  *   (`FeatureWrapper`, `parseInt(id, 10)` for a string, in @maplibre/vt-pbf
  *   4.2 and 4.3), so a string id that is not a number becomes NaN, and its
- *   state is kept but never drawn. With `promoteId`, the id is read from the
+ *   state is kept but never drawn. A query (`queryRenderedFeatures`) reads
+ *   the features from the tile as written, where NaN is written as 0 (pbf
+ *   `writeVarint`, `+val || 0`): it reports every such feature with the id
+ *   0 (#171, core/layer-hover.ts). With `promoteId`, the id is read from the
  *   feature's properties as it is (`FeatureIndex.getId`,
  *   `data/feature_index.ts`), string or number, and its state is drawn:
  *   `needsPromoteId`. A `promoteId` map names a property per source layer;
@@ -220,6 +223,8 @@ class FeatureStateRecord {
   /** The keys whose value shown may differ from what the source holds, by feature id. */
   private dirty = new globalThis.Map<string, Set<string>>();
   private readonly tables = new Set<FeatureStateTable>();
+  /** An "id" of the source's features that MapLibre reports as 0 under the pointer, by the table that told of it (#171). */
+  private readonly unreadable = new globalThis.Map<FeatureStateTable, string>();
   private readonly keeper: SourceStateKeeper;
   private disposed = false;
   /** While the record is made, before its first table comes, it does not go. */
@@ -244,10 +249,26 @@ class FeatureStateRecord {
     this.tables.add(table);
   }
 
-  /** `table` holds nothing here any more. */
+  /** `table` holds nothing here any more, and what it told of the ids goes with it. */
   detach(table: FeatureStateTable): void {
     this.tables.delete(table);
+    this.unreadable.delete(table);
     this.settle();
+  }
+
+  /** `table` tells of an "id" of the source's features that MapLibre reports as 0 under the pointer; `undefined` of none. */
+  noteUnreadableId(table: FeatureStateTable, example: string | undefined): void {
+    if (example === undefined) {
+      this.unreadable.delete(table);
+    } else {
+      this.unreadable.set(table, example);
+    }
+  }
+
+  /** An "id" of the source's features that MapLibre reports as 0 under the pointer, as a table told of it. */
+  unreadableId(): string | undefined {
+    for (const example of this.unreadable.values()) return example;
+    return undefined;
   }
 
   /** `table`'s value of `key` of feature `id`: `null` takes it off. */
@@ -448,6 +469,21 @@ export class FeatureStateTable {
   /** Why the source on the map takes no state for the target, if it does not (`stateRefusal`). */
   sourceRefusal(): string | undefined {
     return this.record.sourceRefusal();
+  }
+
+  /**
+   * Tell every table on the source that its features have "id"s MapLibre
+   * reports as 0 under the pointer, such as `example`, or, with
+   * `undefined`, that they have none (#171): the owner of the data, a
+   * `<.geojson_layer>`, knows. What it told goes when it is released.
+   */
+  setUnreadableId(example: string | undefined): void {
+    if (!this.released) this.record.noteUnreadableId(this, example);
+  }
+
+  /** An "id" of the source's features that MapLibre reports as 0 under the pointer, as the owner of the data told. */
+  unreadableId(): string | undefined {
+    return this.record.unreadableId();
   }
 
   /** Merge `states` into the state of their features; a `null` value removes a key this table set. */
