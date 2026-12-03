@@ -286,9 +286,13 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     at once.
   * Each frame gives MapLibre the moving points only (see "Updating part
     of the data"), right after MapLibre has drawn the map with the last
-    change done. So the map still loads and goes idle while points move,
-    which `map:loaded`, and the map's `curtain` and opening flight (`fly`),
-    wait for. While MapLibre is still working on the last change, no frame
+    change done. So the map still loads while points move, which
+    `map:loaded`, and the map's `curtain` and opening flight (`fly`), wait
+    for, and fires `idle` while they move. A moving symbol layer, drawing
+    icons or labels, is the exception for `idle`: MapLibre holds `idle` back
+    while it places symbols, so the map fires `idle` as it loads and not
+    again until the symbols stop moving; `load` and `map:loaded` are not
+    affected. While MapLibre is still working on the last change, no frame
     is worked out; the next one puts each point where the time has it.
     Nothing runs while no point moves, and a tab shown again after being
     hidden shows each point where the time elapsed puts it.
@@ -310,16 +314,20 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   moving, so its points moved in visible steps either way; with all 10,000
   moving, each step also held the page up for 25 to 50 ms. Since 0.6.3 the
   changes go right after MapLibre draws the map (see above), which costs
-  large layers some of that rate. Measured again for 0.6.3, in several
-  runs, headless Chromium with SwiftShader, every point moving about 1 km
-  every 2 seconds: 100 points still advanced about 60 times a second on
-  maplibre-gl 6.20.0 and 5.24.1 (59.4 to 59.9, 3 runs on each); 1,000
-  points 41 to 48 times a second on 6.20.0 (a mean of 44, over 6 runs) and
-  35 to 41 on 5.24.1 (a mean of 38, over 6 runs), about 0.78 and 0.74
-  times the rate of 0.6.2 run back to back; 10,000 points 6 to 7 times a
-  second on 6.20.0 (5.9 to 6.9). A layer of 20 points beside a moving
-  layer of 1,000 advanced with it, 40 to 46 times a second on 6.20.0 and
-  37 to 38 on 5.24.1, where alone it advances about 60 times. Use
+  large layers some of that rate. Measured again for 0.6.3, in two
+  sessions, headless Chromium with SwiftShader, a circle layer without a
+  trail, every point moving about 1 km every 2 seconds: 100 points still
+  advanced about 60 times a second on maplibre-gl 6.20.0 and 5.24.1; 1,000
+  points 41 to 53 times a second on 6.20.0 and 35 to 47 on 5.24.1, about
+  0.78 and 0.74 times the rate of 0.6.2 run back to back; 10,000 points 6
+  to 8 times a second on 6.20.0. The rates vary with how busy the machine
+  is. A layer of 20 points beside a moving layer of 1,000 advanced with it,
+  40 to 46 times a second on 6.20.0 and 37 to 38 on 5.24.1, where alone it
+  advances about 60 times. A layer with a trail advances with its trail:
+  with 30 positions kept per trail, 100 points about 58 times a second on
+  both, 300 points 28 to 32 times, and 1,000 points 13 to 14 times on
+  6.20.0 and 12 to 13 on 5.24.1, about a quarter of the same layer without
+  a trail (see `MaplibreX.Components.Trail`). Use
   `transition` on layers of up to about a thousand points. A larger layer
   still ends its moves on time, in steps. A GPU makes the drawing cheaper,
   not the worker's indexing.

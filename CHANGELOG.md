@@ -20,13 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   marker instead of gliding; MapLibre's `idle` did not fire while points
   moved, whenever the updates began. The layer now gives MapLibre each
   change right after MapLibre has drawn the map with the last one done, so
-  the map loads, and goes idle, as without `transition`. Points still move
-  without jumps, and data or pushes that arrive in between go with the
-  next change. A layer of 1,000 moving points advances less often than
-  before, 41 to 48 times a second on maplibre-gl 6.20.0 and 35 to 41 on
-  5.24.1 (with software WebGL), about 0.78 and 0.74 times as often as with
-  0.6.2; 100 points still advance about 60 times a second. The moving
-  layers of one map advance together, at the pace of the slowest. A layer
+  the map loads as without `transition`, and fires `idle` while the points
+  move. A moving symbol layer, drawing icons or labels, is the exception
+  for `idle`: MapLibre holds `idle` back while it places symbols, so the
+  map fires `idle` as it loads and not again until the symbols stop;
+  `load` and `map:loaded` are not affected. Points still move without
+  jumps, and data or pushes that arrive in between go with the next
+  change. A layer of 1,000 moving points advances less often than before,
+  41 to 53 times a second on maplibre-gl 6.20.0 and 35 to 47 on 5.24.1
+  (with software WebGL, varying with how busy the machine is), about 0.78
+  and 0.74 times as often as with 0.6.2; 100 points still advance about 60
+  times a second. The moving layers of one map advance together, at the
+  pace of the slowest. A layer
   without `transition`, and markers, work as before. Beginning the updates
   of such a layer at `map:loaded`, as the guide Tracking a fleet did in
   0.6.2, is no longer needed, and stays harmless.
@@ -43,8 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has drawn the map with the last change done, together with the moving
   layers and other trails of the map, so it moves at their pace. Positions
   that arrive in between go with the next change, and the line still ends
-  where the marker or the point stops. A trail of a marker or a layer
-  without `transition` works as before.
+  where the marker or the point stops. A layer with a trail advances as
+  often as its trail can be written: with 30 positions kept per trail,
+  1,000 points 13 to 14 times a second on maplibre-gl 6.20.0 and 12 to 13
+  on 5.24.1, against 17.6 and 16.5 with the trail written without pacing,
+  and 100 points about 58 times a second. Each trail of a marker is a
+  source of its own: with 50 markers with trails, the page drew 34 to 35
+  frames a second on 6.20.0 and 19 to 20 on 5.24.1, as before. A trail of
+  a marker or a layer without `transition` works as before.
 
 ### Documentation
 
@@ -52,10 +63,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `map:loaded` before it pushes the vehicles that moved ([#181]): it pushes
   them from its mount, as before 0.6.2, and the notes that said why it
   waited are gone. The guide's rates of moving points add those measured
-  again for 0.6.3, as ranges over several runs, and say how they were
-  measured, and that the moving layers and trails of one map advance
-  together, a small layer beside a large one at the large one's pace
-  ([#185]).
+  again for 0.6.3, as ranges from two sessions, and say how they were
+  measured; that the moving layers and trails of one map advance together,
+  a small layer beside a large one at the large one's pace; what a trail
+  costs a moving layer, and many markers with trails the page ([#185]);
+  and that a moving symbol layer keeps MapLibre's `idle` back until its
+  symbols stop.
 
 ## [0.6.2] - 2026-12-02
 
