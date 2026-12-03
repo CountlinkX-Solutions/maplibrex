@@ -16,6 +16,15 @@
  * way during a move. Other features have none. Each change also says
  * whether points of the layer are still on their way, so that a trail
  * writes its line as the layer writes its points while they move (#185).
+ *
+ * Where MapLibre shows a point (#172). The positions above are those the
+ * layer gives its source, which MapLibre draws only once its worker is done
+ * with them and the source's tiles have loaded again; until then the screen
+ * shows the write before. A camera that keeps a point at the centre follows
+ * the point as shown instead (`pointShown`, `onPointShown`), one feature at
+ * a time. The publisher tells which features MapLibre shows anew (`shown`),
+ * and keeps track of what MapLibre shows only while someone listens
+ * (`watchShown`).
  */
 
 import type { FeatureId } from './feature-diff';
@@ -28,6 +37,13 @@ export interface PointSource {
   position(id: FeatureId): Position | undefined;
   /** Whether points are on their way now, in moves with `transition` (#185). None: never. */
   moving?(): boolean;
+  /**
+   * Where MapLibre shows the feature `id` now, for a Point: its position in
+   * the last write MapLibre has drawn (#172). None: as `position` says.
+   */
+  shown?(id: FeatureId): Position | undefined;
+  /** Keep track of what MapLibre shows while `watching`: someone listens for it (#172). */
+  watchShown?(watching: boolean): void;
 }
 
 /**
@@ -44,10 +60,15 @@ export type PointMoveListener = (
   moving: boolean
 ) => void;
 
+/** Called with where MapLibre shows a feature now, or undefined while it shows no Point of that id (#172). */
+export type PointShownListener = (position: Position | undefined) => void;
+
 /** What GeoJSONLayerHook tells about a layer it published. */
 export interface PublishedPoints {
   /** The features `ids` may be drawn somewhere else; `undefined`: any feature may be. */
   moved(ids: Iterable<FeatureId> | undefined): void;
+  /** MapLibre may show the features `ids` somewhere else now; `undefined`: any of them (#172). */
+  shown(ids: Iterable<FeatureId> | undefined): void;
   /** The layer left its map. Idempotent. */
   unpublish(): void;
 }
@@ -56,6 +77,8 @@ interface Entry {
   /** Where the layer's points are, while it is published. */
   source?: PointSource;
   listeners: Set<PointMoveListener>;
+  /** Who listens for where MapLibre shows a feature, by the feature's id (#172). */
+  shownListeners: Map<FeatureId, Set<PointShownListener>>;
 }
 
 const entries = new Map<string, Entry>();
@@ -65,15 +88,20 @@ const keyOf = (mapId: string, layerId: string) => JSON.stringify([mapId, layerId
 function entryOf(key: string): Entry {
   let entry = entries.get(key);
   if (!entry) {
-    entry = { listeners: new Set() };
+    entry = { listeners: new Set(), shownListeners: new Map() };
     entries.set(key, entry);
   }
   return entry;
 }
 
 function prune(key: string, entry: Entry): void {
-  if (!entry.source && entry.listeners.size === 0 && entries.get(key) === entry) entries.delete(key);
+  if (!entry.source && entry.listeners.size === 0 && entry.shownListeners.size === 0 && entries.get(key) === entry) {
+    entries.delete(key);
+  }
 }
+
+/** Where `source` has MapLibre show the feature `id`: as it says, or, saying nothing of it, at its position. */
+const shownBy = (source: PointSource, id: FeatureId) => (source.shown ? source.shown(id) : source.position(id));
 
 /** The position of every point of `source`, by id. */
 function allOf(source: PointSource): Map<FeatureId, Position> {
@@ -92,6 +120,24 @@ function notify(entry: Entry, positions: ReadonlyMap<FeatureId, Position | undef
       listener(positions, all, moving);
     } catch (error) {
       console.error('[MaplibreX] Error in a listener of point moves:', error);
+    }
+  }
+}
+
+/** Tell the listeners of the features `ids`, or of every feature, where MapLibre shows them now. */
+function notifyShown(entry: Entry, ids: Iterable<FeatureId> | undefined): void {
+  const heard = new Set<FeatureId>();
+  for (const id of ids ?? entry.shownListeners.keys()) if (entry.shownListeners.has(id)) heard.add(id);
+  for (const id of heard) {
+    const listeners = entry.shownListeners.get(id);
+    if (!listeners) continue;
+    const position = entry.source && shownBy(entry.source, id);
+    for (const listener of [...listeners]) {
+      try {
+        listener(position);
+      } catch (error) {
+        console.error('[MaplibreX] Error in a listener of a shown point:', error);
+      }
     }
   }
 }
@@ -121,6 +167,45 @@ export function onPointMoves(mapId: string, layerId: string, listener: PointMove
 }
 
 /**
+ * Where MapLibre shows the feature `featureId` of the layer `layerId` on
+ * the map `mapId` now (#172); undefined while it shows no Point of that id,
+ * or no such layer is published.
+ */
+export function pointShown(mapId: string, layerId: string, featureId: FeatureId): Position | undefined {
+  const source = entries.get(keyOf(mapId, layerId))?.source;
+  return source && shownBy(source, featureId);
+}
+
+/**
+ * Call `listener` each time MapLibre may show the feature `featureId` of
+ * the layer `layerId` on the map `mapId` somewhere else (#172): when it
+ * draws a write that moved, brought or took away that feature, when the
+ * layer is published (also before the first call: the layer need not be
+ * there yet), and when it leaves; until the returned function is called.
+ * That function is idempotent. While anyone listens, the publisher keeps
+ * track of what MapLibre shows.
+ */
+export function onPointShown(mapId: string, layerId: string, featureId: FeatureId, listener: PointShownListener): () => void {
+  const key = keyOf(mapId, layerId);
+  const entry = entryOf(key);
+  const watched = entry.shownListeners.size > 0;
+  const own: PointShownListener = (position) => listener(position);
+  let listeners = entry.shownListeners.get(featureId);
+  if (!listeners) {
+    listeners = new Set();
+    entry.shownListeners.set(featureId, listeners);
+  }
+  listeners.add(own);
+  if (!watched) entry.source?.watchShown?.(true);
+  return () => {
+    if (!listeners.delete(own)) return;
+    if (listeners.size === 0 && entry.shownListeners.get(featureId) === listeners) entry.shownListeners.delete(featureId);
+    if (entry.shownListeners.size === 0) entry.source?.watchShown?.(false);
+    prune(key, entry);
+  };
+}
+
+/**
  * For GeoJSONLayerHook: the layer `layerId` is on the map `mapId` now, its
  * points where `source` says. Its listeners hear all of them at once.
  */
@@ -129,6 +214,10 @@ export function publishPoints(mapId: string, layerId: string, source: PointSourc
   const entry = entryOf(key);
   entry.source = source;
   if (entry.listeners.size > 0) notify(entry, allOf(source), true);
+  if (entry.shownListeners.size > 0) {
+    source.watchShown?.(true);
+    notifyShown(entry, undefined);
+  }
   return {
     moved(ids) {
       if (entry.source !== source || entry.listeners.size === 0) return;
@@ -140,10 +229,14 @@ export function publishPoints(mapId: string, layerId: string, source: PointSourc
       for (const id of ids) positions.set(id, source.position(id));
       if (positions.size > 0) notify(entry, positions, false);
     },
+    shown(ids) {
+      if (entry.source === source && entry.shownListeners.size > 0) notifyShown(entry, ids);
+    },
     unpublish() {
       if (entry.source !== source) return;
       entry.source = undefined;
       notify(entry, new Map(), true);
+      notifyShown(entry, undefined);
       prune(key, entry);
     }
   };

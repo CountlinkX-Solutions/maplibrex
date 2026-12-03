@@ -16,7 +16,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
-import { onPointMoves, pointPositions, publishPoints } from '../js/maplibrex/core/point-positions';
+import { onPointMoves, onPointShown, pointPositions, pointShown, publishPoints } from '../js/maplibrex/core/point-positions';
 import { GeoJSONLayerHook } from '../js/maplibrex/hooks';
 import { type FrameClock, renderMap, stubReducedMotion, useFrameClock } from './frame-clock';
 import { type MountedHook, mountHook, resetEnvironment } from './helpers';
@@ -268,5 +268,265 @@ describe('a geojson layer', () => {
     map.finishStyleLoad();
     expect(Object.fromEntries(pointPositions('map', ID)!)).toEqual({ a: [1, 0] });
     expect(heard.filter(([, all]) => all)).toEqual([]);
+  });
+});
+
+/**
+ * Where MapLibre shows a point (#172): a write reaches the screen only once
+ * MapLibre's worker is done with it and the source's tiles have loaded
+ * again, its source settled, which MapLibre tells in a `sourcedata` event.
+ * Until then MapLibre shows the write before. A camera that follows a point
+ * follows that position; the positions above, which a trail gets, are the
+ * ones given to the source.
+ */
+describe('where MapLibre shows a point (#172)', () => {
+  const SOURCE_ID = `${ID}-source`;
+
+  /** Listen for where MapLibre shows the feature `id`, recording each call; stopped after the test. */
+  function listenShown(id: string | number, mapId = 'map', layerId = ID): ([number, number] | undefined)[] {
+    const heard: ([number, number] | undefined)[] = [];
+    listening.push(onPointShown(mapId, layerId, id, (position) => heard.push(position)));
+    return heard;
+  }
+
+  /** MapLibre's worker took the source's last write: busy until `settle()`. */
+  const busy = () => {
+    map.getSource(SOURCE_ID).workerBusy = true;
+  };
+
+  /** MapLibre is done with the source: its worker idle, its tiles loaded, as its last `sourcedata` says. */
+  function settle(): void {
+    map.getSource(SOURCE_ID).workerBusy = false;
+    map.emit('sourcedata', { type: 'sourcedata', sourceId: SOURCE_ID, dataType: 'source', isSourceLoaded: true, tile: {} });
+  }
+
+  describe('the registry', () => {
+    it('gives what a publisher shows, and tells the listeners of a feature when it is published, shown anew, and gone', () => {
+      const heard = listenShown('a', 'map', 'layer');
+      const other = listenShown('b', 'map', 'layer');
+      const shown = new Map<string | number, [number, number]>([['a', [1, 2]]]);
+      const published = publishPoints('map', 'layer', {
+        ids: () => shown.keys(),
+        position: () => [9, 9],
+        shown: (id) => shown.get(id)
+      });
+      expect(pointShown('map', 'layer', 'a')).toEqual([1, 2]);
+      expect(pointShown('map', 'layer', 'b')).toBeUndefined();
+      expect(pointShown('map', 'other', 'a')).toBeUndefined();
+      expect(heard).toEqual([[1, 2]]);
+      expect(other).toEqual([undefined]);
+
+      shown.set('a', [3, 4]);
+      published.shown(['a']);
+      published.shown(['c']);
+      expect(heard).toEqual([[1, 2], [3, 4]]);
+      expect(other).toHaveLength(1);
+
+      shown.set('b', [5, 6]);
+      published.shown(undefined);
+      expect(heard.at(-1)).toEqual([3, 4]);
+      expect(other.at(-1)).toEqual([5, 6]);
+
+      published.unpublish();
+      expect(heard.at(-1)).toBeUndefined();
+      expect(pointShown('map', 'layer', 'a')).toBeUndefined();
+    });
+
+    it('gives the positions of a publisher that says nothing of what MapLibre shows', () => {
+      const heard = listenShown('a', 'map', 'layer');
+      publishPoints('map', 'layer', { ids: () => ['a'], position: () => [7, 8] });
+      expect(pointShown('map', 'layer', 'a')).toEqual([7, 8]);
+      expect(heard).toEqual([[7, 8]]);
+    });
+
+    it('asks the publisher to watch what MapLibre shows while anyone listens, and no longer once none does', () => {
+      const watching: boolean[] = [];
+      const source = { ids: () => [], position: () => undefined, watchShown: (on: boolean) => watching.push(on) };
+      const published = publishPoints('map', 'layer', source);
+      expect(watching).toEqual([]);
+
+      const stopA = onPointShown('map', 'layer', 'a', () => {});
+      const stopB = onPointShown('map', 'layer', 'b', () => {});
+      expect(watching).toEqual([true]);
+      stopA();
+      stopA();
+      expect(watching).toEqual([true]);
+      stopB();
+      expect(watching).toEqual([true, false]);
+
+      // A listener waiting for the layer: watched once it is published.
+      published.unpublish();
+      listening.push(onPointShown('map', 'layer', 'a', () => {}));
+      publishPoints('map', 'layer', source);
+      expect(watching).toEqual([true, false, true]);
+    });
+
+    it('keeps calling the other listeners when one throws', () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      listening.push(
+        onPointShown('map', 'layer', 'a', () => {
+          throw new Error('boom');
+        })
+      );
+      const heard = listenShown('a', 'map', 'layer');
+      publishPoints('map', 'layer', { ids: () => ['a'], position: () => [0, 0] });
+      expect(heard).toEqual([[0, 0]]);
+      expect(error).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('a geojson layer', () => {
+    it('shows nothing until MapLibre has its data, then each point where its data has it', () => {
+      const heard = listenShown('a');
+      mountFleet(collection([vehicle('a', 1), vehicle('b', 2)]));
+      expect(pointShown('map', ID, 'a')).toBeUndefined();
+
+      settle();
+      expect(pointShown('map', ID, 'a')).toEqual([1, 0]);
+      expect(heard).toEqual([undefined, [1, 0]]);
+    });
+
+    it('shows a point where it was until MapLibre is done with new data, its worker and its tiles, while the trail gets the new position at once', () => {
+      const m = mountFleet(collection([vehicle('a', 1), vehicle('b', 2)]));
+      settle();
+      const heard = listenShown('a');
+      const moves = listen();
+
+      rerender(m, collection([vehicle('a', 5), vehicle('b', 2)]));
+      busy();
+      expect(moves).toEqual([[{ a: [5, 0] }, false]]);
+      expect(pointShown('map', ID, 'a')).toEqual([1, 0]);
+
+      map.emit('sourcedata', { type: 'sourcedata', sourceId: SOURCE_ID, dataType: 'source', isSourceLoaded: false });
+      map.getSource(SOURCE_ID).workerBusy = false;
+      map.setTilesLoading(true);
+      map.emit('sourcedata', { type: 'sourcedata', sourceId: SOURCE_ID, dataType: 'source', sourceDataType: 'content' });
+      expect(pointShown('map', ID, 'a')).toEqual([1, 0]);
+      expect(heard).toEqual([]);
+
+      map.setTilesLoading(false);
+      settle();
+      expect(pointShown('map', ID, 'a')).toEqual([5, 0]);
+      expect(heard).toEqual([[5, 0]]);
+      // Nothing new to show: nothing heard.
+      settle();
+      expect(heard).toHaveLength(1);
+    });
+
+    it('shows the write MapLibre was done with before the next goes to the source, which waited for it', () => {
+      const m = mountFleet(collection([vehicle('a', 1)]));
+      settle();
+      const heard = listenShown('a');
+      rerender(m, collection([vehicle('a', 5)]));
+      busy();
+      m.pushFromServer('layer:update_data', { layer_id: ID, update: [vehicle('a', 9)] });
+      expect(at('a')).toEqual([5, 0]);
+
+      // The source is done: the next write goes in the same `sourcedata`, after the first is shown.
+      settle();
+      expect(at('a')).toEqual([9, 0]);
+      expect(heard).toEqual([[5, 0]]);
+      expect(pointShown('map', ID, 'a')).toEqual([5, 0]);
+    });
+
+    it('shows the frames of a move with transition one by one, each once MapLibre is done with it', () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const m = mountFleet(collection([vehicle('a', 0), vehicle('b', 5)]), { transition: 1000 });
+      settle();
+      const heard = listenShown('a');
+      rerender(m, collection([vehicle('a', 10), vehicle('b', 5)]), { transition: 1000 });
+      settle();
+
+      // Nothing waits for a render: the frame writes the point where the clock has it.
+      clock.frame(500);
+      busy();
+      expect(at('a')[0]).toBeCloseTo(5, 9);
+      renderMap(map);
+      expect(pointShown('map', ID, 'a')).toEqual([0, 0]);
+      settle();
+      expect(pointShown('map', ID, 'a')![0]).toBeCloseTo(5, 9);
+      expect(heard).toHaveLength(1);
+
+      // The move ends; its last write goes after the next render.
+      clock.frame(1000);
+      renderMap(map);
+      busy();
+      expect(at('a')).toEqual([10, 0]);
+      expect(pointShown('map', ID, 'a')![0]).toBeCloseTo(5, 9);
+      settle();
+      expect(heard.at(-1)).toEqual([10, 0]);
+    });
+
+    it('shows a moving point after a render that saw its source settled, when no sourcedata said so', () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const m = mountFleet(collection([vehicle('a', 0)]), { transition: 1000 });
+      settle();
+      const heard = listenShown('a');
+      rerender(m, collection([vehicle('a', 10)]), { transition: 1000 });
+      settle();
+
+      clock.frame(500);
+      expect(at('a')[0]).toBeCloseTo(5, 9);
+      // MapLibre aborted the last tile that was loading: done, with no event.
+      expect(pointShown('map', ID, 'a')).toEqual([0, 0]);
+      renderMap(map);
+      expect(heard).toHaveLength(1);
+      expect(heard[0]![0]).toBeCloseTo(5, 9);
+    });
+
+    it('shows a point no more once MapLibre is done with data without it, and again when it comes back', () => {
+      const m = mountFleet(collection([vehicle('a', 1), vehicle('b', 2)]));
+      settle();
+      const heard = listenShown('a');
+      m.pushFromServer('layer:update_data', { layer_id: ID, remove: ['a'] });
+      busy();
+      expect(pointShown('map', ID, 'a')).toEqual([1, 0]);
+      settle();
+      expect(heard).toEqual([undefined]);
+
+      m.pushFromServer('layer:update_data', { layer_id: ID, update: [vehicle('a', 3)] });
+      settle();
+      expect(heard.at(-1)).toEqual([3, 0]);
+    });
+
+    it('shows a feature that is not a Point nowhere', () => {
+      mountFleet(collection([road('r'), vehicle('a', 1)]));
+      settle();
+      expect(pointShown('map', ID, 'r')).toBeUndefined();
+    });
+
+    it('shows a point where MapLibre last showed it while a source put on the map anew loads', () => {
+      const m = mountFleet(collection([vehicle('a', 1)]));
+      settle();
+      const heard = listenShown('a');
+      map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+      rerender(m, collection([vehicle('a', 2)]));
+      map.finishStyleLoad();
+      expect(pointShown('map', ID, 'a')).toEqual([1, 0]);
+      settle();
+      expect(heard).toEqual([[2, 0]]);
+    });
+
+    it('tells its listeners that MapLibre shows nothing when the layer is removed', () => {
+      const m = mountFleet(collection([vehicle('a', 1)]));
+      settle();
+      const heard = listenShown('a');
+      m.destroy();
+      expect(heard).toEqual([undefined]);
+    });
+
+    it('asks MapLibre nothing more on its source’s events while nothing listens for what it shows', () => {
+      const m = mountFleet(collection([vehicle('a', 1)]));
+      settle();
+      rerender(m, collection([vehicle('a', 5)]));
+      map.isSourceLoaded.mockClear();
+      settle();
+      expect(map.isSourceLoaded).not.toHaveBeenCalled();
+    });
+
+    /** Where the source holds the feature `id`. */
+    function at(id: string): [number, number] {
+      return map.getSource(SOURCE_ID).data.features.find((feature: Feature) => feature.id === id).geometry.coordinates;
+    }
   });
 });
