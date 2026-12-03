@@ -87,6 +87,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<.geojson_layer generate_id>`, whose `hover/2` is refused. The events
   `layer:feature_mouseenter` and `layer:feature_mouseleave`, and the
   `cursor`, are unchanged, with `hover` or without it.
+- `hit_width` on the same six layer components: a number of pixels, and
+  the layer answers the pointer within that many pixels of what it draws
+  ([#173]), so that a thin line, or a small circle, can be clicked,
+  tapped or hovered without aiming at it. `layer:feature_clicked`,
+  `layer:feature_mouseenter`, `layer:feature_mouseleave`, the `cursor` and
+  `hover` all answer over that area, with the same payloads: the feature
+  under the pointer when there is one, otherwise the nearest within reach;
+  `layer:feature_mouseenter` once as the pointer comes within reach, and
+  `layer:feature_mouseleave` once none is. The layer asks MapLibre for the
+  features in a box around the pointer, with no second layer; a large
+  width over a dense layer costs a larger query on every move of the
+  pointer. Anything but a positive number raises an `ArgumentError`.
+  Without `hit_width` nothing changes. For a polygon drawn by its outline,
+  the docs of `MaplibreX.Components.LineLayer` and
+  `MaplibreX.Components.FillLayer` show a `<.fill_layer>` with
+  `fill-opacity` 0 that answers in the whole area: MapLibre looks at no
+  opacity when it finds the features under the pointer.
 
 ### Changed
 
@@ -2388,6 +2405,7 @@ First public release.
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
 [#170]: https://github.com/CountlinkX-Solutions/maplibrex/issues/170
 [#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171
+[#173]: https://github.com/CountlinkX-Solutions/maplibrex/issues/173
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185

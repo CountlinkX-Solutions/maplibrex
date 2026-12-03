@@ -486,6 +486,19 @@ a table beside the map can light up with it, and `hover/2` and
 `unhover/1` light a feature from outside the map, a row say: see "Hover"
 in `MaplibreX.Components.GeoJSONLayer` and in the JavaScript API guide.
 
+A thin line is a thin target. With `hit_width`, a number of pixels, the
+same layers answer the pointer within that many pixels of what they draw:
+their events, `cursor` and `hover`, and a tap on a phone
+([#173](https://github.com/CountlinkX-Solutions/maplibrex/issues/173)):
+
+```heex
+<.line_layer id="routes" map_id="map" source_id="routes" events={["layer:feature_clicked"]} hit_width={12} />
+```
+
+For a polygon drawn by its outline, a `fill_layer` with `fill-opacity` 0
+over the same source answers in the whole area: see "Hollow polygons" in
+`MaplibreX.Components.LineLayer`.
+
 Every `layer:*` event identifies its layer with `"layer_id"`. The same value is
 also sent as `"layerId"`, kept for compatibility with code written against
 `geojson_layer` in 0.1.0; prefer `"layer_id"` in new code.
