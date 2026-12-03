@@ -391,7 +391,13 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   The layer sets and removes only the keys it set. State your own
   JavaScript sets on the layer's source with `map.setFeatureState`, as
   before 0.7.0, stays yours: the layer never clears it, and does not put it
-  back (see "Feature state" in the JavaScript API guide).
+  back (see "Feature state" in the JavaScript API guide). A layer component
+  that names the layer's source, `"<id>-source"`, such as a
+  `<.circle_layer>` drawing rings around its points, sets state on it too
+  (see "Feature state" in `MaplibreX.Components.FillLayer`): when both set
+  the same key of a feature, the value shown is the one set last, and when
+  that layer takes it off, the value the other layer set shows again. The
+  layer takes the state it set off when it goes.
 
   The state lasts as long as the layer. MapLibre keeps it with the source
   through new data, so a feature that leaves the data and comes back has

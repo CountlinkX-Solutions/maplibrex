@@ -116,6 +116,11 @@ defmodule MaplibreX.Components.LayerFeatureStateTest do
         assert moduledoc =~ "## Feature state"
         assert moduledoc =~ "source_layer"
         assert moduledoc =~ "Layout properties cannot read feature state"
+        text = String.replace(moduledoc, ~r/\s+/, " ")
+        # Two layers on one source: the value set last shows, the other's again when it goes.
+        assert text =~ "the value the other layer set shows again"
+        # A promote_id map leaves the features of the source layers it does not name without ids.
+        assert text =~ "get no id at all"
 
         [doc] = for {{:function, @fun, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
         assert doc =~ "`feature_state`"
@@ -158,6 +163,7 @@ defmodule MaplibreX.Components.LayerFeatureStateTest do
       [doc] = for {{:function, :vector_tile_source, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
 
       assert doc =~ "a map of source layer => property"
+      assert doc =~ "get no id at all"
     end
   end
 end

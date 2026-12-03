@@ -135,24 +135,33 @@ defmodule MaplibreX.Components.FeatureState do
     map's style, as a basemap's source does. The layer sets its state on
     the source whenever MapLibre holds a new source object for that id, as
     after a style change that adds the source again; a source a style change
-    leaves in place keeps its state, and gets what was set meanwhile. A new
-    `source_id` or `source_layer` takes the state off the source the layer
-    named and sets it on the new one, and a layer removed takes off the
-    state it set. The layer sets and removes only the keys it set, so state
-    your own JavaScript sets stays yours.
+    leaves in place keeps its state, and gets what was set and removed
+    meanwhile once the new style is in place. A new `source_id` or
+    `source_layer` takes the state off the source the layer named and sets
+    it on the new one, and a layer removed takes off the state it set, also
+    while a style change is in progress. The layer sets and removes only the
+    keys it set, so state your own JavaScript sets stays yours.
 
-    Two layers on one source each manage only the state they set; when both
-    set the same key of a feature, whichever set it last wins.
+    Two layers on one source each manage only the state they set, a
+    `<.geojson_layer>` on its own source included. When both set the same
+    key of a feature, the value shown is the one set last, after a style
+    change too; when the layer that set it takes it off, by a removal, a
+    new `source_id` or `source_layer`, or by going, the value the other
+    layer set shows again, and a key no layer holds is removed.
 
     A feature's id is its `"id"`, a number in a vector tile, or the property
     the source's `promote_id` names: a property name, or, for a
     `MaplibreX.Components.VectorTileSource`, a map of source layer =>
-    property. MapLibre draws the state of a string id that is not a number
-    only through `promote_id`: the layer warns once in the browser console
-    when such an id gets state on a source without it for the layer's
-    source layer. A GeoJSON source with `generateId` numbers its features in
-    the order of the data, so an id does not stay with its feature: the
-    layer refuses feature state on it, with an error in the console.
+    property. With a map, the features of a source layer it does not name
+    get no id at all, not even the tile's, so their state is held but never
+    drawn: the layer warns once in the browser console when it gives state
+    on such a source layer. MapLibre draws the state of a string id that is
+    not a number only through `promote_id`: the layer warns once when such
+    an id gets state on a source without it. A source that takes no state
+    from the layer is refused, with an error in the console: a GeoJSON
+    source with `generateId`, which numbers its features in the order of
+    the data, so that an id does not stay with its feature, or given a
+    `source_layer`; a vector tile source without one.
 
     Layout properties cannot read feature state, and neither can `filter`:
     MapLibre lays out and filters the features before it reads their state.

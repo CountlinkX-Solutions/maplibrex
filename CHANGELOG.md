@@ -41,14 +41,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   layer, be replaced, or belong to the map's style, as a basemap's vector
   source does; the layer sets its state whenever MapLibre holds a new
   source object for that id, and a source a style change leaves in place
-  keeps it and gets what was set meanwhile. A new `source_id` or
-  `source_layer` moves the state, and a layer removed takes off the state
-  it set. Two layers on one source each manage only what they set. A
-  string id that is not a number needs the source's `promote_id`; a GeoJSON
-  source with `generateId` is refused. `<.vector_tile_source>`'s
+  keeps it and gets what was set and removed meanwhile. A new `source_id`
+  or `source_layer` moves the state, and a layer removed takes off the
+  state it set, also while a style change is in progress. Two layers on
+  one source, a `<.geojson_layer>` on its own included, each manage only
+  what they set: when both set the same key of a feature, the value shown
+  is the one set last, after a style change too, and when that layer takes
+  it off, or goes, the value the other set shows again. A string id that
+  is not a number needs the source's `promote_id`; with a `promote_id`
+  map, the features of a source layer it does not name get no id at all,
+  and the layer warns once when it gives state there. A source that takes
+  no state from the layer is refused: a GeoJSON source with `generateId`
+  or given a `source_layer`, a vector tile source without one. The library
+  never removes from a source a key it did not give that source, which
+  maplibre-gl 5 answers by throwing on every frame. `<.vector_tile_source>`'s
   `promote_id` is declared to take a property name as well as a map of
   source layer => property, as MapLibre does: a name given as a literal no
   longer warns when the template compiles.
+
+### Changed
+
+- The line the map logs in the browser console for a MapLibre error gives
+  the error's message as text, followed by the error event as before: a
+  console showed the event by its class name, which a minified build of
+  maplibre-gl shortens to a letter or two. The `map:error` payload is
+  unchanged.
 
 ## [0.6.3] - 2026-12-03
 

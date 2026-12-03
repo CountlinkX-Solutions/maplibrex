@@ -64,7 +64,10 @@ defmodule MaplibreX.Components.VectorTileSource do
   vector tile carries a numeric id for each feature, when its producer
   wrote one; `promote_id` takes the id from a property instead: one
   property name for every source layer, or a map of source layer =>
-  property. Ids that are strings, such as region codes, need it:
+  property. With a map, the features of a source layer it does not name
+  get no id at all, not even the tile's, so name one for each source layer
+  the layers give state for. Ids that are strings, such as region codes,
+  need it:
 
       <.vector_tile_source
         id="regions"
@@ -142,8 +145,9 @@ defmodule MaplibreX.Components.VectorTileSource do
   * `promote_id` - The feature property that gives each feature its id, in
     place of the numeric id a vector tile carries: a property name for every
     source layer, such as `"code"`, or a map of source layer => property,
-    such as `%{"boundaries" => "code"}` (see "Feature ids and feature
-    state" in the module docs)
+    such as `%{"boundaries" => "code"}`, whose other source layers' features
+    then get no id at all (see "Feature ids and feature state" in the module
+    docs)
   * `volatile` - Whether data should be cached (default: false)
   * `events` - #{Events.doc(@events)}
 
