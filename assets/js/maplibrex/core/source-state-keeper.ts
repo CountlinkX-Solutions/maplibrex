@@ -1,22 +1,28 @@
 /**
- * SourceStateKeeper - follows a source a layer names but does not own, for
- * the feature state the layer sets on it (#170)
+ * SourceStateKeeper - follows a source on a map for the feature state the
+ * library sets on it (#170)
  *
- * The layer components over a source they name (`<.fill_layer>`,
- * `<.circle_layer>`, ...) set feature state on it, though the source is not
- * theirs: it may come after the layer, be replaced, belong to the map's
+ * The record of the feature state set on one source (core/feature-state-table.ts)
+ * follows that source with this item, whoever added it: a layer component
+ * over a source it names (`<.fill_layer>`, `<.circle_layer>`, ...) does not
+ * own it, and it may come after the layer, be replaced, belong to the map's
  * style (a basemap's vector source), or be another component's. MapLibre
  * keeps feature state with the source object it creates when the source is
- * added (core/feature-state-table.ts), and creates a new one whenever the
- * source is added again, by anyone: so a new source object is a source
- * without the layer's state. This item watches the object `map.getSource`
- * gives for the id, and:
+ * added, and creates a new one whenever the source is added again, by
+ * anyone: so a new source object is a source without the library's state.
+ * This item watches the object `map.getSource` gives for the id, and:
  *
- * - for a new one, calls `onNewSource`, which gives it all of the state the
- *   layer holds;
- * - for the same one, calls `onSameSource`, which sends it what the layer
- *   set while it could not write (a style change in progress, which a
- *   source of the style can stay through).
+ * - for a new one, calls `onNewSource`, which gives it all of the state
+ *   shown;
+ * - for the same one, calls `onSameSource`, which sends it what changed
+ *   while it could not take writes (a style change in progress, which a
+ *   source of the style can stay through);
+ * - for none, calls `onNoSource`; for a map removed, `onMapRemoved`: what
+ *   the source was given went with it.
+ *
+ * A write that cannot go now waits for the style change in progress to
+ * settle, or for the style to be ready, after which the item checks again,
+ * whether an event comes or not.
  *
  * It looks after the map events that tell of a source added or changed
  * (`sourcedata` and `sourcedataloading` of its source, `styledata`), after
@@ -45,12 +51,16 @@ import { isStyleChanging } from './style-change';
 import { isStyleReady } from './style-ready';
 
 export interface SourceStateKeeperOptions {
-  /** The id of the source, read at each check, so that it may change. */
+  /** The id of the source. */
   sourceId: () => string | undefined;
-  /** MapLibre holds a new source object for the id: give it the state. */
-  onNewSource: (map: Map) => void;
+  /** MapLibre holds a new source object for the id, `source`: give it the state. */
+  onNewSource: (map: Map, source: object) => void;
   /** The source object is the one given the state last: send it what waited. */
   onSameSource: (map: Map) => void;
+  /** The map, its style ready, has no source with the id: what was given went with the one before. */
+  onNoSource?: () => void;
+  /** The map was removed: what was given went with it. */
+  onMapRemoved?: () => void;
 }
 
 export class SourceStateKeeper extends ManagedItem {
@@ -88,13 +98,6 @@ export class SourceStateKeeper extends ManagedItem {
     return map && this.check(map) ? map : undefined;
   }
 
-  /** The source id changed: the source it names now gets the state, at once if it is there. */
-  retarget(): void {
-    this.given = undefined;
-    const map = this.map;
-    if (map) this.check(map);
-  }
-
   /** Stop following the map. */
   destroy(): void {
     if (this.destroyed) return;
@@ -114,16 +117,30 @@ export class SourceStateKeeper extends ManagedItem {
   /** A map rendered again under the id has sources of its own. */
   protected mapRemoved(): void {
     this.given = undefined;
+    this.options.onMapRemoved?.();
   }
 
   /** Give the source on `map`, if it can take state now, what it needs; whether it can. */
   private check(map: Map): boolean {
-    if (this.destroyed || !this.isRegistered(map) || isStyleChanging(map) || !isStyleReady(map)) return false;
+    if (this.destroyed || !this.isRegistered(map)) return false;
+    // What waits goes once the style change has settled, or the style is ready, event or not.
+    if (isStyleChanging(map)) {
+      this.reconcileOnceSettled(false);
+      return false;
+    }
+    if (!isStyleReady(map)) {
+      this.waitForStyle(map);
+      return false;
+    }
     const source = this.source();
-    if (!source) return false;
+    if (!source) {
+      if (this.given) this.given = undefined;
+      this.options.onNoSource?.();
+      return false;
+    }
     if (source !== this.given) {
       this.given = source;
-      this.options.onNewSource(map);
+      this.options.onNewSource(map, source);
     } else {
       this.options.onSameSource(map);
     }

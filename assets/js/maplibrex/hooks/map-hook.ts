@@ -449,9 +449,12 @@ export const MapHook: LiveViewHook = {
         logger.debug(`[MaplibreX] Map "${mapId}" loaded and ready`);
       });
 
-      // Handle errors
+      // Handle errors: the message as text, which a console shows whatever a
+      // minified build named the error event's class, and the event after it.
       map.on('error', (e) => {
-        console.error(`[MaplibreX] Map error:`, e);
+        const error = (e as { error?: unknown } | undefined)?.error;
+        const message = error instanceof Error ? error.message : error === undefined ? 'an error event without an error' : String(error);
+        console.error(`[MaplibreX] Map error: ${message}`, e);
       });
 
     } catch (error) {

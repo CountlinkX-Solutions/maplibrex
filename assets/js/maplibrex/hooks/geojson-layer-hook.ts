@@ -69,8 +69,10 @@
  * when its text changed), and the commands `set_feature_state` and
  * `remove_feature_state` (pushes and DOM events, as the others) set and
  * remove feature state on the layer's source. The layer keeps what they set
- * (core/feature-state-table.ts), gives it to each source it adds, and never
- * touches a key it did not set. A layer with `generateId` refuses them with
+ * (core/feature-state-table.ts), through the record of its source, which a
+ * layer naming that source shares: each source the layer adds gets the
+ * value each key shows, and the layer never touches a key nobody in the
+ * library set. A layer removed takes its state off. A layer with `generateId` refuses them with
  * a log line: its ids follow the order of the data. A string id that is not
  * a number needs `promoteId` for MapLibre to draw its state: the layer warns
  * once when one gets state without it. A feature state push for a layer no
@@ -95,7 +97,7 @@
 import type { HookContext, LiveViewHook } from '../types';
 import { type DesiredLayer, type LayerListener, type LayerSpec, ManagedLayer } from '../core/managed-layer';
 import { type InPlaceUpdate, type InPlaceUpdates, ManagedSource, type SourceSpec } from '../core/managed-source';
-import { listenForCommands, withoutDispatcher } from '../core/dom-commands';
+import { dispatchedCommand, listenForCommands } from '../core/dom-commands';
 import { isEqual } from '../core/managed-item';
 import { type ElementData, readData } from '../core/element-data';
 import { type FeatureCollection, indexFeatures } from '../core/feature-diff';
@@ -104,7 +106,6 @@ import { FeatureWriter } from '../core/feature-writer';
 import { FeatureStateTable } from '../core/feature-state-table';
 import { type FeatureStateRules, LayerFeatureState } from '../core/layer-feature-state';
 import { FEATURE_STATE_COMMANDS, UPDATE_DATA, listenForUnmountedLayerUpdates, refuse, takePushes } from '../core/layer-pushes';
-import { MapManager } from '../core/map-manager';
 import { PointTransitions, type TransitionOptions, positionOf } from '../core/point-transitions';
 import { type PublishedPoints, publishPoints } from '../core/point-positions';
 import { logger } from '../core/logger';
@@ -336,17 +337,15 @@ export const GeoJSONLayerHook: LiveViewHook = {
         moving: () => transitions.moving
       });
       const stopPublishing = writer.onDrawn((ids) => published.moved(ids));
-      // Before the source, whose first add may come at once: it gives each source added the state it holds.
-      const stateTable = new FeatureStateTable({ source: sourceId }, () =>
-        managed?.ownSource() ? MapManager.get(mapId) : undefined
-      );
+      // The feature state the layer sets on its source, through the record of that source (#170).
+      const stateTable = new FeatureStateTable(mapId, { source: sourceId });
       const source = new ManagedSource(mapId, sourceId, desiredSource(config, data, commanded), {
         label: `GeoJSON source "${sourceId}"`,
         inPlace: inPlaceUpdates(writer),
         onAdd: (added, spec, map) => {
           transitions.sourceAdded(() => writer.added(added, spec), map);
-          // A source added anew has no feature state: the layer's comes back (#170).
-          stateTable.restore(map);
+          // A source added anew has no feature state: what each key shows comes back (#170).
+          stateTable.check();
         },
         listeners: {
           sourcedata: (e, map) => {
@@ -454,10 +453,10 @@ export const GeoJSONLayerHook: LiveViewHook = {
       listenForUnmountedLayerUpdates();
       state.stopTaking = takePushes(this.el, layerId, { updates: true, featureState: true });
       // Dispatched to this element, so meant for this layer whatever their `layer_id`. The
-      // feature state commands, which refuse keys they do not take, leave out the element
-      // that ran them, which LiveView's JS.dispatch adds as `dispatcher` (#170).
+      // feature state commands, which refuse keys they do not take, leave out what LiveView's
+      // JS.dispatch adds to the detail, `dispatcher` and `done`, and call `done` (#170).
       const fromDispatch = (name: string, apply: (payload: any) => void) =>
-        FEATURE_STATE_COMMANDS.includes(name) ? (detail: unknown) => apply(withoutDispatcher(detail)) : apply;
+        FEATURE_STATE_COMMANDS.includes(name) ? dispatchedCommand(apply) : apply;
       state.stopCommands = listenForCommands(
         this.el,
         Object.fromEntries(commands.map(([name, apply]) => [`maplibrex:layer_${name}`, fromDispatch(name, apply)]))
@@ -512,6 +511,8 @@ export const GeoJSONLayerHook: LiveViewHook = {
     if (!state) return;
     this._maplibrex_geojson_layer = undefined;
     state.stopTaking();
+    // What it set comes off its source, as it goes, or off one a style change keeps (#170).
+    state.featureStates.table.release();
 
     try {
       // Its points went with it: what follows them hears so first.

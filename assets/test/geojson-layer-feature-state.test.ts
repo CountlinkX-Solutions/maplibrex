@@ -15,7 +15,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import { changeStyle } from '../js/maplibrex/core/style-change';
-import { GeoJSONLayerHook } from '../js/maplibrex/hooks';
+import { CircleLayerHook, GeoJSONLayerHook } from '../js/maplibrex/hooks';
 import type { FakeMap } from './mocks/maplibre-gl';
 import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
@@ -305,6 +305,17 @@ describe('the DOM commands', () => {
     expect(consoleError).not.toHaveBeenCalled();
   });
 
+  it('take a blocking dispatch: its done is left out of the payload, and called once the command is applied', () => {
+    const map = registerMap('map');
+    const m = mountLayer();
+    const done = vi.fn(() => expect(map.getFeatureState(V21)).toEqual({ selected: true }));
+
+    dispatch(m.el, 'maplibrex:layer_set_feature_state', { states: { 'V-21': { selected: true } }, dispatcher: button(), done });
+
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
   it('take the dispatcher LiveView adds, for every form of removal', () => {
     const map = registerMap('map');
     const m = mountLayer();
@@ -473,6 +484,43 @@ describe('the state the library set lasts', () => {
 
     expect(map.getFeatureState(V21)).toEqual({ selected: true });
     expect(map.getFeatureState(V22)).toEqual({});
+  });
+});
+
+describe('a layer over the same source', () => {
+  // A <.circle_layer> may name a <.geojson_layer>'s source: both write
+  // through the one record of that source.
+  const ring = (featureState?: unknown) =>
+    mountHook(CircleLayerHook, { id: 'ring', mapId: 'map', sourceId: SOURCE, paint: {}, layout: {} }, '', {
+      attributes: featureState === undefined ? {} : { 'data-feature-state': JSON.stringify(featureState) }
+    });
+
+  it('shares the source: the same key shows the value set last, the other’s again once that one is taken off', () => {
+    const map = registerMap('map');
+    const m = mountLayer({ featureState: { 'V-21': { selected: 'layer' } } });
+    const r = ring();
+    r.pushFromServer('layer:set_feature_state', { layer_id: 'ring', states: { 'V-21': { selected: 'ring' } } });
+    expect(map.getFeatureState(V21)).toEqual({ selected: 'ring' });
+
+    r.destroy();
+    expect(map.getFeatureState(V21)).toEqual({ selected: 'layer' });
+
+    ring({ 'V-21': { alert: true } });
+    rerender(m, { featureState: undefined });
+    expect(map.getFeatureState(V21)).toEqual({ alert: true });
+  });
+});
+
+describe('a key set and removed before the source has it', () => {
+  it('is never removed from the source, which never got it (maplibre-gl 5 would freeze)', () => {
+    const m = mountLayer();
+    setState(m, { 'V-21': { selected: true } });
+    setState(m, { 'V-21': { selected: null } });
+
+    const map = registerMap('map');
+
+    expect(map.removeFeatureState).not.toHaveBeenCalled();
+    expect(map.getFeatureState(V21)).toEqual({});
   });
 });
 

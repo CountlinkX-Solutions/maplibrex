@@ -12,33 +12,35 @@
  * `layer_id`, or dispatched to the element as
  * `maplibrex:layer_set_feature_state` and
  * `maplibrex:layer_remove_feature_state`, whose `detail` LiveView's
- * `JS.dispatch` gives the element that ran the command as `dispatcher`
- * (core/dom-commands.ts).
+ * `JS.dispatch` gives `dispatcher` and, blocking, `done`, which are left
+ * out (core/dom-commands.ts).
  *
- * The state goes to `sourceId`, and `sourceLayer` for a vector tile source.
- * The source is not the layer's: the keeper (core/source-state-keeper.ts)
- * gives it the state whenever MapLibre holds a new source object for the
- * id, and what was set while it could not take it otherwise. What the layer
- * checks comes from that source on the map, when it is there: a GeoJSON
- * source with `generateId` (`serialize()`) takes no feature state from the
- * layer; a string id that is not a number is drawn only through the
- * source's `promoteId`, a string or, for a vector tile source, a map of
- * source layer => property (the source's `promoteId`).
+ * The state goes to `sourceId`, and `sourceLayer` for a vector tile source,
+ * through the record of that source shared by every layer that sets state
+ * on it (core/feature-state-table.ts): the record gives a new source object
+ * the value each key shows, and a source that stays what changed while it
+ * could not take writes. What the layer checks comes from that source on
+ * the map, when it is there: a source that refuses the state
+ * (`stateRefusal`: a GeoJSON source with `generateId` or given a source
+ * layer, a vector tile source without one); a string id that is not a
+ * number, drawn only through the source's `promoteId`; a `promoteId` map
+ * that names no property for the layer's source layer, whose features get
+ * no id at all.
  *
- * The layer sets and removes only the keys it set: two layers on one source
- * each keep their own, and the same key from both holds whichever set it
- * last. A new `source_id` or `source_layer` takes the state off the source
- * it named and gives it to the new one; a layer removed takes it off.
+ * The layer sets and removes only the keys it set. With two layers on one
+ * source the value of a key shown is the one set last, and the other's
+ * shows again when that one is taken off. A new `source_id` or
+ * `source_layer` takes the state off the source it named and gives it to
+ * the new one; a layer removed takes it off; both now, or once the map can
+ * take writes.
  */
 
-import type { Map } from 'maplibre-gl';
 import type { HookContext } from '../types';
-import { listenForCommands, withoutDispatcher } from '../core/dom-commands';
+import { dispatchedCommand, listenForCommands } from '../core/dom-commands';
 import { type ElementData, readData } from '../core/element-data';
 import { FeatureStateTable, type StateTarget } from '../core/feature-state-table';
 import { LayerFeatureState } from '../core/layer-feature-state';
 import { REMOVE_FEATURE_STATE, SET_FEATURE_STATE, takePushes } from '../core/layer-pushes';
-import { SourceStateKeeper } from '../core/source-state-keeper';
 
 /** What the layer's `data-config` says of its source. */
 export interface NamedSourceConfig {
@@ -56,17 +58,14 @@ const targetOf = (config: NamedSourceConfig): StateTarget => ({
   ...(config.sourceLayer ? { sourceLayer: config.sourceLayer } : {})
 });
 
-/** Whether `source`, a source object MapLibre holds, numbers its features in the order of the data. */
-function numbersFeatures(source: object | undefined): boolean {
-  const geojson = source as { type?: unknown; serialize?: () => { generateId?: unknown } | undefined } | undefined;
-  return geojson?.type === 'geojson' && typeof geojson.serialize === 'function' && geojson.serialize()?.generateId === true;
-}
-
-/** Whether the `promoteId` of a source gives the features of `sourceLayer` their ids. */
-function promotes(promoteId: unknown, sourceLayer: string | undefined): boolean {
-  if (typeof promoteId === 'string') return true;
-  if (typeof promoteId !== 'object' || promoteId === null || sourceLayer === undefined) return false;
-  return typeof (promoteId as Record<string, unknown>)[sourceLayer] === 'string';
+/** What the `promoteId` of a source gives the features of `sourceLayer`: their ids, none at all, or the tile's ("id"). */
+function promotion(promoteId: unknown, sourceLayer: string | undefined): 'promoted' | 'none' | 'id' {
+  if (typeof promoteId === 'string') return 'promoted';
+  if (typeof promoteId !== 'object' || promoteId === null) return 'id';
+  // A map names a property per source layer: the features of one it leaves out get no id at all.
+  return sourceLayer !== undefined && typeof (promoteId as Record<string, unknown>)[sourceLayer] === 'string'
+    ? 'promoted'
+    : 'none';
 }
 
 export class NamedSourceFeatureState {
@@ -74,7 +73,6 @@ export class NamedSourceFeatureState {
   private attributeData: ElementData;
   private readonly table: FeatureStateTable;
   private readonly state: LayerFeatureState;
-  private readonly keeper: SourceStateKeeper;
   private readonly stopCommands: () => void;
   private readonly stopTaking: () => void;
   private destroyed = false;
@@ -89,28 +87,20 @@ export class NamedSourceFeatureState {
   ) {
     this.config = config;
     const layerId = config.id;
-    this.table = new FeatureStateTable(targetOf(config), () => this.keeper?.mapForWrites());
+    const promoteIdOf = () => (this.table.source() as { promoteId?: unknown } | undefined)?.promoteId;
+    this.table = new FeatureStateTable(config.mapId, targetOf(config), { sourceAdded: () => this.sourceAdded() });
     this.state = new LayerFeatureState(`<.${component} id="${layerId}">`, layerId, this.table, {
-      refusal: () =>
-        numbersFeatures(this.keeper?.source())
-          ? `its source "${this.config.sourceId}" has generateId, which numbers the features in the order of the ` +
-            'data, so that an id does not stay with its feature; give the features ids of their own (an "id", or promoteId)'
+      refusal: () => this.table.sourceRefusal(),
+      promoted: () => (this.table.source() ? promotion(promoteIdOf(), this.config.sourceLayer) !== 'id' : undefined),
+      idless: () =>
+        this.table.source() && promotion(promoteIdOf(), this.config.sourceLayer) === 'none'
+          ? `the promoteId of its source "${this.config.sourceId}" names no property for the source layer ` +
+            `"${this.config.sourceLayer}", so MapLibre gives the features of that layer no id, and their state is ` +
+            `never drawn; name one for "${this.config.sourceLayer}" in the source's promote_id.`
           : undefined,
-      promoted: () => {
-        const source = this.keeper?.source() as { promoteId?: unknown } | undefined;
-        return source ? promotes(source.promoteId, this.config.sourceLayer) : undefined;
-      },
       advice: 'give its source a promoteId (promote_id on the component that adds it) to address its features by a string id.'
     });
-    // Before the keeper, whose first check may come at once.
     this.attributeData = readData(hook.el, FEATURE_STATE_ATTRIBUTE, undefined);
-    this.keeper = new SourceStateKeeper(config.mapId, layerId, {
-      sourceId: () => this.config.sourceId,
-      onNewSource: (map) => this.sourceAdded(map),
-      onSameSource: (map) => {
-        if (this.table.hasPending()) this.table.flush(map);
-      }
-    });
     this.state.attribute(this.attributeData.value);
 
     const apply = { [SET_FEATURE_STATE]: (payload: unknown) => this.state.set(payload), [REMOVE_FEATURE_STATE]: (payload: unknown) => this.state.remove(payload) };
@@ -122,8 +112,8 @@ export class NamedSourceFeatureState {
     }
     // Dispatched to this element, so meant for this layer whatever their `layer_id`.
     this.stopCommands = listenForCommands(hook.el, {
-      'maplibrex:layer_set_feature_state': (detail) => this.state.set(withoutDispatcher(detail)),
-      'maplibrex:layer_remove_feature_state': (detail) => this.state.remove(withoutDispatcher(detail))
+      'maplibrex:layer_set_feature_state': dispatchedCommand((payload) => this.state.set(payload)),
+      'maplibrex:layer_remove_feature_state': dispatchedCommand((payload) => this.state.remove(payload))
     });
     this.stopTaking = takePushes(hook.el, layerId, { featureState: true });
   }
@@ -132,14 +122,11 @@ export class NamedSourceFeatureState {
   update(config: NamedSourceConfig): void {
     if (this.destroyed) return;
     const previous = this.config;
+    this.config = config;
     if (config.sourceId !== previous.sourceId || config.sourceLayer !== previous.sourceLayer) {
-      const map = this.keeper.mapForWrites();
-      if (map) this.table.withdraw(map);
+      // Off the source it named, now or once the map can take it, and onto this one.
       this.table.retarget(targetOf(config));
-      this.config = config;
-      this.keeper.retarget();
-    } else {
-      this.config = config;
+      this.sourceAdded();
     }
     const attributeData = readData(this.hook.el, FEATURE_STATE_ATTRIBUTE, undefined, this.attributeData);
     if (attributeData === this.attributeData) return;
@@ -147,21 +134,19 @@ export class NamedSourceFeatureState {
     this.state.attribute(attributeData.value);
   }
 
-  /** The layer is removed: take the state it set off its source, and stop. */
+  /** The layer is removed: the state it set comes off its source, now or once the map can take it. */
   destroy(): void {
     if (this.destroyed) return;
+    this.destroyed = true;
     this.stopCommands();
     this.stopTaking();
-    const map = this.keeper.mapForWrites();
-    if (map) this.table.withdraw(map);
-    this.destroyed = true;
-    this.keeper.destroy();
+    this.table.release();
   }
 
-  /** MapLibre holds a new source object for the id: give it the state, unless it takes none from the layer. */
-  private sourceAdded(map: Map): void {
+  /** A new source object for the target: say if it takes no state from the layer, or how its ids are found. */
+  private sourceAdded(): void {
+    if (this.destroyed) return;
     if (this.table.ids().length > 0 && this.state.refused('feature state')) return;
     this.state.checkHeld();
-    this.table.restore(map);
   }
 }

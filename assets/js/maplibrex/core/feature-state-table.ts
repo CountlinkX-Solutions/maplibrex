@@ -1,27 +1,42 @@
 /**
- * FeatureStateTable - the feature state the library sets on one source (#170)
+ * FeatureStateTable - the feature state the library sets on a source (#170)
  *
- * A layer component sets feature state on its source from an attribute
+ * A layer component sets feature state on a source from an attribute
  * (`feature_state`, a map of feature id => state, `setAttribute`) and from
- * commands (`set`, `remove`), and keeps what it set in this table, by id,
- * so that it can give it again to a source MapLibre added anew (`restore`).
- * The table is tied to a source, and for a vector tile source to a source
- * layer (`retarget` moves it), not to a component: the GeoJSON layer hook
- * uses it for the source it owns, and the layer hooks for the source they
- * name (core/source-state-keeper.ts).
+ * commands (`set`, `remove`), and keeps what it set in its own table, by
+ * id. The table is the layer's: `<.geojson_layer>`'s, on the source it owns,
+ * and each layer's over a source it names (`retarget` moves it to another).
  *
- * Changes made while no map can take them (none registered, its style
- * changing, the source not there) are kept as pending, for the source that
- * was there: `flush` sends them to that same source if it is still there
- * after, as a source a layer does not own can be through a style change;
- * `restore`, for a new source, gives it all the state held instead.
+ * Every table on one source, and source layer, of one map writes through
+ * one shared record (`FeatureStateRecord`), which outlives any one table:
+ * two layers may set state on one source, a typed layer on a
+ * `<.geojson_layer>`'s, say. For each feature id and key the record keeps
+ * each table's value with the order it was set; the value shown is the one
+ * set last; when the table that set it takes it off (a removal, the layer
+ * leaving, a retarget), the value of another table shows again, or the key
+ * is removed if no table holds it. The record follows the source on the
+ * map (core/source-state-keeper.ts), and settles it from that, now if the
+ * map can take writes, or once it can: a style change of the map hook in
+ * progress, no source yet. So a change made meanwhile, a removed layer's
+ * included, is never lost, and a new source gets the value each key shows
+ * in one pass.
  *
- * Only the keys the library set are its own. The attribute acts on a key
- * only when its value for that key changes, so a command that set the key
- * since holds until then; whichever set a key last wins. Removing state,
- * from the attribute or a command, removes key by key what the library
- * holds, never the whole state of a feature or a source: keys set by other
- * code, the application's own JavaScript among them, stay as they are.
+ * What the record gives a source. It keeps what it gave the source object
+ * MapLibre holds now, and never removes a key it did not give that object:
+ * a new source object starts with none. maplibre-gl 5 (5.15.0, 5.24.1:
+ * `SourceFeatureState.coalesceChanges`, `src/source/source_state.ts`)
+ * throws on every frame after a key is removed from a feature that has no
+ * state on the source, which freezes the map; 6.20.0 guards it. Nor does it
+ * write to a source that refuses the state (`stateRefusal`): a GeoJSON
+ * source given a source layer, or with `generateId`; a vector tile source
+ * without one. The keys set by other code, the application's own
+ * JavaScript among them, are never touched, unless a table holds the same
+ * key.
+ *
+ * In one table, the attribute acts on a key only when its value for that
+ * key changes, so a command that set the key since holds until then;
+ * whichever set a key last wins. Removing state removes key by key what the
+ * table holds, never the whole state of a feature or a source.
  *
  * What MapLibre does with feature state, read in maplibre-gl 6.5.0
  * (`src/`) and 5.15.0, which agree:
@@ -30,7 +45,7 @@
  *   (`source/source_state.ts`), one for each source it adds: the
  *   `TileManager` the style creates in `addSource` (`tile/tile_manager.ts`).
  *   A source removed and added again, by a style change or by a component
- *   that replaces it, starts with none: `restore` is for that new source.
+ *   that replaces it, starts with none.
  * - It keys the state by `String(featureId)` (`updateState`, `getState`):
  *   21 and "21" are one feature. Ids arrive here as JSON object keys,
  *   strings, and go to MapLibre as such.
@@ -48,11 +63,13 @@
  *   state is kept but never drawn. With `promoteId`, the id is read from the
  *   feature's properties as it is (`FeatureIndex.getId`,
  *   `data/feature_index.ts`), string or number, and its state is drawn:
- *   `needsPromoteId`.
+ *   `needsPromoteId`. A `promoteId` map names a property per source layer;
+ *   the features of a source layer it leaves out get no id at all.
  */
 
 import type { Map } from 'maplibre-gl';
 import { isEqual } from './managed-item';
+import { SourceStateKeeper } from './source-state-keeper';
 
 /** Where the state goes: a source, and for a vector tile source the source layer. */
 export interface StateTarget {
@@ -74,6 +91,12 @@ export interface Removal {
 
 /** Keys by feature id, as held or changed: in a change, a `null` value removes its key. */
 type StateTable = globalThis.Map<string, globalThis.Map<string, unknown>>;
+
+/** What a table hears from its record. */
+export interface TableHooks {
+  /** MapLibre holds a new source object for the target, which the record gives the state. */
+  sourceAdded?: () => void;
+}
 
 /** The keys `Style.setFeatureState` refuses, with an error event. */
 const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype'];
@@ -97,40 +120,299 @@ function given(states: FeatureStates | undefined): StateTable {
   return table;
 }
 
+/**
+ * Why `source`, a source object MapLibre holds, takes no feature state for
+ * `target`, if it does not: what `Style.setFeatureState` refuses with an
+ * error event (a source layer on a GeoJSON source, none on a vector tile
+ * source), and a GeoJSON source that numbers its features in the order of
+ * the data (`generateId`, read through its `serialize()`), on which an id
+ * does not stay with its feature.
+ */
+export function stateRefusal(source: object | undefined, target: StateTarget): string | undefined {
+  const found = source as { type?: unknown; serialize?: () => { generateId?: unknown } | undefined } | undefined;
+  const name = `its source "${target.source}"`;
+  if (found?.type === 'geojson') {
+    if (target.sourceLayer !== undefined) {
+      return `${name} is a GeoJSON source, which has no source layers: leave out source_layer`;
+    }
+    if (typeof found.serialize === 'function' && found.serialize()?.generateId === true) {
+      return (
+        `${name} has generateId, which numbers the features in the order of the data, so that an id ` +
+        'does not stay with its feature; give the features ids of their own (an "id", or promoteId)'
+      );
+    }
+  } else if (found?.type === 'vector' && target.sourceLayer === undefined) {
+    return `${name} is a vector tile source, which needs a source layer: give the layer source_layer`;
+  }
+  return undefined;
+}
+
+/** One table's value of a key. */
+interface Entry {
+  readonly table: FeatureStateTable;
+  readonly value: unknown;
+  /** When it was set: the last one set shows. */
+  readonly order: number;
+}
+
+/** The order of the writes of every table on the page. */
+let writes = 0;
+
+/** The record of each source, and source layer, of each map, while a table uses it or the source holds what it gave. */
+const records = new globalThis.Map<string, FeatureStateRecord>();
+
+/** The record for `target` on the map `mapId`, made if there is none. */
+function recordFor(mapId: string, target: StateTarget): FeatureStateRecord {
+  const key = JSON.stringify([mapId, target.source, target.sourceLayer ?? null]);
+  let record = records.get(key);
+  if (!record) {
+    record = new FeatureStateRecord(key, mapId, target);
+    records.set(key, record);
+  }
+  return record;
+}
+
+/** For tests: forget every record, as a page loaded anew would have none. */
+export function forgetFeatureStateRecords(): void {
+  for (const record of [...records.values()]) record.dispose();
+  records.clear();
+}
+
+/**
+ * The feature state the tables on one source, and source layer, of one map
+ * set, and what it gave the source object MapLibre holds now.
+ */
+class FeatureStateRecord {
+  /** Each table's value of each key, by feature id. */
+  private readonly entries = new globalThis.Map<string, globalThis.Map<string, Entry[]>>();
+  /** What the source object `givenTo` holds from the library, by feature id. */
+  private given: StateTable = new globalThis.Map();
+  private givenTo?: object;
+  /** Why `givenTo` takes no state for the target, if it does not. */
+  private refusal?: string;
+  /** The keys whose value shown may differ from what the source holds, by feature id. */
+  private dirty = new globalThis.Map<string, Set<string>>();
+  private readonly tables = new Set<FeatureStateTable>();
+  private readonly keeper: SourceStateKeeper;
+  private disposed = false;
+  /** While the record is made, before its first table comes, it does not go. */
+  private made = false;
+
+  constructor(
+    private readonly key: string,
+    mapId: string,
+    readonly target: StateTarget
+  ) {
+    this.keeper = new SourceStateKeeper(mapId, target.source, {
+      sourceId: () => target.source,
+      onNewSource: (map, source) => this.sourceAdded(map, source),
+      onSameSource: (map) => this.send(map),
+      onNoSource: () => this.sourceGone(),
+      onMapRemoved: () => this.sourceGone()
+    });
+    this.made = true;
+  }
+
+  attach(table: FeatureStateTable): void {
+    this.tables.add(table);
+  }
+
+  /** `table` holds nothing here any more. */
+  detach(table: FeatureStateTable): void {
+    this.tables.delete(table);
+    this.settle();
+  }
+
+  /** `table`'s value of `key` of feature `id`: `null` takes it off. */
+  put(table: FeatureStateTable, id: string, key: string, value: unknown): void {
+    const keys = this.entries.get(id) ?? new globalThis.Map<string, Entry[]>();
+    const entries = (keys.get(key) ?? []).filter((entry) => entry.table !== table);
+    if (value != null) entries.push({ table, value, order: ++writes });
+    if (entries.length > 0) {
+      keys.set(key, entries);
+    } else {
+      keys.delete(key);
+    }
+    if (keys.size > 0) {
+      this.entries.set(id, keys);
+    } else {
+      this.entries.delete(id);
+    }
+    this.mark(id, key);
+  }
+
+  /** Give the source what changed, if the map can take it now; otherwise it waits. */
+  settle(): void {
+    if (this.disposed) return;
+    this.keeper.mapForWrites();
+    this.disposeIfDone();
+  }
+
+  /** The source object MapLibre holds for the target now, if any. */
+  source(): object | undefined {
+    return this.keeper.source();
+  }
+
+  /** Why the source on the map takes no state for the target, if it does not. */
+  sourceRefusal(): string | undefined {
+    const source = this.keeper.source();
+    return source === undefined ? undefined : source === this.givenTo ? this.refusal : stateRefusal(source, this.target);
+  }
+
+  /** Stop following the map, and leave the source as it is. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.keeper.destroy();
+    if (records.get(this.key) === this) records.delete(this.key);
+  }
+
+  /** The value of `key` of feature `id` the source shows: the one set last. */
+  private shown(id: string, key: string): unknown {
+    let last: Entry | undefined;
+    for (const entry of this.entries.get(id)?.get(key) ?? []) if (!last || entry.order > last.order) last = entry;
+    return last?.value;
+  }
+
+  private mark(id: string, key: string): void {
+    const keys = this.dirty.get(id) ?? new Set<string>();
+    this.dirty.set(id, keys.add(key));
+  }
+
+  /** MapLibre holds a new source object: it holds nothing from the library; give it the value each key shows. */
+  private sourceAdded(map: Map, source: object): void {
+    this.given = new globalThis.Map();
+    this.givenTo = source;
+    this.refusal = stateRefusal(source, this.target);
+    for (const [id, keys] of this.entries) for (const key of keys.keys()) this.mark(id, key);
+    for (const table of [...this.tables]) table.sourceAdded();
+    this.send(map);
+  }
+
+  /** The source, or the map, is gone, and what it was given with it. */
+  private sourceGone(): void {
+    this.given = new globalThis.Map();
+    this.givenTo = undefined;
+    this.refusal = undefined;
+    this.disposeIfDone();
+  }
+
+  /** Give the source on `map` the value each changed key shows, and take off those no table holds. */
+  private send(map: Map): void {
+    const dirty = this.dirty;
+    this.dirty = new globalThis.Map();
+    // A source that takes no state is given none, and so has nothing to take off.
+    if (this.refusal === undefined) {
+      for (const [id, keys] of dirty) this.sendFeature(map, id, keys);
+    }
+    this.disposeIfDone();
+  }
+
+  private sendFeature(map: Map, id: string, keys: Set<string>): void {
+    const feature = this.feature(id);
+    const given = this.given.get(id) ?? new globalThis.Map<string, unknown>();
+    const set: [string, unknown][] = [];
+    const removed: string[] = [];
+    for (const key of keys) {
+      const value = this.shown(id, key);
+      if (value !== undefined) {
+        set.push([key, value]);
+      } else if (given.has(key)) {
+        // Only a key this source object was given: maplibre-gl 5 freezes on any other.
+        removed.push(key);
+      }
+    }
+    if (set.length > 0) {
+      if (this.write('setting', () => map.setFeatureState(feature, Object.fromEntries(set)))) {
+        for (const [key, value] of set) given.set(key, value);
+      } else {
+        for (const [key] of set) this.mark(id, key);
+      }
+    }
+    for (const key of removed) {
+      if (this.write('removing', () => map.removeFeatureState(feature, key))) {
+        given.delete(key);
+      } else {
+        this.mark(id, key);
+      }
+    }
+    if (given.size > 0) {
+      this.given.set(id, given);
+    } else {
+      this.given.delete(id);
+    }
+  }
+
+  private feature(id: string): { source: string; sourceLayer?: string; id: string } {
+    const { source, sourceLayer } = this.target;
+    return sourceLayer === undefined ? { source, id } : { source, sourceLayer, id };
+  }
+
+  /** Make one write to the map; whether it went: one MapLibre throws for is logged. */
+  private write(action: string, call: () => unknown): boolean {
+    try {
+      call();
+      return true;
+    } catch (error) {
+      const { source, sourceLayer } = this.target;
+      const layer = sourceLayer === undefined ? '' : ` (source layer "${sourceLayer}")`;
+      console.error(`[MaplibreX] Error ${action} feature state on "${source}"${layer}:`, error);
+      return false;
+    }
+  }
+
+  /** No table uses the record, and the source holds nothing from it: it goes. */
+  private disposeIfDone(): void {
+    if (this.made && this.tables.size === 0 && this.given.size === 0) this.dispose();
+  }
+}
+
 export class FeatureStateTable {
-  /** What the library set and holds: the keys of each feature, by id. */
+  /** What this table set and holds: the keys of each feature, by id. */
   private readonly held: StateTable = new globalThis.Map();
   /** The attribute's last value, as `given` reads it. */
   private attribute: StateTable = new globalThis.Map();
-  /** Changes no map could take when they were made, for `flush`: a `null` value removes a key the library had set. */
-  private pending: StateTable = new globalThis.Map();
+  private record: FeatureStateRecord;
+  private released = false;
 
   /**
-   * @param mapOf the map that has the source and can take its state now,
-   *   if any; state given while there is none is kept for `restore` and
-   *   `flush`
+   * @param mapId the map whose source, `target`, the state goes to
    */
   constructor(
-    private where: StateTarget,
-    private readonly mapOf: () => Map | undefined
-  ) {}
+    private readonly mapId: string,
+    target: StateTarget,
+    private readonly hooks: TableHooks = {}
+  ) {
+    this.record = recordFor(mapId, target);
+    this.record.attach(this);
+  }
 
   /** Where the state goes. */
   get target(): StateTarget {
-    return this.where;
+    return this.record.target;
   }
 
-  /** The state the library holds for feature `id`. */
+  /** The state this table holds for feature `id`. */
   state(id: string | number): FeatureStateValues {
     return Object.fromEntries(this.held.get(String(id)) ?? []);
   }
 
-  /** The ids of the features the library holds state for, as they were given. */
+  /** The ids of the features this table holds state for, as they were given. */
   ids(): string[] {
     return [...this.held.keys()];
   }
 
-  /** Merge `states` into the state of their features; a `null` value removes a key the library set. */
+  /** The source object MapLibre holds for the target now, if any. */
+  source(): object | undefined {
+    return this.record.source();
+  }
+
+  /** Why the source on the map takes no state for the target, if it does not (`stateRefusal`). */
+  sourceRefusal(): string | undefined {
+    return this.record.sourceRefusal();
+  }
+
+  /** Merge `states` into the state of their features; a `null` value removes a key this table set. */
   set(states: FeatureStates): void {
     const changes: StateTable = new globalThis.Map();
     for (const [id, state] of Object.entries(states)) changes.set(id, new globalThis.Map(Object.entries(state)));
@@ -164,7 +446,7 @@ export class FeatureStateTable {
     this.apply(changes);
   }
 
-  /** Remove, of the features `ids` (every one the library set state on, without), the key `key` (every key it set, without). */
+  /** Remove, of the features `ids` (every one this table set state on, without), the key `key` (every key it set, without). */
   remove(ids?: readonly (string | number)[], key?: string): void {
     const changes: StateTable = new globalThis.Map();
     for (const id of ids?.map(String) ?? [...this.held.keys()]) {
@@ -176,68 +458,61 @@ export class FeatureStateTable {
     this.apply(changes);
   }
 
-  /** Give `map`'s source, one MapLibre added anew, all of the state the library holds; what was pending is in it. */
-  restore(map: Map): void {
-    this.pending = new globalThis.Map();
-    for (const [id, keys] of this.held) {
-      this.write('setting', () => map.setFeatureState(this.feature(id), Object.fromEntries(keys)));
-    }
-  }
-
-  /** Whether changes wait for `flush`. */
-  hasPending(): boolean {
-    return this.pending.size > 0;
-  }
-
-  /** Send the changes no map could take when they were made to `map`'s source, the one that was there then. */
-  flush(map: Map): void {
-    const pending = this.pending;
-    this.pending = new globalThis.Map();
-    for (const [id, keys] of pending) this.send(map, id, keys);
-  }
-
-  /**
-   * Take the state the library set off `map`'s source, key by key, and keep
-   * it in the table: for a layer that leaves a source it does not own.
-   */
-  withdraw(map: Map): void {
-    const removed: StateTable = new globalThis.Map();
-    for (const [id, keys] of [...this.held, ...this.pending]) {
-      const names = removed.get(id) ?? new globalThis.Map<string, unknown>();
-      for (const key of keys.keys()) names.set(key, null);
-      removed.set(id, names);
-    }
-    this.pending = new globalThis.Map();
-    for (const [id, keys] of removed) this.send(map, id, keys);
-  }
-
-  /** Make `target` where the state goes from now on; what was pending was for the source before. */
-  retarget(target: StateTarget): void {
-    this.where = target;
-    this.pending = new globalThis.Map();
-  }
-
-  /** Forget everything, the attribute's last value included, and leave the map as it is. */
+  /** Forget everything, the attribute's last value included: what this table set comes off the source. */
   clear(): void {
+    this.takeOff();
     this.held.clear();
     this.attribute = new globalThis.Map();
-    this.pending = new globalThis.Map();
+    this.record.settle();
   }
 
-  /** Take `changes` into the table, and to the map if it can take them now. */
+  /** Make `target` where the state goes: off the source named before, onto this one. */
+  retarget(target: StateTarget): void {
+    const next = recordFor(this.mapId, target);
+    if (next === this.record || this.released) return;
+    this.takeOff();
+    this.record.detach(this);
+    this.record = next;
+    next.attach(this);
+    for (const [id, keys] of this.held) for (const [key, value] of keys) next.put(this, id, key, value);
+    next.settle();
+  }
+
+  /** The layer goes: what this table set comes off its source, now or once the map can take it. */
+  release(): void {
+    if (this.released) return;
+    this.released = true;
+    this.takeOff();
+    this.record.detach(this);
+  }
+
+  /** Give the source what changed now, if the map can take it: for a source just added. */
+  check(): void {
+    this.record.settle();
+  }
+
+  /** For the record: MapLibre holds a new source object for the target. */
+  sourceAdded(): void {
+    if (!this.released) this.hooks.sourceAdded?.();
+  }
+
+  /** Take every value this table holds off the record. */
+  private takeOff(): void {
+    for (const [id, keys] of this.held) for (const key of keys.keys()) this.record.put(this, id, key, null);
+  }
+
+  /** Take `changes` into the table, and to its record. */
   private apply(changes: StateTable): void {
-    if (changes.size === 0) return;
-    const map = this.mapOf();
+    if (changes.size === 0 || this.released) return;
     for (const [id, keys] of changes) {
       const held = this.held.get(id) ?? new globalThis.Map<string, unknown>();
-      const made = new globalThis.Map<string, unknown>();
       for (const [key, value] of keys) {
         if (value == null) {
-          // Only a key the library set: never one of other code.
-          if (held.delete(key)) made.set(key, null);
+          // Only a key this table set: never one of other code.
+          if (held.delete(key)) this.record.put(this, id, key, null);
         } else {
           held.set(key, value);
-          made.set(key, value);
+          this.record.put(this, id, key, value);
         }
       }
       if (held.size > 0) {
@@ -245,40 +520,8 @@ export class FeatureStateTable {
       } else {
         this.held.delete(id);
       }
-      if (map) {
-        this.send(map, id, made);
-      } else if (made.size > 0) {
-        const pending = this.pending.get(id) ?? new globalThis.Map<string, unknown>();
-        for (const [key, value] of made) pending.set(key, value);
-        this.pending.set(id, pending);
-      }
     }
-  }
-
-  /** Give `map` the changes `keys` of feature `id`: a value sets its key, `null` removes it. */
-  private send(map: Map, id: string, keys: globalThis.Map<string, unknown>): void {
-    const feature = this.feature(id);
-    const set = [...keys].filter(([, value]) => value != null);
-    if (set.length > 0) this.write('setting', () => map.setFeatureState(feature, Object.fromEntries(set)));
-    for (const [key, value] of keys) {
-      if (value == null) this.write('removing', () => map.removeFeatureState(feature, key));
-    }
-  }
-
-  private feature(id: string): { source: string; sourceLayer?: string; id: string } {
-    const { source, sourceLayer } = this.where;
-    return sourceLayer === undefined ? { source, id } : { source, sourceLayer, id };
-  }
-
-  /** Make one write to the map; one MapLibre throws for is logged, and the table keeps the state. */
-  private write(action: string, call: () => unknown): void {
-    try {
-      call();
-    } catch (error) {
-      const { source, sourceLayer } = this.target;
-      const layer = sourceLayer === undefined ? '' : ` (source layer "${sourceLayer}")`;
-      console.error(`[MaplibreX] Error ${action} feature state on "${source}"${layer}:`, error);
-    }
+    this.record.settle();
   }
 }
 

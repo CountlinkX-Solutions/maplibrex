@@ -5,6 +5,7 @@ import { MapManager } from '../js/maplibrex/core/map-manager';
 import { Attribution } from '../js/maplibrex/core/attribution';
 import { resetDebug } from '../js/maplibrex/core/logger';
 import { stopAllMoves } from '../js/maplibrex/core/movement';
+import { forgetFeatureStateRecords } from '../js/maplibrex/core/feature-state-table';
 import { MapHooks } from '../js/maplibrex';
 import { FakeMap, type FakeMapOptions, resetMocks } from './mocks/maplibre-gl';
 
@@ -311,6 +312,8 @@ export function resetEnvironment(): void {
   boundListeners.splice(0).forEach(([type, listener, options]) => window.removeEventListener(type, listener, options));
   // A marker still moving would keep the page's frame loop asking for frames (#136).
   stopAllMoves();
+  // The feature state records follow maps through the registry (#170).
+  forgetFeatureStateRecords();
   MapManager.clear();
   Attribution.clear();
   resetDebug();

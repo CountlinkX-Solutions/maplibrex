@@ -72,6 +72,13 @@ function rerender(m: MountedHook, featureState: unknown, extra: Record<string, u
   });
 }
 
+/** A map whose style has `sources`, which a style change can keep. */
+function styledMap(sources: Record<string, unknown>): FakeMap {
+  const map = registerMap('map', undefined, { loaded: false });
+  map.finishStyleLoad(STYLE(sources) as never);
+  return map;
+}
+
 /** A map with the regions source on it. */
 function mapWithRegions(source = regions()): FakeMap {
   const map = registerMap('map');
@@ -168,6 +175,21 @@ describe('the attribute, the pushes and the DOM commands', () => {
     expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'boundaries', id: 'ES-MD' })).toEqual({ selected: true });
     expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'boundaries', id: 'ES-CT' })).toEqual({ selected: true });
     expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'water', id: 'ES-MD' })).toEqual({});
+  });
+
+  it('take a blocking dispatch: its done is left out of the payload, and called once the command is applied', () => {
+    const map = mapWithRegions();
+    const m = mountLayer();
+    const set = vi.fn(() => expect(map.getFeatureState(MADRID)).toEqual({ selected: true }));
+    const removed = vi.fn();
+
+    dispatch(m.el, 'maplibrex:layer_set_feature_state', { states: { 'ES-MD': { selected: true } }, dispatcher: m.el, done: set });
+    dispatch(m.el, 'maplibrex:layer_remove_feature_state', { ids: ['ES-MD'], dispatcher: m.el, done: removed });
+
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(map.getFeatureState(MADRID)).toEqual({});
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
   it('leave a layer of another id alone, and refuse a payload they do not take', () => {
@@ -342,6 +364,46 @@ describe('the source', () => {
     expect(map.getFeatureState(tiles('ES-MD'))).toEqual({});
   });
 
+  it('kept by a style change keeps nothing of a layer removed while the style loaded', () => {
+    const map = styledMap({ tiles: TILES });
+    const fill = mountLayer({ sourceId: 'tiles', sourceLayer: 'boundaries', featureState: { 'ES-MD': { selected: true } } });
+    mountLayer({ hook: LineLayerHook, id: 'outline', sourceId: 'tiles', sourceLayer: 'boundaries', featureState: { 'ES-CT': { alert: true } } });
+    const source = map.getSource('tiles');
+
+    changeStyle(map as never, 'https://example.com/style.json');
+    fill.destroy();
+    map.respondToStyleRequest(STYLE({ tiles: TILES }, [{ id: 'background', type: 'background' }]) as never);
+
+    expect(map.getSource('tiles')).toBe(source);
+    expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'boundaries', id: 'ES-MD' })).toEqual({});
+    expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'boundaries', id: 'ES-CT' })).toEqual({ alert: true });
+  });
+
+  it('kept by a style change loses the state of a layer whose source_layer changed while the style loaded', () => {
+    const map = styledMap({ tiles: TILES });
+    const m = mountLayer({ sourceId: 'tiles', sourceLayer: 'boundaries', featureState: { 'ES-MD': { selected: true } } });
+
+    changeStyle(map as never, 'https://example.com/style.json');
+    rerender(m, { 'ES-MD': { selected: true } }, { sourceId: 'tiles', sourceLayer: 'regions' });
+    map.respondToStyleRequest(STYLE({ tiles: TILES }, [{ id: 'background', type: 'background' }]) as never);
+
+    expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'boundaries', id: 'ES-MD' })).toEqual({});
+    expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'regions', id: 'ES-MD' })).toEqual({ selected: true });
+  });
+
+  it('kept by a style change is sent nothing for a key set and removed while the style loaded (maplibre-gl 5 would freeze)', () => {
+    const map = styledMap({ tiles: TILES });
+    const m = mountLayer({ sourceId: 'tiles', sourceLayer: 'boundaries' });
+
+    changeStyle(map as never, 'https://example.com/style.json');
+    setState(m, { 6: { selected: true } });
+    setState(m, { 6: { selected: null } });
+    map.respondToStyleRequest(STYLE({ tiles: TILES }, [{ id: 'background', type: 'background' }]) as never);
+
+    expect(map.setFeatureState).not.toHaveBeenCalled();
+    expect(map.removeFeatureState).not.toHaveBeenCalled();
+  });
+
   it('on a map rendered again under its id gets the state again', () => {
     const map = mapWithRegions();
     mountLayer({ featureState: { 'ES-MD': { selected: true } } });
@@ -370,7 +432,7 @@ describe('the source', () => {
 });
 
 describe('two layers on one source', () => {
-  it('each remove only what they set; the same key from both is the last written', () => {
+  it('each take off only what they set; the same key shows the value set last', () => {
     const map = mapWithRegions();
     const fill = mountLayer({ featureState: { 'ES-MD': { selected: true } } });
     const line = mountLayer({ hook: LineLayerHook, id: 'regions-outline', featureState: { 'ES-MD': { outlined: true } } });
@@ -384,6 +446,40 @@ describe('two layers on one source', () => {
 
     fill.destroy();
     expect(map.getFeatureState(MADRID)).toEqual({});
+  });
+
+  it('show again the value the other set when the one that set it last takes it off, or is removed', () => {
+    const map = mapWithRegions();
+    const fill = mountLayer();
+    const line = mountLayer({ hook: LineLayerHook, id: 'regions-outline' });
+    setState(fill, { 'ES-CT': { selected: 'fill' } });
+    setState(line, { 'ES-CT': { selected: 'line' } }, 'regions-outline');
+
+    line.pushFromServer('layer:remove_feature_state', { layer_id: 'regions-outline', key: 'selected' });
+    expect(map.getFeatureState(BARCELONA)).toEqual({ selected: 'fill' });
+
+    setState(line, { 'ES-CT': { selected: 'line' } }, 'regions-outline');
+    fill.destroy();
+    expect(map.getFeatureState(BARCELONA)).toEqual({ selected: 'line' });
+
+    line.destroy();
+    expect(map.getFeatureState(BARCELONA)).toEqual({});
+  });
+
+  it('show the value set last after a style change gives the source back, whichever layer comes back last', () => {
+    const map = styledMap({ [SOURCE]: regions() });
+    const fill = mountLayer();
+    const line = mountLayer({ hook: LineLayerHook, id: 'regions-outline' });
+    setState(fill, { 'ES-CT': { selected: 'A' } });
+    setState(line, { 'ES-CT': { selected: 'B' } }, 'regions-outline');
+    setState(fill, { 'ES-CT': { selected: 'A2' } });
+
+    map.setStyle(STYLE({ [SOURCE]: regions() }) as never, { diff: false });
+    map.finishStyleLoad();
+    expect(map.getFeatureState(BARCELONA)).toEqual({ selected: 'A2' });
+
+    changeStyle(map as never, STYLE({ [SOURCE]: regions({ attribution: 'changed' }) }) as never);
+    expect(map.getFeatureState(BARCELONA)).toEqual({ selected: 'A2' });
   });
 });
 
@@ -410,23 +506,40 @@ describe('ids', () => {
     expect(warnings()).toHaveLength(1);
   });
 
-  it('do not warn with promoteId, for the layer’s source layer when it is a map, or for numbers', () => {
+  it('do not warn with promoteId, a string or a map naming the layer’s source layer, or for numbers', () => {
     const map = mapWithRegions();
     map.addSource('tiles', TILES);
+    map.addSource('plain', { type: 'vector', url: 'https://example.com/plain.json' });
     mountLayer({ featureState: { 'ES-MD': { selected: true } } });
     mountLayer({ id: 'boundaries', sourceId: 'tiles', sourceLayer: 'boundaries', featureState: { 'ES-MD': { selected: true } } });
-    mountLayer({ id: 'water', sourceId: 'tiles', sourceLayer: 'water', featureState: { 7: { selected: true } } });
+    mountLayer({ id: 'roads', sourceId: 'plain', sourceLayer: 'roads', featureState: { 7: { selected: true } } });
 
     expect(warnings()).toEqual([]);
   });
 
-  it('warn for a source layer that a map promoteId leaves out', () => {
+  // FeatureIndex.getId reads properties[promoteId[sourceLayer]]: a source
+  // layer the map leaves out has no property named, and its features no id,
+  // not even the tile's.
+  it('warn once when the source’s promoteId map leaves out the layer’s source layer: its features get no id', () => {
     const map = registerMap('map');
     map.addSource('tiles', TILES);
 
-    mountLayer({ id: 'water', sourceId: 'tiles', sourceLayer: 'water', featureState: { 'lake-1': { selected: true } } });
+    const water = mountLayer({ id: 'water', sourceId: 'tiles', sourceLayer: 'water', featureState: { 7: { selected: true } } });
+    setState(water, { 'lake-1': { selected: true } }, 'water');
 
-    expect(warnings()).toEqual([expect.stringContaining('<.fill_layer id="water">: feature state for "lake-1"')]);
+    expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'water', id: 7 })).toEqual({ selected: true });
+    expect(warnings()).toEqual([
+      '[MaplibreX] <.fill_layer id="water">: feature state for "7": the promoteId of its source "tiles" names no property for the source layer "water", so MapLibre gives the features of that layer no id, and their state is never drawn; name one for "water" in the source\'s promote_id.'
+    ]);
+  });
+
+  it('warn of the promoteId map when the source comes after the state was given', () => {
+    const map = registerMap('map');
+    mountLayer({ id: 'water', sourceId: 'tiles', sourceLayer: 'water', featureState: { 7: { selected: true } } });
+
+    map.addSource('tiles', TILES);
+
+    expect(warnings()).toEqual([expect.stringContaining('names no property for the source layer "water"')]);
   });
 
   it('are refused, with an error in the console, on a GeoJSON source with generateId', () => {
@@ -440,6 +553,21 @@ describe('ids', () => {
     expect(logged(consoleError)).toEqual([
       expect.stringMatching(/^\[MaplibreX\] layer:set_feature_state for layer "regions-fill" refused: its source "regions" has generateId, /),
       expect.stringMatching(/^\[MaplibreX\] feature_state for layer "regions-fill" refused: its source "regions" has generateId, /)
+    ]);
+  });
+
+  it('with a source_layer on a GeoJSON source are refused, with an error, and send nothing to remove', () => {
+    const map = mapWithRegions();
+    const m = mountLayer({ sourceLayer: 'boundaries' });
+
+    setState(m, { 'ES-MD': { selected: true } });
+    removeState(m, { key: 'selected' });
+
+    expect(map.setFeatureState).not.toHaveBeenCalled();
+    expect(map.removeFeatureState).not.toHaveBeenCalled();
+    expect(logged(consoleError)).toEqual([
+      expect.stringMatching(/^\[MaplibreX\] layer:set_feature_state for layer "regions-fill" refused: its source "regions" is a GeoJSON source, which has no source layers/),
+      expect.stringMatching(/^\[MaplibreX\] layer:remove_feature_state for layer "regions-fill" refused: its source "regions" is a GeoJSON source/)
     ]);
   });
 

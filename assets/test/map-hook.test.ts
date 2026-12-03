@@ -106,6 +106,23 @@ describe('MapHook', () => {
     expect(warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('unregister'), expect.anything());
     warn.mockRestore();
   });
+
+  // A console shows MapLibre's error event object by its class name, which
+  // a minified build shortens to a letter or two: the message goes as text.
+  it('logs the message of a MapLibre error as text, with the error event after it', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { map } = mountMap();
+    const event = { type: 'error', error: new Error('Source "regions" cannot be removed while layer "fill" is using it.') };
+
+    map.emit('error', event);
+    map.emit('error', { type: 'error' });
+
+    expect(error.mock.calls).toEqual([
+      ['[MaplibreX] Map error: Source "regions" cannot be removed while layer "fill" is using it.', event],
+      ['[MaplibreX] Map error: an error event without an error', { type: 'error' }]
+    ]);
+    error.mockRestore();
+  });
 });
 
 /** Where the map is, as a config would give it. */
