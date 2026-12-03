@@ -234,11 +234,26 @@ component.
 
 ### Feature state
 
-Feature state is your application's: no component sets it, and none puts
-it back. MapLibre keeps it with the source. New data, which `geojson_layer`
-gives its source with `setData`, or, for features with ids, as what changed
-with `updateData`, keeps the state of each feature id; a source added again
-starts with none. A component's source is added again:
+A `geojson_layer` sets feature state on its source itself, from its
+`feature_state` attribute and from the commands `set_feature_state` and
+`remove_feature_state`, pushed from the server or dispatched in the
+browser as `maplibrex:layer_set_feature_state` and
+`maplibrex:layer_remove_feature_state` events on its element, which your
+code can dispatch too (see "Feature state" in
+`MaplibreX.Components.GeoJSONLayer`). The layer keeps the state set
+that way, and sets it again on each new source object, so it lasts as long
+as the layer: nothing to restore.
+
+The state your code sets with `map.setFeatureState` is your application's,
+as before 0.7.0. The layer sets and removes only the keys it set, so it
+never clears a key of yours, even on a feature it sets state on; and it
+does not put yours back. Give your keys names of their own, apart from
+those the layer sets: a key both set holds whichever value was set last.
+MapLibre keeps feature state with the source. New data, which
+`geojson_layer` gives its source with `setData`, or, for features with
+ids, as what changed with `updateData`, keeps the state of each feature
+id, a feature that leaves the data and comes back included; a source added
+again starts with none. A component's source is added again:
 
 * on each style change made through the map
   (`MaplibreX.Components.Map.set_style/2`, `map:set_style`, a new `style`
@@ -254,17 +269,23 @@ starts with none. A component's source is added again:
 A source of the map's style that the new style has too, unchanged, keeps
 its state through a diff, but not through a rebuild.
 
-So set the state again on each new source object. Feature state needs
-feature ids, from one of:
+So set your own state again on each new source object, or give it to the
+layer instead. Feature state needs feature ids, from one of:
 
-* an `id` on each GeoJSON feature;
+* an `id` on each GeoJSON feature: MapLibre draws the state of a feature
+  by that id only when it is a number, or a string of one (`"21"` and `21`
+  are the same feature to it); a string such as `"V-21"` keeps its state
+  but never shows it;
 * a property named by `promote_id`: with `promote_id="uuid"`, each
   feature's `uuid` property is its id, string or number, so
   `setFeatureState({ source: "<id>-source", id: feature.properties.uuid }, ...)`
   addresses it, whatever the order of the data;
 * `generate_id={true}`, which numbers the features in the order of the
   data, so that a feature's id changes when a feature before it comes or
-  goes. It excludes `promote_id`.
+  goes. It excludes `promote_id`, and the layer's own feature state.
+
+Paint properties read feature state; layout properties and the filter
+cannot.
 
 Here the layer is `<.geojson_layer id="quakes" ...>`, whose source is
 `quakes-source`; when the user selects a quake, the application adds its

@@ -331,6 +331,98 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   `transition` on layers of up to about a thousand points. A larger layer
   still ends its moves on time, in steps. A GPU makes the drawing cheaper,
   not the worker's indexing.
+
+  ## Feature state
+
+  A feature selected in a table, or one with an alert not yet acknowledged,
+  changes how it is drawn far more often than its data changes. MapLibre
+  keeps such visual state apart from the data, as feature state, which
+  paint properties read with `["feature-state", "<key>"]`. Setting it sends
+  no data, over the socket or to the map's worker.
+
+  `feature_state` takes a map of feature id => state, each state a map of
+  key => value:
+
+      <.geojson_layer
+        id="fleet"
+        map_id="my-map"
+        type="circle"
+        data={@fleet}
+        promote_id="vehicle_id"
+        feature_state={%{"V-21" => %{selected: true, alert: true}}}
+        paint={%{
+          "circle-color" => ["case", ["boolean", ["feature-state", "alert"], false], "#e55e5e", "#3887be"],
+          "circle-stroke-width" => ["case", ["boolean", ["feature-state", "selected"], false], 3, 0]
+        }}
+      />
+
+  The layer works out in the browser what changed since the last value,
+  and sets or removes only that. The value is rendered in an attribute of
+  its own, so LiveView sends it to the browser only when it changes, and
+  without the data.
+
+  A LiveView that knows what changed can push only that:
+
+      push_event(socket, "layer:set_feature_state", %{
+        layer_id: "fleet",
+        states: %{"V-21" => %{alert: false}}
+      })
+
+      push_event(socket, "layer:remove_feature_state", %{layer_id: "fleet", key: "selected"})
+
+  * `layer:set_feature_state` - `layer_id`, and `states`, a map of feature
+    id => state, merged into the state of each feature. A `nil` value
+    removes that key.
+  * `layer:remove_feature_state` - `layer_id`, and optionally `ids`, a list
+    of feature ids, and `key`, the name of one key. It removes that key of
+    those features; without `key`, every key the layer set on them;
+    without `ids`, from every feature the layer set state on. It mirrors
+    MapLibre's `removeFeatureState`, for the state the layer set.
+
+  In the browser, with no round trip, `set_feature_state/3` and
+  `remove_feature_state/2` do the same (see "JavaScript Commands" in
+  `geojson_layer/1`).
+
+  The attribute and the pushes set the same state, and whichever set a key
+  last wins. A push that changes a key the attribute gave holds through
+  re-renders that leave the attribute's value for that key alone; when that
+  value changes, the attribute wins again.
+
+  The layer sets and removes only the keys it set. State your own
+  JavaScript sets on the layer's source with `map.setFeatureState`, as
+  before 0.7.0, stays yours: the layer never clears it, and does not put it
+  back (see "Feature state" in the JavaScript API guide).
+
+  The state lasts as long as the layer. MapLibre keeps it with the source
+  through new data, so a feature that leaves the data and comes back has
+  its state again. A source added anew starts without any: after a map
+  style change, a change the source cannot take in place (see "Updates" in
+  `geojson_layer/1`), and on a map rendered again under its id. The layer
+  then sets again all the state it set. A push that arrives before the map
+  has the layer's source is kept, and set once it does.
+
+  Feature state finds a feature by its id: its `"id"`, or the property
+  `promote_id` names. MapLibre draws the state of a feature by its `"id"`
+  only when that id is a number, or a string of one, such as `"21"`, which
+  is the same feature as `21`. For string ids such as `"V-21"`, give the
+  layer `promote_id`, as above: without it, the layer warns once in the
+  browser console when such an id gets state. An id that no feature has
+  keeps its state, for a feature that comes with that id later. With
+  `generate_id`, which numbers the features in the order of the data, an id
+  does not stay with its feature: `feature_state` then raises an
+  `ArgumentError`, and the browser refuses the pushes and commands with an
+  error in the console. A push it does not take, or for a layer that no
+  `<.geojson_layer>` on the page has, is refused the same way, as
+  `layer:update_data` is.
+
+  Layout properties cannot read feature state, and neither can `filter`:
+  MapLibre lays out and filters the features before it reads their state.
+  The paint properties that read a feature's properties read its state too,
+  such as the colours, opacities, widths and radii, which the MapLibre
+  style specification marks with `feature-state` among the parameters of
+  their expressions. So the state can draw a feature larger, in another
+  colour, or fainter, but cannot hide it, give it another icon or text, or
+  change its sort key: for those, put the value in the feature's properties.
   """
 
   use Phoenix.Component
@@ -371,12 +463,20 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   * `generate_id` - Generate unique IDs for features. Defaults to `false`
   * `promote_id` - The name of a feature property that MapLibre takes each
     feature's id from, such as `"uuid"`; passed to the source as
-    `promoteId`. Feature state then addresses a feature by that property:
+    `promoteId`. Feature state then addresses a feature by that property,
+    in `feature_state` and from your own JavaScript:
     `map.setFeatureState({source: "<id>-source", id: feature.properties.uuid}, ...)`.
     It excludes `generate_id`, which numbers the features in order, so that
     their ids change with the data: giving both raises an `ArgumentError`.
     The ids it gives also let the layer give the map only what changed in
     new `data` (see "Updating part of the data").
+  * `feature_state` - A map of feature id, a string or an integer, to a
+    map of state, such as `%{"V-21" => %{selected: true}}`, which paint
+    properties read with `["feature-state", "selected"]`. The layer sets
+    and removes in the browser only what changed (see "Feature state" in
+    the module docs). `nil` (the default) sets none. It needs feature ids
+    that stay with their features: with `generate_id`, or for anything but
+    such a map, it raises an `ArgumentError`
   * `transition` - How long a Point feature with an id takes to move to a
     new position, in milliseconds: instead of jumping, it goes from where
     it is drawn to the new position in a straight line over that time (see
@@ -453,23 +553,34 @@ defmodule MaplibreX.Components.GeoJSONLayer do
       # Show or hide the layer
       MaplibreX.Components.GeoJSONLayer.hide("layer-id")
 
+      # Set or remove feature state
+      MaplibreX.Components.GeoJSONLayer.set_feature_state("layer-id", "V-21", %{selected: true})
+      MaplibreX.Components.GeoJSONLayer.remove_feature_state("layer-id", ids: ["V-21"], key: "selected")
+
   Each one dispatches a DOM event to the layer's element, which its hook
   handles: `maplibrex:layer_set_paint_property`,
-  `maplibrex:layer_set_layout_property`, `maplibrex:layer_set_filter` or
-  `maplibrex:layer_set_data`, with the payload of the server command of the
-  same name below as its `detail`. Your own JavaScript can dispatch them too.
+  `maplibrex:layer_set_layout_property`, `maplibrex:layer_set_filter`,
+  `maplibrex:layer_set_data`, `maplibrex:layer_set_feature_state` or
+  `maplibrex:layer_remove_feature_state`, with the payload of the server
+  command of the same name below as its `detail`. Your own JavaScript can
+  dispatch them too.
 
   From the server, push the same commands with `Phoenix.LiveView.push_event/3`:
   `layer:set_paint_property` (`layer_id`, `property`, `value`),
   `layer:set_layout_property` (the same), `layer:set_filter` (`layer_id`,
-  `filter`) and `layer:set_data` (`layer_id`, `data`). One more is pushed
-  from the server only: `layer:update_data` (`layer_id`, `add`, `update`,
-  `remove`), for part of the data (see "Updating part of the data").
+  `filter`), `layer:set_data` (`layer_id`, `data`),
+  `layer:set_feature_state` (`layer_id`, `states`) and
+  `layer:remove_feature_state` (`layer_id`, `ids`, `key`). One more is
+  pushed from the server only: `layer:update_data` (`layer_id`, `add`,
+  `update`, `remove`), for part of the data (see "Updating part of the
+  data").
 
   What a command sets, from either side, is kept on top of the rendered
   attributes, so it survives style changes and re-renders that leave that
   property alone; a re-render that changes the same property, or a later
-  command, wins. A `nil` value resets the property to its default.
+  command, wins. A `nil` value resets the property to its default. Feature
+  state follows the same rule, key by key (see "Feature state" in the
+  module docs).
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
@@ -509,12 +620,18 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     default: nil,
     doc: "the longest move, in metres on the ground: a longer one jumps; nil for no limit"
 
+  attr :feature_state, :map,
+    default: nil,
+    doc: "a map of feature id => map of state, which paint properties read with `feature-state`"
+
   def geojson_layer(assigns) do
     # Validate layer type
     unless assigns.type in @valid_types do
       raise ArgumentError,
             "Invalid layer type: #{assigns.type}. Must be one of: #{Enum.join(@valid_types, ", ")}"
     end
+
+    feature_state!(assigns)
 
     # Build source configuration; the data has an attribute of its own
     source_config =
@@ -559,13 +676,15 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     assigns = assign(assigns, :config, Jason.encode!(config))
 
     # `data-geojson` is an expression of `@data` alone: LiveView evaluates it,
-    # and sends it to the browser, only when `data` changes (#47).
+    # and sends it to the browser, only when `data` changes (#47). So is
+    # `data-feature-state` of `@feature_state` (#170); nil renders none.
     ~H"""
     <div
       id={@id}
       phx-hook="GeoJSONLayerHook"
       data-config={@config}
       data-geojson={encode_data!(@data)}
+      data-feature-state={@feature_state && Jason.encode!(@feature_state)}
       style="display: none;"
       {@rest}
     />
@@ -638,6 +757,36 @@ defmodule MaplibreX.Components.GeoJSONLayer do
           ~s(<.geojson_layer id="#{assigns.id}">: promote_id must be the name of a feature ) <>
             "property, a non-empty string, got: #{inspect(other)}"
   end
+
+  # `feature_state` (#170): a map of feature id, a string or an integer, to a
+  # map of state, keyed by atoms or strings; nil for none. `generate_id`
+  # numbers the features in the order of the data, so an id does not stay
+  # with its feature: the two exclude each other.
+  defp feature_state!(%{feature_state: nil}), do: nil
+
+  defp feature_state!(%{generate_id: true} = assigns) do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: feature_state needs ids that stay with their features, ) <>
+            "and generate_id numbers the features in the order of the data, so that an id passes to " <>
+            ~s(another feature when one before it comes or goes: give the features ids of their own, an "id" ) <>
+            "or a property named by promote_id, instead of generate_id={true}"
+  end
+
+  defp feature_state!(%{feature_state: states} = assigns) do
+    if is_map(states) and Enum.all?(states, &feature_state_entry?/1) do
+      states
+    else
+      raise ArgumentError,
+            ~s(<.geojson_layer id="#{assigns.id}">: feature_state must be a map of feature id, a string ) <>
+              "or an integer, to a map of state, keyed by atoms or strings, such as " <>
+              ~s(%{"V-21" => %{selected: true}}, got: #{inspect(states, limit: 5, printable_limit: 100)})
+    end
+  end
+
+  defp feature_state_entry?({id, state}) when (is_binary(id) or is_integer(id)) and is_map(state),
+    do: Enum.all?(Map.keys(state), &(is_binary(&1) or is_atom(&1)))
+
+  defp feature_state_entry?(_entry), do: false
 
   # `transition` (#138): how long a point's move takes, in milliseconds, a
   # non-negative integer; nil for none. `attr` checks the type of a literal
@@ -769,6 +918,63 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   @spec hide(String.t()) :: JS.t()
   def hide(layer_id) do
     set_layout_property(layer_id, "visibility", "none")
+  end
+
+  @doc """
+  Sets feature state on a feature of a layer, in the browser: `state`, a
+  map of key => value, is merged into the state of the feature
+  `feature_id`, and a `nil` value removes that key (see "Feature state" in
+  the module docs).
+
+  ## Examples
+
+      <button phx-click={MaplibreX.Components.GeoJSONLayer.set_feature_state("fleet", "V-21", %{selected: true})}>
+        Select V-21
+      </button>
+  """
+  @spec set_feature_state(String.t(), String.t() | integer(), map()) :: JS.t()
+  def set_feature_state(layer_id, feature_id, state) when is_map(state) do
+    command(layer_id, "set_feature_state", %{states: %{feature_id => state}})
+  end
+
+  @doc """
+  Removes feature state the layer set, in the browser, as MapLibre's
+  `removeFeatureState` does (see "Feature state" in the module docs):
+
+  * `ids` - the ids of the features, strings or integers; without it,
+    every feature the layer set state on.
+  * `key` - one key of their state; without it, every key the layer set.
+
+  ## Examples
+
+      <button phx-click={MaplibreX.Components.GeoJSONLayer.remove_feature_state("fleet", key: "selected")}>
+        Clear the selection
+      </button>
+  """
+  @spec remove_feature_state(String.t(), keyword()) :: JS.t()
+  def remove_feature_state(layer_id, options \\ []) do
+    command(layer_id, "remove_feature_state", Enum.reduce(options, %{}, &removal_option!/2))
+  end
+
+  defp removal_option!({:ids, ids}, payload) when is_list(ids) do
+    if Enum.all?(ids, &(is_binary(&1) or is_integer(&1))),
+      do: Map.put(payload, :ids, ids),
+      else: raise_removal_option!({:ids, ids})
+  end
+
+  defp removal_option!({:key, key}, payload) when is_binary(key) and key != "",
+    do: Map.put(payload, :key, key)
+
+  defp removal_option!({:key, key}, payload)
+       when is_atom(key) and key not in [nil, true, false],
+       do: Map.put(payload, :key, Atom.to_string(key))
+
+  defp removal_option!(option, _payload), do: raise_removal_option!(option)
+
+  defp raise_removal_option!(option) do
+    raise ArgumentError,
+          "remove_feature_state/2 takes ids: a list of feature ids, strings or integers, " <>
+            ~s(and key: the name of a key of the state, such as "selected"; got: #{inspect(option)})
   end
 
   # The DOM event the layer's hook takes for `name`, dispatched to its

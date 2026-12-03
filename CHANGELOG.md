@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `<.geojson_layer>` sets feature state, which its paint properties read
+  with `["feature-state", "<key>"]`, from the LiveView ([#170]). Its
+  `feature_state` attribute takes a map of feature id => state, such as
+  `%{"V-21" => %{selected: true}}`; the layer works out in the browser
+  what changed since the last value and sets or removes only that, and
+  LiveView sends the attribute without the data. The pushes
+  `layer:set_feature_state` (`states`, merged into each feature's state, a
+  `nil` value removing a key) and `layer:remove_feature_state` (optional
+  `ids` and `key`, as MapLibre's `removeFeatureState`) carry only what
+  changed, and `GeoJSONLayer.set_feature_state/3` and
+  `remove_feature_state/2` do the same in the browser, with no round trip.
+  Whichever sets a key last wins. The layer keeps the state it set, and
+  sets it again on each new source: after a map style change, a source
+  replaced, and on a map rendered again; new data keeps it, as MapLibre
+  does. It sets and removes only the keys it set, so state your own
+  JavaScript sets stays yours, as before. With `generate_id`, whose ids
+  follow the order of the data, `feature_state` raises an `ArgumentError`
+  and the browser refuses the pushes; a string id that is not a number
+  needs `promote_id` for MapLibre to draw its state, and the browser warns
+  once without it. Layout properties and the filter cannot read feature
+  state; "Feature state" in `MaplibreX.Components.GeoJSONLayer` says which
+  properties can.
+
 ## [0.6.3] - 2026-12-03
 
 A map with things that move loads on time. A `<.geojson_layer>` with
@@ -2297,6 +2322,7 @@ First public release.
 [#157]: https://github.com/CountlinkX-Solutions/maplibrex/issues/157
 [#161]: https://github.com/CountlinkX-Solutions/maplibrex/issues/161
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
+[#170]: https://github.com/CountlinkX-Solutions/maplibrex/issues/170
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185

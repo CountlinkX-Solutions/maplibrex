@@ -20,3 +20,20 @@ it('refuses a push for a layer no mounted hook has, with no layer mounted yet', 
     '[MaplibreX] layer:update_data for layer "fleet" refused: no <.geojson_layer> with that id is mounted on the page.'
   ]);
 });
+
+// The feature state pushes (#170) are refused the same way.
+it('refuses a feature state push for a layer no mounted hook has, or without a layer_id', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  window.dispatchEvent(
+    new CustomEvent('phx:layer:set_feature_state', { detail: { layer_id: 'fleet', states: { 'V-21': { selected: true } } } })
+  );
+  window.dispatchEvent(new CustomEvent('phx:layer:remove_feature_state', { detail: { layer_id: 'fleet' } }));
+  window.dispatchEvent(new CustomEvent('phx:layer:remove_feature_state', { detail: {} }));
+
+  expect(error.mock.calls.map((call) => call.join(' '))).toEqual([
+    '[MaplibreX] layer:set_feature_state for layer "fleet" refused: no <.geojson_layer> with that id is mounted on the page.',
+    '[MaplibreX] layer:remove_feature_state for layer "fleet" refused: no <.geojson_layer> with that id is mounted on the page.',
+    '[MaplibreX] layer:remove_feature_state refused: its payload has no layer_id, the id of the <.geojson_layer> to update.'
+  ]);
+});
