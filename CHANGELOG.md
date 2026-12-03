@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-02
+
+Error events that say what failed. `map:error` carries the source, the HTTP
+status, the URL and the tile of an error when MapLibre gives them, and
+`source:error`, which was lost when a vector tile failed, arrives with the
+same. An application written for 0.6.1 needs no changes, unless it read
+`"tile"` in `source:error` for a raster tile source: that was MapLibre's
+internals of the tile and is now its coordinates (see Fixed).
+
 ### Added
 
 - `map:error` says where the error came from, when MapLibre does
@@ -37,6 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"url"` for a request that failed, with the same rules as `map:error`:
   each of them, and `"tile"`, only when MapLibre gives it. `"source_id"`
   and `"error"` are as before.
+
+### Documentation
+
+- The guide Tracking a fleet begins the pushes of its layer LiveView when
+  `map:loaded` arrives, and says why ([#181]): on maplibre-gl 6, a
+  `<.geojson_layer>` with `transition` whose points all move on every
+  update, when the updates begin before the map has loaded, delays the
+  map's load, and so `map:loaded`, by tens of seconds. The fault is open;
+  beginning the updates at `map:loaded` avoids it.
 
 ## [0.6.1] - 2026-12-02
 
@@ -2207,7 +2225,9 @@ First public release.
 [#161]: https://github.com/CountlinkX-Solutions/maplibrex/issues/161
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.1...HEAD
+[#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.4.1...v0.5.0
