@@ -86,8 +86,10 @@ defmodule MaplibreX.Components.Trail do
   * While the marker moves with `transition`, the line goes to MapLibre
     right after MapLibre has drawn the map with the last change done, with
     the moving layers and other trails of the map, so the map still loads
-    and goes idle while the marker moves, which `map:loaded`, and the map's
-    `curtain` and opening flight (`fly`), wait for. Positions that come in
+    while the marker moves, which `map:loaded`, and the map's `curtain` and
+    opening flight (`fly`), wait for, and fires `idle` while it moves,
+    unless a symbol layer on the map moves too (see "Moving points over a
+    time" in `MaplibreX.Components.GeoJSONLayer`). Positions that come in
     between go with the next change, and the last of a move goes at once:
     the line ends where the marker stops. The trail of a marker without
     `transition` is given to MapLibre at each jump.
@@ -169,14 +171,33 @@ defmodule MaplibreX.Components.Trail do
   with MapLibre's `updateData`, while they are fewer than half of the
   trails, and all of them otherwise, as `<.geojson_layer>` does with its
   data. A layer whose points all move at once gives its trail source all of
-  its lines on every frame MapLibre can take. Measured for 0.6.0 in
-  Chromium 159 with software WebGL (SwiftShader), maplibre-gl 6.20.0: 300
-  points moving at once, each with a short trail, had their trails drawn
-  again about 60 times a second, with the page at 60 frames a second. Since
-  0.6.3 a trail's source moves at the pace of the moving sources of its
-  map, which advance together (see "Moving points over a time" in
-  `MaplibreX.Components.GeoJSONLayer`). Longer trails cost MapLibre more for
-  each of those writes, so keep `max_points` low for a large fleet.
+  its lines with each change of its points. The moving sources of a map,
+  layers and trails, advance together (see "Moving points over a time" in
+  `MaplibreX.Components.GeoJSONLayer`), so a layer with a trail advances
+  as often as its trail can be written. Measured for 0.6.3 in headless
+  Chromium with software WebGL (SwiftShader), every point of a circle
+  layer moving, each trail keeping 30 positions: 100 points with their
+  trail advanced about 58 times a second on maplibre-gl 6.20.0 and 5.24.1,
+  300 points 28 to 32 times, and 1,000 points 13 to 14 times on 6.20.0 and
+  12 to 13 on 5.24.1, about a quarter of the same layer without a trail.
+  Most of that is the cost of the trail itself: written without pacing,
+  the same trail let 1,000 points advance 17.6 times a second on 6.20.0
+  and 16.5 on 5.24.1, so the pacing leaves about three quarters of that
+  rate. The 60 times a
+  second measured for 0.6.0 with 300 points were writes without pacing.
+  Longer trails cost MapLibre more for each of those writes, so keep
+  `max_points` low for a large fleet.
+
+  Each trail of a marker is a source of its own, written with the other
+  moving sources of the map, so many markers with trails cost the page
+  frames. With 50 markers moving, each with a trail, the page drew 34 to 35
+  frames a second on maplibre-gl 6.20.0 and 19 to 20 on 5.24.1, as many as
+  before the trails were paced, against 60 without the trails; each trail
+  was written 9 to 12 times a second, and its head ran behind its marker
+  by about 6% of a move at the 90th percentile, and 16% at worst. With 3
+  markers, the head stays within one frame's step of its marker. One
+  `<.trail layer="...">` keeps the trails of a fleet drawn as a layer in a
+  single source (see the [Tracking a fleet](fleet-tracking.md) guide).
   """
 
   use Phoenix.Component

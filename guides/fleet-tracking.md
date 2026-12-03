@@ -213,7 +213,10 @@ end
   short way and over the same time as the move. It takes whole degrees.
 * The trail keeps the last five minutes of each vehicle's path
   (`max_age={300}`), and `max_distance`, the same as
-  `transition_max_distance`, breaks it where the marker jumps.
+  `transition_max_distance`, breaks it where the marker jumps. Each trail
+  is a source of its own, written with the other moving sources of the
+  map, so many markers with trails cost the page frames: see
+  [Trails](#trails).
 * `.vehicle-alert` is a class of your stylesheet. The docs of
   `MaplibreX.Components.Marker` have a pulsing ring made with CSS only
   ("A pulsing marker, with CSS only").
@@ -401,17 +404,24 @@ not the indexing; no GPU was measured.
 
 The table is from MaplibreX 0.6.0. Since 0.6.3, a layer with `transition`
 gives MapLibre each change right after MapLibre has drawn the map with the
-last one done, so that the map loads, and fires `idle`, while the points
-move ([#181](https://github.com/CountlinkX-Solutions/maplibrex/issues/181)).
-That costs large layers some of their rate. Measured again with that
-change, with all the points of the layer moving (see
-[What was measured, and how](#what-was-measured-and-how)): 100 points
-still advanced about 60 times a second on maplibre-gl 6.20.0 and 5.24.1
-(59.4 to 59.9, 3 runs on each); 1,000 points 41 to 48 times a second on
-6.20.0 (a mean of 44, over 6 runs) and 35 to 41 on 5.24.1 (a mean of 38,
-over 6 runs); 10,000 points 6 to 7 times a second on 6.20.0 (5.9 to 6.9).
-Run back to back with 0.6.2, 1,000 points advanced about 0.78 times as
-often as with 0.6.2 on 6.20.0, and 0.74 times as often on 5.24.1.
+last one done, so that the map loads while the points move
+([#181](https://github.com/CountlinkX-Solutions/maplibrex/issues/181)),
+and fires `idle` while they move. A moving symbol layer, drawing icons or
+labels, is the exception for `idle`: MapLibre holds `idle` back while it
+places symbols, so the map fires `idle` as it loads and not again until
+the symbols stop moving. `load` and `map:loaded` are not affected: with
+the demo application's fleet of icons moving, the map loaded in 0.84 to
+1.10 s.
+
+The change costs large layers some of their rate. Measured again with it,
+with all the points of a circle layer moving and no trail, in two
+sessions (see [What was measured, and how](#what-was-measured-and-how)):
+100 points still advanced about 60 times a second on maplibre-gl 6.20.0
+and 5.24.1; 1,000 points 41 to 53 times a second on 6.20.0 and 35 to 47 on
+5.24.1; 10,000 points 6 to 8 times a second on 6.20.0. The rates vary with
+how busy the machine is. Run back to back with 0.6.2, 1,000 points
+advanced about 0.78 times as often as with 0.6.2 on 6.20.0, and 0.74
+times as often on 5.24.1.
 
 The moving sources of one map advance together: the layers with
 `transition` whose points move, and the trails of moving markers and
@@ -421,7 +431,9 @@ one of them done, so a small layer on a map with a large moving layer
 moves at the large layer's pace. Measured: a layer of 20 points beside a
 layer of 1,000, both moving, advanced 40 to 46 times a second on
 maplibre-gl 6.20.0 and 37 to 38 on 5.24.1, both layers alike, where the
-20-point layer alone advances about 60 times a second.
+20-point layer alone advances about 60 times a second. A layer with a
+trail advances with its trail, which costs a large layer much of its rate
+(see [Trails](#trails)).
 
 ## Following a vehicle
 
@@ -460,8 +472,9 @@ as it does without a trail, and never the history.
 * While the vehicle moves, the line goes to MapLibre right after MapLibre
   has drawn the map with the last change done, with the other moving
   sources of the map (see [Moving between reports](#moving-between-reports)),
-  so the map still loads and goes idle while vehicles move. It ends where
-  the vehicle stops.
+  so the map still loads while vehicles move, and fires `idle` while they
+  move unless a symbol layer on the map moves too. It ends where the
+  vehicle stops.
 * `max_age`, in seconds, shows only the last part of the path. Without it,
   a trail keeps `max_points` positions, 100 unless given, so its memory
   stays bounded however long the page is open.
@@ -473,13 +486,32 @@ as it does without a trail, and never the history.
 
 For a layer, each frame of a move gives the trail's source only the lines
 that changed, or all of them when more than half did, together with the
-layer's points. With 300 points of a layer moving at once, each with a
-short trail, the trails' source was written 60 times in about one second,
-with the page at 62 frames in that second, measured for 0.6.0, before the
-trails went with the layer's pace.
-Longer trails cost MapLibre more for each of those writes: keep
-`max_points` low for a large fleet. No larger fleet with trails was
-measured.
+layer's points, so the layer advances as often as its trail can be
+written. Measured with every point of a circle layer moving and each trail
+keeping 30 positions: 100 points with their trail advanced about 58 times
+a second on maplibre-gl 6.20.0 and 5.24.1; 300 points 28 to 32 times; 1,000
+points 13 to 14 times on 6.20.0 and 12 to 13 on 5.24.1, about a quarter of
+the rate of the same layer without a trail. Most of that is the cost of
+the trail itself: with the trail written without pacing, the same 1,000
+points advanced 17.6 times a second on 6.20.0 and 16.5 on 5.24.1, so the
+pacing leaves about three quarters of that rate. The 60 writes a second
+measured for 0.6.0 with 300 points were not paced either. Longer trails
+cost MapLibre more for each of those writes: keep `max_points` low for a
+large fleet. Trails on more than 1,000 points were not measured.
+
+Each `<.trail marker="...">` is a source of its own, and the moving
+sources of a map are written together, after a render that saw all of
+them settled, so many markers with trails cost the page frames. With 50
+markers moving, each with a trail, the page drew 34 to 35 frames a second
+on maplibre-gl 6.20.0 and 19 to 20 on 5.24.1, as many as before the trails
+were paced, against 60 with the same markers without trails. Each trail
+was written 9 to 12 times a second, and a trail's head ran behind its
+marker by about 6% of a move at the 90th percentile, and 16% at worst (0
+to 10% before the trails were paced, when that map did not load while the
+markers moved). With 3 markers, a
+trail's head stays within one frame's step of its marker. For hundreds of
+vehicles, [At each size of fleet](#at-each-size-of-fleet) gives a layer
+with one `<.trail layer="...">`, which keeps all the trails in one source.
 
 See `MaplibreX.Components.Trail` for every attribute, and for a trail that
 fades towards its tail.
@@ -513,9 +545,12 @@ reaches the map as the vehicle's `alert`, with its next position.
 
 * **Tens of vehicles, up to a few hundred.** Markers, with content, a
   `transition` equal to the interval, `follow`, and a trail per marker.
+  Each of those trails is a source of its own, and the more there are the
+  fewer frames the page draws (see [Trails](#trails)).
 * **Hundreds, up to about a thousand.** A symbol layer with ids, icons from
   `<.image>`, `transition`, and one `<.trail layer="...">` with a low
-  `max_points`. New `data` works, but sends the whole fleet for each
+  `max_points`, whose pace the layer then moves at (see [Trails](#trails)).
+  New `data` works, but sends the whole fleet for each
   batch: 251,797 to 251,836 bytes for 1,000 points in the measure above,
   where a push of the 10 that moved was 1,390 to 1,439 bytes.
 * **Thousands.** A layer fed with pushes. `transition` moves the points in
@@ -543,17 +578,22 @@ maplibre-gl 6.20.0:
 * the trails: the demo application, 300 points moving at once.
 
 The rates measured again for 0.6.3 (source updates a second) were taken
-on the same machine, busy with other work, in headless Chromium with
-SwiftShader, with maplibre-gl 6.20.0 and 5.24.1: the demo application, a
-circle layer on a map of 1280 by 800 pixels with every point in view, each
-point moving about 1 km every 2 seconds, several runs for each case and
-each version, the ranges covering all of them. The comparison with 0.6.2
-ran the two versions back to back, and the two layers that share a pace
-moved on one map.
+on the same machine, in two sessions, busy with other work (a load average
+of 4 to 21), in headless Chromium with WebGL from SwiftShader, with
+maplibre-gl 6.20.0 and 5.24.1: the demo application, a circle layer on a
+map of 1280 by 800 pixels with every point in view, each point moving
+about 1 km every 2 seconds, several runs for each case and each version,
+the ranges covering all of them. The comparison with 0.6.2 ran the two
+versions back to back, and the two layers that share a pace moved on one
+map. The layers with a trail kept 30 positions in each trail, and were
+compared with the same trail written without pacing. The markers with
+trails moved from the moment the page connected, 3 or 50 of them, with
+and without trails. The demo application's fleet of icons, a moving
+symbol layer, measured when the map loaded and how often `idle` came.
 
 Not measured: a GPU, other browsers, phones, a page over a real network,
-many pages open at once, many markers moving at once, and trails on more
-than 300 points.
+many pages open at once, more than 50 markers moving at once, and trails
+on more than 1,000 points.
 
 ## What the library does not do
 
