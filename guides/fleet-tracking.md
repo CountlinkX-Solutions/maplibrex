@@ -221,8 +221,8 @@ end
 ## A fleet in a layer
 
 The same fleet drawn by the map, as icons in a symbol layer. The LiveView
-assigns the full state once, at mount, and after that pushes only the
-vehicles that moved:
+assigns the full state once, at mount, and once the map has loaded pushes
+only the vehicles that moved:
 
 ```elixir
 defmodule MyAppWeb.FleetLayerLive do
@@ -232,13 +232,24 @@ defmodule MyAppWeb.FleetLayerLive do
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: MyApp.Fleet.subscribe()
-    {:ok, assign(socket, :fleet, feature_collection(MyApp.Fleet.vehicles()))}
+
+    {:ok,
+     assign(socket,
+       fleet: feature_collection(MyApp.Fleet.vehicles()),
+       map_loaded: reconnected?(socket)
+     )}
   end
 
   @impl true
   def render(assigns) do
     ~H"""
-    <.map id="fleet-map" center={[-3.70, 40.42]} zoom={11} class="h-[80vh] w-full">
+    <.map
+      id="fleet-map"
+      center={[-3.70, 40.42]}
+      zoom={11}
+      class="h-[80vh] w-full"
+      events={["map:loaded"]}
+    >
       <.image id="truck" map_id="fleet-map" url="/images/truck.png" pixel_ratio={2} />
       <.image id="alert" map_id="fleet-map" animation={:pulse} color="#ef4444" size={72} pixel_ratio={2} />
       <.geojson_layer
@@ -271,12 +282,29 @@ defmodule MyAppWeb.FleetLayerLive do
   end
 
   @impl true
+  def handle_event("map:loaded", _params, socket) do
+    {:noreply, socket |> assign(:map_loaded, true) |> push_vehicles(MyApp.Fleet.vehicles())}
+  end
+
+  @impl true
   def handle_info({:vehicles_moved, moved}, socket) do
-    {:noreply,
-     push_event(socket, "layer:update_data", %{
-       layer_id: "fleet",
-       update: Enum.map(moved, &feature/1)
-     })}
+    if socket.assigns.map_loaded do
+      {:noreply, push_vehicles(socket, moved)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp push_vehicles(socket, vehicles) do
+    push_event(socket, "layer:update_data", %{
+      layer_id: "fleet",
+      update: Enum.map(vehicles, &feature/1)
+    })
+  end
+
+  # On a reconnect the map in the page has loaded already: no map:loaded comes.
+  defp reconnected?(socket) do
+    connected?(socket) and get_connect_params(socket)["_mounts"] > 0
   end
 
   defp feature_collection(vehicles) do
@@ -305,6 +333,18 @@ end
   again. Assigning it again would send all of it, and replace what the
   pushes did since. On a reconnect, `mount/3` reads the positions of that
   moment from `MyApp.Fleet`, and they replace what the pushes built.
+* The pushes begin when `map:loaded` arrives
+  ([#181](https://github.com/CountlinkX-Solutions/maplibrex/issues/181)).
+  On maplibre-gl 6, a layer with `transition` whose points all move on
+  every update delays the map's `load`, and so `map:loaded`, by tens of
+  seconds when the updates begin before the map has loaded. While the
+  points move, MapLibre's `idle` does not fire either, on maplibre-gl 5
+  and 6, whenever the updates began. Until `map:loaded` the LiveView drops
+  the broadcasts, and its first push sends the position of every vehicle
+  at that moment, so that none is missed. On a reconnect the map has
+  loaded already and `map:loaded` does not come again:
+  `get_connect_params/1` gives `"_mounts"` above 0 then, and the pushes
+  begin at once.
 * `transition_heading="heading"` turns the heading property with the move,
   so that the icon, which `"icon-rotate"` turns by it, turns the short way.
   `alert` changes at once, and the icon with it.
@@ -373,6 +413,11 @@ time" in `MaplibreX.Components.Marker` and "Moving points over a time" in
   steady speed. A vehicle that turns a corner between two reports cuts it.
 * Give `transition_max_distance` a distance no vehicle covers in one
   interval: a longer move is a jump.
+* Begin the updates of a layer with `transition` when `map:loaded`
+  arrives, as the layer LiveView above does: on maplibre-gl 6, updates
+  that move all its points, begun before the map has loaded, delay
+  `map:loaded` by tens of seconds
+  ([#181](https://github.com/CountlinkX-Solutions/maplibrex/issues/181)).
 * Visitors who ask their system for less motion
   (`prefers-reduced-motion: reduce`) see the vehicles jump.
 * A hidden tab draws no frames. Shown again, it draws each vehicle where
