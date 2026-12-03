@@ -87,10 +87,13 @@ defmodule MaplibreX.Components.LineLayer do
         # Reset highlight
         {:noreply, socket}
       end
+
+  #{MaplibreX.Components.FeatureState.section("line_layer", ~S|"line-width" => ["case", ["boolean", ["feature-state", "selected"], false], 4, 1]|)}
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.{Cursor, Events}
+  use MaplibreX.Components.FeatureState
+  alias MaplibreX.Components.{Cursor, Events, FeatureState}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:added layer:removed)
@@ -115,6 +118,7 @@ defmodule MaplibreX.Components.LineLayer do
   * `before_id` - ID of layer to insert this layer before
   * `events` - #{Events.doc(@events)}
   * `cursor` - #{Cursor.doc()}
+  #{FeatureState.attribute_doc()}
 
   ## Events
 
@@ -143,7 +147,13 @@ defmodule MaplibreX.Components.LineLayer do
     default: nil,
     doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
 
+  attr :feature_state, :map,
+    default: nil,
+    doc: "a map of feature id => map of state, which paint properties read with `feature-state`"
+
   def line_layer(assigns) do
+    FeatureState.check!("line_layer", assigns.id, assigns.feature_state)
+
     # Build configuration
     config =
       %{
@@ -169,6 +179,7 @@ defmodule MaplibreX.Components.LineLayer do
       id={@id}
       phx-hook="LineLayerHook"
       data-config={@config}
+      data-feature-state={@feature_state && Jason.encode!(@feature_state)}
       style="display: none;"
     />
     """

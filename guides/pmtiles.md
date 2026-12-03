@@ -159,7 +159,9 @@ components add them back (see
 [the JavaScript API guide](javascript-api.md#feature-state)). The sources
 added back read the archive through the same protocol, which stays
 registered. As for any source, `source:added` is pushed only the first
-time.
+time. A source added back has no feature state: the state the layers set
+through their `feature_state` attribute and commands is set on it again,
+and the state your own JavaScript set is not.
 
 ## What was tested
 

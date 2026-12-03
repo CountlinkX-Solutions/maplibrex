@@ -56,6 +56,32 @@ defmodule MaplibreX.Components.VectorTileSource do
         paint={%{"line-width" => 2}}
       />
 
+  ## Feature ids and feature state
+
+  A layer over the source sets feature state on its features with its
+  `feature_state` attribute and its commands (see "Feature state" in
+  `MaplibreX.Components.FillLayer`), and finds a feature by its id. A
+  vector tile carries a numeric id for each feature, when its producer
+  wrote one; `promote_id` takes the id from a property instead: one
+  property name for every source layer, or a map of source layer =>
+  property. Ids that are strings, such as region codes, need it:
+
+      <.vector_tile_source
+        id="regions"
+        map_id="my-map"
+        url="https://example.com/regions.json"
+        promote_id="code"
+      />
+
+      <.fill_layer
+        id="regions-fill"
+        map_id="my-map"
+        source_id="regions"
+        source_layer="boundaries"
+        feature_state={%{"ES-MD" => %{selected: true}}}
+        paint={%{"fill-opacity" => ["case", ["boolean", ["feature-state", "selected"], false], 0.8, 0.3]}}
+      />
+
   ## PMTiles
 
   With the protocol of the `pmtiles` npm package registered in the
@@ -113,7 +139,11 @@ defmodule MaplibreX.Components.VectorTileSource do
   * `attribution` - Attribution text
   * `bounds` - Geographic bounds [west, south, east, north]
   * `scheme` - Tile scheme: "xyz" (default) or "tms"
-  * `promote_id` - Property to use as feature ID
+  * `promote_id` - The feature property that gives each feature its id, in
+    place of the numeric id a vector tile carries: a property name for every
+    source layer, such as `"code"`, or a map of source layer => property,
+    such as `%{"boundaries" => "code"}` (see "Feature ids and feature
+    state" in the module docs)
   * `volatile` - Whether data should be cached (default: false)
   * `events` - #{Events.doc(@events)}
 
@@ -181,7 +211,11 @@ defmodule MaplibreX.Components.VectorTileSource do
   attr :attribution, :string, default: nil
   attr :bounds, :list, default: nil
   attr :scheme, :string, default: nil
-  attr :promote_id, :map, default: nil
+
+  attr :promote_id, :any,
+    default: nil,
+    doc: "a property name, or a map of source layer => property"
+
   attr :volatile, :boolean, default: false
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 

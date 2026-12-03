@@ -31,6 +31,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once without it. Layout properties and the filter cannot read feature
   state; "Feature state" in `MaplibreX.Components.GeoJSONLayer` says which
   properties can.
+- The same feature state on `<.circle_layer>`, `<.line_layer>`,
+  `<.fill_layer>`, `<.symbol_layer>`, `<.fill_extrusion_layer>` and
+  `<.heatmap_layer>`, whose paint properties can read it ([#170]): the
+  `feature_state` attribute, the two pushes, and `set_feature_state/3` and
+  `remove_feature_state/1,2` in each component's module. The state goes to
+  the layer's `source_id`, and for a vector tile source to its
+  `source_layer`. The source is not the layer's: it may come after the
+  layer, be replaced, or belong to the map's style, as a basemap's vector
+  source does; the layer sets its state whenever MapLibre holds a new
+  source object for that id, and a source a style change leaves in place
+  keeps it and gets what was set meanwhile. A new `source_id` or
+  `source_layer` moves the state, and a layer removed takes off the state
+  it set. Two layers on one source each manage only what they set. A
+  string id that is not a number needs the source's `promote_id`; a GeoJSON
+  source with `generateId` is refused. `<.vector_tile_source>`'s
+  `promote_id` is declared to take a property name as well as a map of
+  source layer => property, as MapLibre does: a name given as a literal no
+  longer warns when the template compiles.
 
 ## [0.6.3] - 2026-12-03
 
