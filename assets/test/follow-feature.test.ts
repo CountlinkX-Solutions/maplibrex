@@ -22,7 +22,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
-import { GeoJSONLayerHook, MapHook, MarkerHook } from '../js/maplibrex/hooks';
+import { CircleLayerHook, GeoJSONLayerHook, MapHook, MarkerHook } from '../js/maplibrex/hooks';
 import { type FrameClock, renderMap, stubReducedMotion, useFrameClock } from './frame-clock';
 import { type MountedHook, mountHook, resetEnvironment } from './helpers';
 import { type FakeMap, type StyleSpec, useCameraUpdateOf5 } from './mocks/maplibre-gl';
@@ -95,7 +95,11 @@ const truck = {
 
 let clock: FrameClock;
 let motion: ReturnType<typeof stubReducedMotion>;
+let warn: ReturnType<typeof vi.spyOn>;
 const mounted: MountedHook[] = [];
+
+/** What the library warned about in the console, as the lines it logged. */
+const warnings = () => warn.mock.calls.map((args: unknown[]) => args.map(String).join(' '));
 
 function track(m: MountedHook): MountedHook {
   const destroy = m.destroy;
@@ -113,6 +117,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   clock = useFrameClock(0);
   motion = stubReducedMotion(false);
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -392,6 +397,105 @@ describe('a followed feature that is not in the layer', () => {
     layer.pushFromServer('layer:update_data', { layer_id: FLEET, update: [vehicle('v1', [-1, 0])] });
     settle(map);
     expect(map.center).toEqual([-1, 0]);
+  });
+});
+
+describe('a feature that can never be followed as its layer is', () => {
+  /** The line the map logs for the feature `featureId` of the layer `layerId`, not followed for `reason`. */
+  const notFollowed = (featureId: string | number, reason: string, layerId = FLEET) =>
+    `[MaplibreX] Map "map" does not follow feature ${JSON.stringify(featureId)} of layer "${layerId}": ${reason}.`;
+
+  it('is a feature of a layer with generate_id: the map says so once, and the camera stays where it is', () => {
+    const { m, map } = mountMap({ follow: feature(0) });
+    const layer = mountLayer([vehicle('v1', FAR)], { source: { generateId: true } });
+    settle(map);
+    rerenderLayer(layer, [vehicle('v1', [2, 0])], { source: { generateId: true } });
+    settle(map);
+
+    expect(warnings()).toEqual([
+      notFollowed(
+        0,
+        'the layer has generate_id, which numbers the features in the order of the data, so that an id does not stay ' +
+          'with its feature; give the features ids of their own (an "id", or promote_id)'
+      )
+    ]);
+    expect(map.center).toEqual([0, 0]);
+    expect(endings(m)).toEqual([]);
+  });
+
+  it('is a feature that is not a Point: the map says so once, and follows it once it is one', () => {
+    const { map } = mountMap({ follow: feature('r') });
+    const layer = mountLayer([road('r')]);
+    settle(map);
+    expect(warnings()).toEqual([notFollowed('r', 'the feature is a LineString, not a Point')]);
+
+    rerenderLayer(layer, [vehicle('r', FAR)]);
+    settle(map);
+    expect(map.center).toEqual(FAR);
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it('is a feature of a layer whose data is a URL', () => {
+    const { map } = mountMap({ follow: feature('v1') });
+    track(
+      mountHook(GeoJSONLayerHook, layerConfig(FLEET, {}, {}), '', {
+        attributes: { 'data-geojson': JSON.stringify('https://example.com/fleet.geojson') }
+      })
+    );
+    settle(map);
+
+    expect(warnings()).toEqual([
+      notFollowed('v1', 'its data is a URL, which the browser fetches: the library does not hold its features')
+    ]);
+    expect(map.center).toEqual([0, 0]);
+  });
+
+  it('is a feature of a layer whose features do not all have ids of their own', () => {
+    const { map } = mountMap({ follow: feature('v1') });
+    mountLayer([vehicle('v1', FAR), vehicle(undefined, [2, 0])]);
+    settle(map);
+
+    expect(warnings()).toEqual([
+      notFollowed('v1', 'its data is not a FeatureCollection in which every feature has an id of its own (an "id", a string or a number)')
+    ]);
+    expect(map.center).toEqual([0, 0]);
+  });
+
+  it('is a feature of a layer that is not a <.geojson_layer>, mounted after the map or before following starts', () => {
+    const { m, map } = mountMap({ follow: feature(1, 'buses') });
+    map.addSource('buses-source', { type: 'geojson', data: collection([vehicle(1, FAR)]) });
+    track(mountHook(CircleLayerHook, { id: 'buses', mapId: 'map', sourceId: 'buses-source', paint: {}, layout: {}, events: [] }));
+    expect(warnings()).toEqual([]);
+    // MapLibre fires `styledata` in the render after a layer is added.
+    map.emit('styledata', { type: 'styledata', dataType: 'style' });
+
+    const reason = '"buses" is not a <.geojson_layer>, and the camera follows the features of a <.geojson_layer> only';
+    expect(warnings()).toEqual([notFollowed(1, reason, 'buses')]);
+
+    m.update(mapConfig({ follow: feature(2, 'buses') }));
+    expect(warnings()).toEqual([notFollowed(1, reason, 'buses'), notFollowed(2, reason, 'buses')]);
+    expect(map.center).toEqual([0, 0]);
+  });
+
+  it('says once per target, also when the LiveView follows it again', () => {
+    const { m, map } = mountMap({ follow: feature('r') });
+    mountLayer([road('r')]);
+    settle(map);
+    m.update(mapConfig({ follow: null }));
+    m.update(mapConfig({ follow: feature('r') }));
+    map.emit('styledata', { type: 'styledata', dataType: 'style' });
+
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it('says nothing of a feature, or a layer, that is not there yet: it may come', () => {
+    const { m, map } = mountMap({ follow: feature('v9') });
+    mountLayer([vehicle('v1', FAR)]);
+    settle(map);
+    m.update(mapConfig({ follow: feature('v1', 'buses') }));
+    map.emit('styledata', { type: 'styledata', dataType: 'style' });
+
+    expect(warnings()).toEqual([]);
   });
 });
 

@@ -77,7 +77,10 @@
  * centre. A feature is away while MapLibre shows no Point of its id in the
  * layer: the layer not on the map, the feature not in its data, or not a
  * Point, or a layer without ids of the data's own (`generate_id`, data from
- * a URL).
+ * a URL). When it cannot be followed while its layer stays as it is (all
+ * but the first two), the console says why, once per followed feature;
+ * so it does for the id of a layer of the map that is no `<.geojson_layer>`,
+ * which the map's `styledata`, in the render after a layer is added, tells.
  */
 
 import * as maplibregl from 'maplibre-gl';
@@ -86,7 +89,8 @@ import type { FeatureId } from './feature-diff';
 import { onEveryFrame, whenFrameDrawn } from './frame-loop';
 import { markerPosition, onMarkerMove } from './marker-positions';
 import { mercatorOffset, offsetPosition, type Position } from './movement';
-import { onPointShown, pointShown } from './point-positions';
+import { logger } from './logger';
+import { onPointShown, pointShown, publishesPoints, whyPointNotShown } from './point-positions';
 import { followReducedMotion } from './reduced-motion';
 
 /** Why following ended, as `map:follow_ended` says. */
@@ -143,6 +147,10 @@ function hear(mapId: string, target: FollowTarget, heard: (drawn: Drawn | undefi
   if (typeof target === 'string') return onMarkerMove(mapId, target, heard);
   return onPointShown(mapId, target.layerId, target.featureId, (lngLat) => heard(lngLat && { lngLat }));
 }
+
+/** Why a feature of a layer of the map that is no `<.geojson_layer>` is not followed (#172). */
+const notGeoJSONLayer = (layerId: string) =>
+  `"${layerId}" is not a <.geojson_layer>, and the camera follows the features of a <.geojson_layer> only`;
 
 /** How long the camera takes to glide onto the marker, in milliseconds. */
 export const GLIDE_DURATION = 500;
@@ -269,6 +277,8 @@ export class FollowCamera {
   private touches = 0;
   /** Whether the map has loaded: until it has, there is nothing to glide over. */
   private loaded: boolean;
+  /** The features the console was told cannot be followed, by `[layerId, featureId]` as JSON (#172). */
+  private readonly warned = new Set<string>();
   private readonly detach: () => void;
 
   constructor(
@@ -286,6 +296,7 @@ export class FollowCamera {
     map.on('move', this.onMove);
     map.on('moveend', this.onMoveEnd);
     map.on('boxzoomend', this.onBoxZoomEnd);
+    map.on('styledata', this.warnUnfollowable);
     // Before MapLibre's own listeners on the container, which bubble.
     const container = map.getCanvasContainer();
     const listening = { capture: true, passive: true };
@@ -298,6 +309,7 @@ export class FollowCamera {
       map.off('move', this.onMove);
       map.off('moveend', this.onMoveEnd);
       map.off('boxzoomend', this.onBoxZoomEnd);
+      map.off('styledata', this.warnUnfollowable);
       for (const type of TOUCH_EVENTS) container.removeEventListener(type, this.onTouch, listening);
     };
   }
@@ -320,6 +332,7 @@ export class FollowCamera {
     this.stopHearing = hear(this.mapId, asked, this.onMarker);
     const drawn = drawnNow(this.mapId, asked);
     if (drawn) this.onMarker(drawn);
+    else this.warnUnfollowable();
   }
 
   /** The user or a command took the camera: following ends, and the LiveView is told. */
@@ -356,6 +369,7 @@ export class FollowCamera {
       this.behind = false;
       this.endGlide();
       this.unpin();
+      if (!drawn) this.warnUnfollowable();
       return;
     }
 
@@ -364,6 +378,28 @@ export class FollowCamera {
     this.pin();
     if (wasFollowed) whenFrameDrawn(this.apply);
     else this.approach();
+  };
+
+  /**
+   * Say in the console why the feature followed is not, once per feature,
+   * when it cannot be while its layer stays as it is (#172): what its layer
+   * says, or that the map's layer of that id is no `<.geojson_layer>`. A
+   * feature or a layer that is not there yet may come: nothing is said.
+   */
+  private readonly warnUnfollowable = (): void => {
+    const asked = this.asked;
+    if (!this.following || typeof asked !== 'object' || this.marker) return;
+    const { layerId, featureId } = asked;
+    const key = JSON.stringify([layerId, featureId]);
+    if (this.warned.has(key)) return;
+    const reason =
+      whyPointNotShown(this.mapId, layerId, featureId) ??
+      (!publishesPoints(this.mapId, layerId) && this.map.getLayer(layerId) ? notGeoJSONLayer(layerId) : undefined);
+    if (!reason) return;
+    this.warned.add(key);
+    logger.warn(
+      `[MaplibreX] Map "${this.mapId}" does not follow feature ${JSON.stringify(featureId)} of layer "${layerId}": ${reason}.`
+    );
   };
 
   /**

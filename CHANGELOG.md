@@ -119,8 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is drawn; one that leaves the data, a removed layer and a feature that is
   not a Point leave the camera where it is until it comes back. In a
   clustered layer the point's own position is followed, also inside a
-  cluster. A layer with `generate_id`, data given as a URL and the other
-  layer components follow nothing. A map that follows a marker is
+  cluster. A layer with `generate_id`, data given as a URL or whose
+  features do not all have ids, and the other layer components follow
+  nothing, nor does a feature that is not a Point; the browser console says
+  why, once for each feature followed. A map that follows a marker is
   unchanged: its `follow` is still the marker's id, and its
   `map:follow_ended` still gives `"markerId"`.
 

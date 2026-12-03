@@ -44,6 +44,12 @@ export interface PointSource {
   shown?(id: FeatureId): Position | undefined;
   /** Keep track of what MapLibre shows while `watching`: someone listens for it (#172). */
   watchShown?(watching: boolean): void;
+  /**
+   * Why MapLibre does not show the feature `id` as a Point, and will not
+   * while the publisher stays as it is (#172), for the console; undefined
+   * when it shows it, or may once the feature comes.
+   */
+  whyNotShown?(id: FeatureId): string | undefined;
 }
 
 /**
@@ -174,6 +180,21 @@ export function onPointMoves(mapId: string, layerId: string, listener: PointMove
 export function pointShown(mapId: string, layerId: string, featureId: FeatureId): Position | undefined {
   const source = entries.get(keyOf(mapId, layerId))?.source;
   return source && shownBy(source, featureId);
+}
+
+/** Whether a layer of the id `layerId` publishes its points on the map `mapId` now. */
+export function publishesPoints(mapId: string, layerId: string): boolean {
+  return entries.get(keyOf(mapId, layerId))?.source !== undefined;
+}
+
+/**
+ * Why MapLibre does not show the feature `featureId` of the layer `layerId`
+ * on the map `mapId` as a Point, and will not while the layer stays as it is
+ * (#172): its publisher says so. Undefined while it shows it, may once the
+ * feature comes, or no such layer is published.
+ */
+export function whyPointNotShown(mapId: string, layerId: string, featureId: FeatureId): string | undefined {
+  return entries.get(keyOf(mapId, layerId))?.source?.whyNotShown?.(featureId);
 }
 
 /**
