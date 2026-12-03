@@ -15,6 +15,19 @@ import { logger } from './logger';
 export type CommandHandler = (detail: any) => void;
 
 /**
+ * The payload of a command event: its `detail` without `dispatcher`, the
+ * element that ran the command, which LiveView's `JS.dispatch` adds to it
+ * (`exec_dispatch`, phoenix_live_view `assets/js/phoenix_live_view/js.js`).
+ * For a command that refuses keys it does not take, as the server push of
+ * the same name does (#170).
+ */
+export function withoutDispatcher(detail: unknown): unknown {
+  if (typeof detail !== 'object' || detail === null || !('dispatcher' in detail)) return detail;
+  const { dispatcher: _dispatcher, ...payload } = detail as Record<string, unknown>;
+  return payload;
+}
+
+/**
  * Call `handlers[type]` with the `detail` of each event of that type
  * dispatched to `el` itself. An event dispatched to an element inside `el`
  * that bubbles up to it is ignored: it was meant for that element. A

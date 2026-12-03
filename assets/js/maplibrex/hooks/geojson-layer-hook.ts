@@ -95,7 +95,7 @@
 import type { HookContext, LiveViewHook } from '../types';
 import { type DesiredLayer, type LayerListener, type LayerSpec, ManagedLayer } from '../core/managed-layer';
 import { type InPlaceUpdate, type InPlaceUpdates, ManagedSource, type SourceSpec } from '../core/managed-source';
-import { listenForCommands } from '../core/dom-commands';
+import { listenForCommands, withoutDispatcher } from '../core/dom-commands';
 import { isEqual } from '../core/managed-item';
 import { type ElementData, readData } from '../core/element-data';
 import { type FeatureCollection, indexFeatures } from '../core/feature-diff';
@@ -223,6 +223,8 @@ const UPDATE_DATA = 'layer:update_data';
 /** The commands that set and remove feature state (#170), from the server and as DOM events. */
 const SET_FEATURE_STATE = 'layer:set_feature_state';
 const REMOVE_FEATURE_STATE = 'layer:remove_feature_state';
+/** Their names among the layer's commands. */
+const FEATURE_STATE_COMMANDS = ['set_feature_state', 'remove_feature_state'];
 
 /**
  * The elements of the mounted layers, with their layer ids, and whether the
@@ -280,7 +282,7 @@ const NUMBERED_IDS =
  * it sets on its source.
  */
 class LayerFeatureState {
-  /** A string id that MapLibre cannot draw state for was reported; once per layer is enough. */
+  /** A string id that MapLibre cannot draw state for was reported: once while the layer has no `promoteId` is enough. */
   private warned = false;
 
   constructor(
@@ -315,9 +317,19 @@ class LayerFeatureState {
     if (removal) this.table.remove(removal.ids, removal.key);
   }
 
-  /** The layer's config went from `previous` to `next`: with `generateId` turned on, the ids held address other features. */
+  /**
+   * The layer's config went from `previous` to `next`. With `generateId`
+   * turned on, the ids held address other features: they go. With
+   * `promoteId` taken off, the ids held are read from the features' "id"
+   * on the new source: those MapLibre cannot draw state for are reported.
+   */
   configured(previous: GeoJSONLayerConfig, next: GeoJSONLayerConfig): void {
     if (next.source.generateId && !previous.source.generateId) this.table.clear();
+    if (next.source.promoteId) {
+      this.warned = false;
+    } else if (previous.source.promoteId) {
+      this.checkIds(this.table.ids(), next);
+    }
   }
 
   /** Whether the layer's config takes no feature state, said with a log line for `what`. */
@@ -334,9 +346,9 @@ class LayerFeatureState {
     return undefined;
   }
 
-  /** Warn, once, of an id that gets state MapLibre will not draw on this layer (core/feature-state-table.ts). */
-  private checkIds(ids: readonly string[]): void {
-    if (this.warned || this.config().source.promoteId) return;
+  /** Warn, once, of an id that gets state MapLibre will not draw on the layer as `config` has it (core/feature-state-table.ts). */
+  private checkIds(ids: readonly string[], config = this.config()): void {
+    if (this.warned || config.source.promoteId) return;
     const id = ids.find(needsPromoteId);
     if (id === undefined) return;
     this.warned = true;
@@ -556,10 +568,14 @@ export const GeoJSONLayerHook: LiveViewHook = {
       });
       listenForUnmountedLayerUpdates();
       updates.layers.set(this.el, layerId);
-      // Dispatched to this element, so meant for this layer whatever their `layer_id`.
+      // Dispatched to this element, so meant for this layer whatever their `layer_id`. The
+      // feature state commands, which refuse keys they do not take, leave out the element
+      // that ran them, which LiveView's JS.dispatch adds as `dispatcher` (#170).
+      const fromDispatch = (name: string, apply: (payload: any) => void) =>
+        FEATURE_STATE_COMMANDS.includes(name) ? (detail: unknown) => apply(withoutDispatcher(detail)) : apply;
       state.stopCommands = listenForCommands(
         this.el,
-        Object.fromEntries(commands.map(([name, apply]) => [`maplibrex:layer_${name}`, apply]))
+        Object.fromEntries(commands.map(([name, apply]) => [`maplibrex:layer_${name}`, fromDispatch(name, apply)]))
       );
 
       logger.debug(`[MaplibreX] GeoJSON Layer "${layerId}" created`);

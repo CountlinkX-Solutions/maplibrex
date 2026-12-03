@@ -17,7 +17,7 @@ import { MapManager } from '../js/maplibrex/core/map-manager';
 import { changeStyle } from '../js/maplibrex/core/style-change';
 import { GeoJSONLayerHook } from '../js/maplibrex/hooks';
 import type { FakeMap } from './mocks/maplibre-gl';
-import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';
+import { type MountedHook, mountHook, registerMap, renderLiveView, resetEnvironment, withEvents } from './helpers';
 
 const ID = 'fleet';
 const SOURCE = 'fleet-source';
@@ -278,16 +278,61 @@ describe('layer:set_feature_state and layer:remove_feature_state', () => {
 });
 
 describe('the DOM commands', () => {
+  // LiveView's `JS.dispatch` gives the event's detail the element that ran
+  // the command, as `dispatcher` (`exec_dispatch`, phoenix_live_view
+  // assets/js/phoenix_live_view/js.js): the commands take it with the payload.
+  const button = () => {
+    const el = document.createElement('button');
+    document.body.appendChild(el);
+    return el;
+  };
+
   it('do what the pushes do, with no event to the server', () => {
     const map = registerMap('map');
     const m = mountLayer();
     const pushes = m.hook.pushEvent.mock.calls.length;
+    const dispatcher = button();
 
-    dispatch(m.el, 'maplibrex:layer_set_feature_state', { layer_id: ID, states: { 'V-21': { selected: true, alert: true } } });
-    dispatch(m.el, 'maplibrex:layer_remove_feature_state', { layer_id: ID, ids: ['V-21'], key: 'alert' });
+    dispatch(m.el, 'maplibrex:layer_set_feature_state', {
+      layer_id: ID,
+      states: { 'V-21': { selected: true, alert: true } },
+      dispatcher
+    });
+    dispatch(m.el, 'maplibrex:layer_remove_feature_state', { layer_id: ID, ids: ['V-21'], key: 'alert', dispatcher });
 
     expect(map.getFeatureState(V21)).toEqual({ selected: true });
     expect(m.hook.pushEvent.mock.calls.length).toBe(pushes);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('take the dispatcher LiveView adds, for every form of removal', () => {
+    const map = registerMap('map');
+    const m = mountLayer();
+    const dispatcher = button();
+    const select = () =>
+      dispatch(m.el, 'maplibrex:layer_set_feature_state', {
+        layer_id: ID,
+        states: { 'V-21': { selected: true, alert: true }, 'V-22': { selected: true, alert: true } },
+        dispatcher
+      });
+
+    select();
+    dispatch(m.el, 'maplibrex:layer_remove_feature_state', { layer_id: ID, ids: ['V-21'], key: 'alert', dispatcher });
+    expect(map.getFeatureState(V21)).toEqual({ selected: true });
+    expect(map.getFeatureState(V22)).toEqual({ selected: true, alert: true });
+
+    dispatch(m.el, 'maplibrex:layer_remove_feature_state', { layer_id: ID, key: 'alert', dispatcher });
+    expect(map.getFeatureState(V22)).toEqual({ selected: true });
+
+    dispatch(m.el, 'maplibrex:layer_remove_feature_state', { layer_id: ID, ids: ['V-22'], dispatcher });
+    expect(map.getFeatureState(V22)).toEqual({});
+    expect(map.getFeatureState(V21)).toEqual({ selected: true });
+
+    select();
+    dispatch(m.el, 'maplibrex:layer_remove_feature_state', { layer_id: ID, dispatcher });
+    expect(map.getFeatureState(V21)).toEqual({});
+    expect(map.getFeatureState(V22)).toEqual({});
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
   it('are taken without a layer_id, dispatched to the layer element', () => {
@@ -297,6 +342,57 @@ describe('the DOM commands', () => {
     dispatch(m.el, 'maplibrex:layer_set_feature_state', { states: { 'V-21': { selected: true } } });
 
     expect(map.getFeatureState(V21)).toEqual({ selected: true });
+  });
+
+  it('refuse other keys all the same; and a push from the server refuses a dispatcher', () => {
+    const map = registerMap('map');
+    const m = mountLayer();
+
+    dispatch(m.el, 'maplibrex:layer_remove_feature_state', { layer_id: ID, id: 'V-21', dispatcher: button() });
+    m.pushFromServer('layer:set_feature_state', { layer_id: ID, states: { 'V-21': { selected: true } }, dispatcher: 'button' });
+
+    expect(map.setFeatureState).not.toHaveBeenCalled();
+    expect(logged(consoleError)).toEqual([
+      '[MaplibreX] layer:remove_feature_state for layer "fleet" refused: its payload has keys it does not take: id; it takes layer_id, ids, key.',
+      '[MaplibreX] layer:set_feature_state for layer "fleet" refused: its payload has keys it does not take: dispatcher; it takes layer_id, states.'
+    ]);
+  });
+
+  it('run from the ops the helpers render, through LiveView, in every form', () => {
+    const view = renderLiveView(
+      `<div id="map" phx-hook="MapHook"></div>` +
+        `<div id="${ID}" phx-hook="GeoJSONLayerHook" data-config='${JSON.stringify(withEvents(config()))}' ` +
+        `data-geojson='${JSON.stringify(FLEET)}'></div><button id="run">Run</button>`
+    );
+    const map = MapManager.get('map') as unknown as FakeMap;
+    const run = (event: string, detail: Record<string, unknown>) =>
+      view.execJS(
+        document.getElementById('run')!,
+        // What `GeoJSONLayer.set_feature_state/3` and `remove_feature_state/1,2` render into a `phx-click`.
+        JSON.stringify([['dispatch', { event, to: `#${ID}`, detail: { layer_id: ID, ...detail } }]])
+      );
+    const select = () =>
+      run('maplibrex:layer_set_feature_state', { states: { 'V-21': { selected: true, alert: true } } });
+
+    select();
+    expect(map.getFeatureState(V21)).toEqual({ selected: true, alert: true });
+
+    run('maplibrex:layer_remove_feature_state', { ids: ['V-21'], key: 'alert' });
+    expect(map.getFeatureState(V21)).toEqual({ selected: true });
+
+    run('maplibrex:layer_remove_feature_state', { key: 'selected' });
+    expect(map.getFeatureState(V21)).toEqual({});
+
+    select();
+    run('maplibrex:layer_remove_feature_state', { ids: ['V-21'] });
+    expect(map.getFeatureState(V21)).toEqual({});
+
+    select();
+    run('maplibrex:layer_remove_feature_state', {});
+    expect(map.getFeatureState(V21)).toEqual({});
+
+    expect(consoleError).not.toHaveBeenCalled();
+    expect(view.pushes.map(([event]) => event)).toEqual(['layer:source_loaded']);
   });
 });
 
@@ -396,6 +492,36 @@ describe('ids', () => {
     expect(warnings()).toEqual([
       '[MaplibreX] <.geojson_layer id="fleet">: feature state for "V-21": MapLibre draws the state of a feature by its "id" only when that is a number; give the layer promote_id to address its features by a string id.'
     ]);
+  });
+
+  it('warns when promote_id is taken off while such state is held, once each time', () => {
+    const map = registerMap('map');
+    const featureState = { 'V-21': { selected: true } };
+    const m = mountLayer({ featureState });
+    setState(m, { 'V-22': { alert: true } });
+    const unpromoted = { source: { promoteId: undefined }, featureState };
+    expect(warnings()).toEqual([]);
+
+    // The source is replaced, and gets the state again under ids MapLibre now reads from "id".
+    rerender(m, unpromoted);
+    expect(map.getFeatureState(V21)).toEqual({ selected: true });
+    expect(warnings()).toEqual([expect.stringContaining('feature state for "V-21"')]);
+
+    rerender(m, { ...unpromoted, data: { ...FLEET, features: [vehicle('V-21', 3)] } });
+    expect(warnings()).toHaveLength(1);
+
+    rerender(m, { featureState });
+    rerender(m, unpromoted);
+    expect(warnings()).toHaveLength(2);
+  });
+
+  it('does not warn when promote_id is taken off with only numbers held', () => {
+    registerMap('map');
+    const m = mountLayer({ featureState: { 21: { selected: true } } });
+
+    rerender(m, { source: { promoteId: undefined }, featureState: { 21: { selected: true } } });
+
+    expect(warnings()).toEqual([]);
   });
 
   it('does not warn for a number written as a string, or on a layer with promote_id', () => {
