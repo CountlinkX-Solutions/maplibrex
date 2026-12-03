@@ -398,6 +398,61 @@ defmodule MaplibreX.Components.Map do
   The [Tracking a fleet](fleet-tracking.md) guide has a complete LiveView
   that follows the vehicle the user clicks.
 
+  ## Following a feature of a layer
+
+  `follow` also takes a tuple of the id of a `<.geojson_layer>` on the map
+  and the id of one of its Point features. The map then keeps that feature
+  at its centre by every rule of following a marker above: the camera moves
+  on every frame of a move with `transition`, the user's zoom, rotation and
+  tilt keep following, a drag ends it, the camera glides onto the feature
+  or jumps to it. A layer suits a fleet of hundreds of vehicles, where
+  markers would be too many:
+
+      <.map id="map" follow={@followed && {"fleet", @followed}} events={["map:follow_ended"]}>
+        <.geojson_layer
+          id="fleet"
+          map_id="map"
+          type="circle"
+          data={@fleet}
+          promote_id="vehicle_id"
+          transition={5_000}
+        />
+      </.map>
+
+      def handle_event("map:follow_ended", _params, socket) do
+        {:noreply, assign(socket, :followed, nil)}
+      end
+
+  * The feature's id is its id in the layer's data: its `"id"`, or the
+    property `promote_id` names. It is a string or an integer, compared as
+    the data has it: `21` and `"21"` are different ids.
+  * The camera keeps the point at the centre where the map draws it. The
+    layer gives MapLibre each frame of a move as new data, which MapLibre
+    draws once it has worked it out, a moment later; the camera moves onto
+    each frame as MapLibre draws it, so that it does not run ahead of the
+    point.
+  * When following ends, the map pushes `map:follow_ended` with
+    `%{"mapId" => id, "layerId" => layer_id, "featureId" => feature_id, "reason" => reason}`,
+    for the same reasons as for a marker. `"featureId"` is the id as
+    `follow` gives it.
+  * A feature that is not in the layer's data yet is followed once the map
+    draws it, as a marker that is not on the map yet. A feature that leaves
+    the data, and a layer that is removed, leave the camera where it is,
+    and the feature is followed again when it comes back. A feature that is
+    not a Point is not followed until it is one.
+  * In a clustered layer (`cluster`), the camera follows the point's own
+    position, also while the map draws it inside a cluster.
+  * Only a `<.geojson_layer>` whose features have ids of their own can be
+    followed. With `generate_id`, whose ids follow the order of the data,
+    with data given as a URL, which the browser fetches, and for the other
+    layer components (`<.circle_layer>` and the rest), whose features the
+    browser does not hold, nothing is followed: the camera stays where it
+    is, as for a marker that is not on the map.
+  * A new `follow` moves the camera to the marker or the feature it names,
+    from a marker to a feature or back, to another feature or to a feature
+    of another layer, gliding or jumping as when following starts. `nil`
+    stops following.
+
   ## Errors
 
   The map pushes `map:error` when MapLibre reports an error, with these
@@ -550,13 +605,15 @@ defmodule MaplibreX.Components.Map do
     `"Loading map"` unless given); see "Loading curtain" in the module
     documentation. Off by default. Read when the map mounts only: a change
     after mount does nothing
-  * `follow` - The id of a `<.marker>` on this map, which the camera keeps
-    at the centre as it moves, until the user drags the map. `nil` or
+  * `follow` - What the camera keeps at the centre as it moves, until the
+    user drags the map: the id of a `<.marker>` on this map, or a tuple of
+    the id of a `<.geojson_layer>` on this map and the id of one of its
+    features, a string or an integer, such as `{"fleet", 21}`. `nil` or
     `false`, the default, follows nothing, so `@followed && "vehicle-1"`
-    can be given as it is. A new value after mount follows that marker
-    instead, or stops following. Any other value than a non-empty string
-    raises an `ArgumentError`. See "Following a marker" in the module
-    documentation
+    can be given as it is. A new value after mount follows that marker or
+    feature instead, or stops following. Any other value raises an
+    `ArgumentError`. See "Following a marker" and "Following a feature of a
+    layer" in the module documentation
   * `debug` - Log MaplibreX's lifecycle messages (`[MaplibreX] ...`) in the
     browser console. Defaults to `false`. Debug output is for the whole
     page, every map and component on it: it is on while any map on the
@@ -584,11 +641,13 @@ defmodule MaplibreX.Components.Map do
     a source or a tile that could not be loaded. Besides the message, its
     params name the source, the HTTP status, the URL and the tile when
     MapLibre gives them. See "Errors" in the module documentation
-  * `map:follow_ended` - Fired when following the marker `follow` names
-    ends while `follow` still names it: the user took the map
+  * `map:follow_ended` - Fired when following the marker or the feature
+    `follow` names ends while `follow` still names it: the user took the map
     (`"reason" => "user"`), or a camera command moved its centre
-    (`"reason" => "command"`). See "Following a marker" in the module
-    documentation
+    (`"reason" => "command"`). Its params name the marker
+    (`"markerId"`), or the layer and the feature (`"layerId"` and
+    `"featureId"`). See "Following a marker" and "Following a feature of a
+    layer" in the module documentation
 
   ## Slots
 
@@ -631,7 +690,7 @@ defmodule MaplibreX.Components.Map do
   attr :follow, :any,
     default: nil,
     doc:
-      "the id of a marker on the map, which the camera keeps at the centre; `nil` or `false` for none"
+      "the id of a marker on the map, or `{layer_id, feature_id}` for a feature of a `<.geojson_layer>`, which the camera keeps at the centre; `nil` or `false` for none"
 
   attr :debug, :boolean,
     default: false,
@@ -875,15 +934,24 @@ defmodule MaplibreX.Components.Map do
   defp put_default(config, _key, _given, _default), do: config
 
   # `follow` (#139): the id of the marker the camera follows, a non-empty
-  # string; nil or false for none, so that `@followed && "vehicle-..."` can
-  # be given as it is. `attr` checks the type of a literal only.
+  # string, which goes to the browser as it is; or a feature of a
+  # `<.geojson_layer>` (#172), `{layer_id, feature_id}`, which goes as
+  # `%{layerId: ..., featureId: ...}`; nil or false for none, so that
+  # `@followed && "vehicle-..."` can be given as it is. `attr` checks the
+  # type of a literal only.
   defp follow!(%{follow: follow}) when follow in [nil, false], do: nil
   defp follow!(%{follow: id}) when is_binary(id) and id != "", do: id
+
+  defp follow!(%{follow: {layer_id, feature_id}})
+       when is_binary(layer_id) and layer_id != "" and
+              (is_integer(feature_id) or (is_binary(feature_id) and feature_id != "")),
+       do: %{layerId: layer_id, featureId: feature_id}
 
   defp follow!(assigns) do
     raise ArgumentError,
           ~s(<.map id="#{assigns.id}">: follow must be the id of a marker on the map, a non-empty string, ) <>
-            "or nil or false, got: #{inspect(assigns.follow)}"
+            "or a tuple of the id of a <.geojson_layer> on the map and the id of one of its features, " <>
+            "a non-empty string or an integer, or nil or false, got: #{inspect(assigns.follow)}"
   end
 
   # `projection` as MapHook takes it (#68): nil for none, which leaves the

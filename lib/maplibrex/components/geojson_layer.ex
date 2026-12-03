@@ -301,6 +301,9 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     go right after MapLibre has drawn the map with every one of them done.
     So a small layer on a map with a large moving layer moves at the large
     layer's pace (see below).
+  * The map can keep one of the points at its centre as it moves:
+    `follow={{"fleet", id}}` on `<.map>`, the layer's id and the feature's
+    (see "Following a feature of a layer" in `MaplibreX.Components.Map`).
 
   How many points can move. MapLibre indexes the source again in its
   worker for each change, and takes the next change only after that, so

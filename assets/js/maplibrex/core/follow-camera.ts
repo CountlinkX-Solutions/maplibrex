@@ -1,11 +1,23 @@
 /**
- * The camera that follows a marker (#139)
+ * The camera that follows a marker (#139), or a point of a layer (#172)
  *
  * A map given `follow`, the id of a marker on it, keeps that marker at the
  * centre of the map as it moves: on every frame of a move over a
  * `transition` (#136, core/movement.ts), and with every jump. It knows the
  * marker only through core/marker-positions.ts. Zoom, bearing and pitch
  * stay as they are: they are the user's, and the LiveView's.
+ *
+ * Given the id of a `<.geojson_layer>` and the id of one of its features,
+ * it follows that Point feature the same way, by every rule below, and
+ * knows it only through core/point-positions.ts: where MapLibre shows it
+ * (`pointShown`). A layer gives MapLibre each frame of a move as a write of
+ * its source, which MapLibre draws once its worker is done with it and the
+ * source's tiles have loaded again, in the render after the source's last
+ * `sourcedata`; a position given to the source is ahead of the screen until
+ * then. The camera moves onto each position as MapLibre is about to draw
+ * it, in that `sourcedata`, so that the render draws the point and the
+ * camera moved together. A marker has no such delay: MapLibre moves its
+ * element at once.
  *
  * How it moves the camera without fighting MapLibre:
  *
@@ -62,18 +74,75 @@
  * While it is away, and while the user drags the marker itself, the camera
  * stays where it is, and goes onto the marker again when it comes back or
  * is dropped. Its camera update function is off then: nothing pins the
- * centre.
+ * centre. A feature is away while MapLibre shows no Point of its id in the
+ * layer: the layer not on the map, the feature not in its data, or not a
+ * Point, or a layer without ids of the data's own (`generate_id`, data from
+ * a URL).
  */
 
 import * as maplibregl from 'maplibre-gl';
 import { centreMayChangeZoom } from './camera-reports';
+import type { FeatureId } from './feature-diff';
 import { onEveryFrame, whenFrameDrawn } from './frame-loop';
-import { type DrawnMarker, markerPosition, onMarkerMove } from './marker-positions';
+import { markerPosition, onMarkerMove } from './marker-positions';
 import { mercatorOffset, offsetPosition, type Position } from './movement';
+import { onPointShown, pointShown } from './point-positions';
 import { followReducedMotion } from './reduced-motion';
 
 /** Why following ended, as `map:follow_ended` says. */
 export type FollowEndReason = 'user' | 'command';
+
+/** A feature of a `<.geojson_layer>` the camera follows (#172): the layer's id and the feature's. */
+export interface FollowedFeature {
+  layerId: string;
+  featureId: FeatureId;
+}
+
+/** What the camera follows: the id of a marker, or a feature of a layer (#172). */
+export type FollowTarget = string | FollowedFeature;
+
+/** Where what the camera follows is drawn, and whether the user drags it (a marker). */
+interface Drawn {
+  lngLat: Position;
+  dragged?: true;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * `follow` as the map's config gives it: a marker's id, a non-empty string;
+ * a feature, the id of a layer and a string or finite number; anything
+ * else, nothing.
+ */
+function targetOf(follow: unknown): FollowTarget | undefined {
+  if (typeof follow === 'string') return follow || undefined;
+  if (!isObject(follow)) return undefined;
+  const { layerId, featureId } = follow;
+  const validId = typeof featureId === 'string' || (typeof featureId === 'number' && Number.isFinite(featureId));
+  return typeof layerId === 'string' && layerId !== '' && validId ? { layerId, featureId } : undefined;
+}
+
+function sameTarget(a: FollowTarget | undefined, b: FollowTarget | undefined): boolean {
+  if (typeof a !== 'object' || typeof b !== 'object') return a === b;
+  return a.layerId === b.layerId && a.featureId === b.featureId;
+}
+
+/** Where `target` is drawn on the map `mapId` now: a feature where MapLibre shows it; undefined while it is not there. */
+function drawnNow(mapId: string, target: FollowTarget): Drawn | undefined {
+  if (typeof target === 'string') return markerPosition(mapId, target);
+  const lngLat = pointShown(mapId, target.layerId, target.featureId);
+  return lngLat && { lngLat };
+}
+
+/**
+ * Call `heard` with where `target` is drawn on the map `mapId` each time it
+ * moves, comes or goes, until the returned function is called.
+ */
+function hear(mapId: string, target: FollowTarget, heard: (drawn: Drawn | undefined) => void): () => void {
+  if (typeof target === 'string') return onMarkerMove(mapId, target, heard);
+  return onPointShown(mapId, target.layerId, target.featureId, (lngLat) => heard(lngLat && { lngLat }));
+}
 
 /** How long the camera takes to glide onto the marker, in milliseconds. */
 export const GLIDE_DURATION = 500;
@@ -172,20 +241,20 @@ export function commandMovesCentre(command: string, payload: unknown): boolean {
 
 export interface FollowCameraOptions {
   /** Following ended while the LiveView still asks for it: tell the LiveView. */
-  ended(markerId: string, reason: FollowEndReason): void;
+  ended(target: FollowTarget, reason: FollowEndReason): void;
   /** The camera is about to go onto the marker: what else was to move it gives way. */
   taking?(): void;
 }
 
-/** The camera of one map, following the marker the LiveView names, or none. */
+/** The camera of one map, following the marker or the feature the LiveView names, or none. */
 export class FollowCamera {
-  /** The marker the LiveView asks to follow, followed or not. */
-  private asked?: string;
+  /** What the LiveView asks to follow, followed or not. */
+  private asked?: FollowTarget;
   /** Whether `asked` is followed: until the user or a command takes the camera. */
   private following = false;
   private stopHearing?: () => void;
-  /** The followed marker, while it is on the map. */
-  private marker?: DrawnMarker;
+  /** Where the followed marker or feature is drawn, while it is on the map. */
+  private marker?: Drawn;
   /** The glide onto the marker under way: the gap it closes, since when, and its frames. */
   private glide?: { gap: [number, number]; start: number; stop: () => void };
   /** Whether the camera was held back from the marker while MapLibre moved it. */
@@ -234,21 +303,22 @@ export class FollowCamera {
   }
 
   /**
-   * Follow the marker `markerId`, or none: what the LiveView renders in
-   * `follow`. The marker it follows already changes nothing, also once the
-   * user has taken the camera; another one, or none, stops following the
-   * one before without telling the LiveView, which asked for it.
+   * Follow the marker or the feature `follow` names, or none: what the
+   * LiveView renders in `follow`. What it follows already changes nothing,
+   * also once the user has taken the camera; another one, or none, stops
+   * following the one before without telling the LiveView, which asked for
+   * it.
    */
-  follow(markerId: string | null | undefined): void {
-    const asked = markerId || undefined;
-    if (asked === this.asked) return;
+  follow(follow: FollowTarget | null | undefined): void {
+    const asked = targetOf(follow);
+    if (sameTarget(asked, this.asked)) return;
     this.stopFollowing();
     this.asked = asked;
     if (!asked) return;
 
     this.following = true;
-    this.stopHearing = onMarkerMove(this.mapId, asked, this.onMarker);
-    const drawn = markerPosition(this.mapId, asked);
+    this.stopHearing = hear(this.mapId, asked, this.onMarker);
+    const drawn = drawnNow(this.mapId, asked);
     if (drawn) this.onMarker(drawn);
   }
 
@@ -276,8 +346,8 @@ export class FollowCamera {
     this.unpin();
   }
 
-  /** The followed marker moved, turned, came on the map or left it. */
-  private readonly onMarker = (drawn: DrawnMarker | undefined): void => {
+  /** The followed marker or feature moved, turned, came on the map or left it. */
+  private readonly onMarker = (drawn: Drawn | undefined): void => {
     if (!this.following) return;
     const wasFollowed = !!this.marker && !this.marker.dragged;
     if (!drawn || drawn.dragged) {
