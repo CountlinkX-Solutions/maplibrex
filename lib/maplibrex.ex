@@ -106,9 +106,13 @@ defmodule MaplibreX do
       `["feature-state", "<key>"]`: `set_feature_state/3` and
       `remove_feature_state/2` (`layer:set_feature_state`,
       `layer:remove_feature_state`), and the layer's `feature_state`
-      attribute.
+      attribute;
+    * hover, the feature state `hover` in the browser with no round trip:
+      the layer's `hover` attribute lights the feature under the pointer,
+      and `hover/2` and `unhover/1` (`layer:hover`, `layer:unhover`) one
+      feature from outside the map.
 
-  See "JavaScript Commands" and "Feature state" in
+  See "JavaScript Commands", "Feature state" and "Hover" in
   `MaplibreX.Components.GeoJSONLayer`.
 
   The layers over a source they name whose paint can read feature state,
@@ -116,7 +120,9 @@ defmodule MaplibreX do
   `<.fill_extrusion_layer>` and `<.heatmap_layer>`, take the same
   `feature_state` attribute, pushes and commands, and set the state on
   their `source_id`, and `source_layer` for a vector tile source: see
-  "Feature state" in `MaplibreX.Components.FillLayer`.
+  "Feature state" in `MaplibreX.Components.FillLayer`. All of them but
+  `<.heatmap_layer>`, which reports no features, take `hover` and its
+  commands too: see "Hover" in `MaplibreX.Components.FillLayer`.
   """
 
   @default_style "https://demotiles.maplibre.org/style.json"
