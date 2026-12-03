@@ -33,6 +33,12 @@
  * `source_layer` takes the state off the source it named and gives it to
  * the new one; a layer removed takes it off; both now, or once the map can
  * take writes.
+ *
+ * Hover (#171). A layer whose features MapLibre reports, all of them but
+ * `<.heatmap_layer>`, also takes `hover` in its `data-config`, which lights
+ * the feature under the pointer, and the commands `hover` and `unhover`
+ * (core/layer-hover.ts), on the same source, and checked against the same
+ * rules; a new `source_id` or `source_layer` ends them.
  */
 
 import type { HookContext } from '../types';
@@ -40,6 +46,7 @@ import { dispatchedCommand, listenForCommands } from '../core/dom-commands';
 import { type ElementData, readData } from '../core/element-data';
 import { FeatureStateTable, type StateTarget } from '../core/feature-state-table';
 import { LayerFeatureState } from '../core/layer-feature-state';
+import { LayerHover } from '../core/layer-hover';
 import { REMOVE_FEATURE_STATE, SET_FEATURE_STATE, takePushes } from '../core/layer-pushes';
 
 /** What the layer's `data-config` says of its source. */
@@ -48,6 +55,8 @@ export interface NamedSourceConfig {
   mapId: string;
   sourceId?: string;
   sourceLayer?: string;
+  /** Whether the feature under the pointer has the feature state `hover` (#171). */
+  hover?: boolean;
 }
 
 /** The attribute the components render their `feature_state` in. */
@@ -73,17 +82,21 @@ export class NamedSourceFeatureState {
   private attributeData: ElementData;
   private readonly table: FeatureStateTable;
   private readonly state: LayerFeatureState;
+  /** The hover of a layer whose features MapLibre reports (#171). */
+  private readonly hover?: LayerHover;
   private readonly stopCommands: () => void;
   private readonly stopTaking: () => void;
   private destroyed = false;
 
   /**
    * @param component the component's name, e.g. `fill_layer`, for messages
+   * @param hover whether the layer takes hover: MapLibre reports its features
    */
   constructor(
     private readonly hook: HookContext,
     config: NamedSourceConfig,
-    component: string
+    component: string,
+    hover = false
   ) {
     this.config = config;
     const layerId = config.id;
@@ -116,6 +129,16 @@ export class NamedSourceFeatureState {
       'maplibrex:layer_remove_feature_state': dispatchedCommand((payload) => this.state.remove(payload))
     });
     this.stopTaking = takePushes(hook.el, layerId, { featureState: true });
+    if (hover) {
+      this.hover = new LayerHover(hook, config.mapId, layerId, targetOf(config), {
+        component: `<.${component} id="${layerId}">`,
+        idAdvice:
+          'give the features ids: an "id" that is a number, or a string of one, or a property the promoteId ' +
+          'of its source names (promote_id on the component that adds it).',
+        checks: this.state
+      });
+      this.hover.setEnabled(config.hover === true);
+    }
   }
 
   /** The component rendered `config` again, with its attributes. */
@@ -124,10 +147,12 @@ export class NamedSourceFeatureState {
     const previous = this.config;
     this.config = config;
     if (config.sourceId !== previous.sourceId || config.sourceLayer !== previous.sourceLayer) {
-      // Off the source it named, now or once the map can take it, and onto this one.
+      // Off the source it named, now or once the map can take it, and onto this one; a hover ends.
+      this.hover?.retarget(targetOf(config));
       this.table.retarget(targetOf(config));
       this.sourceAdded();
     }
+    this.hover?.setEnabled(config.hover === true);
     const attributeData = readData(this.hook.el, FEATURE_STATE_ATTRIBUTE, undefined, this.attributeData);
     if (attributeData === this.attributeData) return;
     this.attributeData = attributeData;
@@ -140,6 +165,7 @@ export class NamedSourceFeatureState {
     this.destroyed = true;
     this.stopCommands();
     this.stopTaking();
+    this.hover?.destroy();
     this.table.release();
   }
 

@@ -245,9 +245,12 @@ describe('the attribute, the pushes and the DOM commands', () => {
     const m = mountLayer({ featureState: { 'ES-MD': { selected: true } } });
     map.setFeatureState(MADRID, { hover: true });
 
+    // With the hover commands of a layer with feature events (#171).
     expect(commands(add).map(([type]) => type).sort()).toEqual([
+      'maplibrex:layer_hover',
       'maplibrex:layer_remove_feature_state',
-      'maplibrex:layer_set_feature_state'
+      'maplibrex:layer_set_feature_state',
+      'maplibrex:layer_unhover'
     ]);
     m.destroy();
 

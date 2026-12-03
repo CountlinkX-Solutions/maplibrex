@@ -38,6 +38,13 @@
  * the `feature_state` attribute and the commands `set_feature_state` and
  * `remove_feature_state`, from the server and as DOM events, and set it on
  * the source they name (hooks/named-source-feature-state.ts).
+ *
+ * Hover (#171). Those of them that report clicks and hovers also take
+ * `hover`, which gives the feature under the pointer the feature state
+ * `hover`, and the commands `hover` and `unhover` (core/layer-hover.ts).
+ * Its listeners are the map's own, apart from the three above, which it
+ * leaves as they are: the events, and the cursor, are the same with it or
+ * without it.
  */
 
 import type { HookContext, LiveViewHook } from '../types';
@@ -59,6 +66,8 @@ export interface LayerConfig {
   beforeId?: string;
   /** The CSS cursor over the layer's features (#114); see `cursorFor`. */
   cursor?: string;
+  /** Whether the feature under the pointer has the feature state `hover` (#171); only `true` when set. */
+  hover?: boolean;
 }
 
 /** A layer spec key that some layer components do not have. */
@@ -78,8 +87,8 @@ export interface LayerHookDefinition {
   featurePayload?: (event: any) => Record<string, unknown>;
   /**
    * The component's name, such as `fill_layer`, for a layer whose paint can
-   * read feature state: it then takes feature state (#170). A layer without
-   * it takes none.
+   * read feature state: it then takes feature state (#170), and, with
+   * `featurePayload`, hover (#171). A layer without it takes neither.
    */
   featureState?: string;
 }
@@ -200,7 +209,12 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
           cursor: cursor(this, config)
         });
         if (definition.featureState) {
-          this._maplibrex_feature_state = new NamedSourceFeatureState(this, config, definition.featureState);
+          this._maplibrex_feature_state = new NamedSourceFeatureState(
+            this,
+            config,
+            definition.featureState,
+            definition.featurePayload !== undefined
+          );
         }
       } catch (error) {
         console.error(`[MaplibreX] Error mounting ${definition.name}:`, error);
