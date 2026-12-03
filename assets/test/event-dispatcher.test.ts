@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeMap } from './mocks/maplibre-gl';
 import { createEventDispatcher } from '../js/maplibrex/core/event-dispatcher';
-import { resetEnvironment } from './helpers';
+import { AJAXError, resetEnvironment } from './helpers';
 
 type Handler = (payload: any) => void;
 
@@ -91,17 +91,6 @@ describe('server-pushed camera commands pass only the options they were given', 
     expect(map.fitBounds.mock.calls[0][1]).not.toHaveProperty('maxZoom');
   });
 });
-
-/** MapLibre's AJAXError: what a request that failed rejects with, and the `error` of its error event. */
-class AJAXError extends Error {
-  constructor(
-    public status: number,
-    public statusText: string,
-    public url: string
-  ) {
-    super(`AJAXError: ${statusText} (${status}): ${url}`);
-  }
-}
 
 // What MapLibre's `error` event carries for each kind of error, in maplibre-gl
 // 5 and 6: `sourceId` (with the source's spec and `isSourceLoaded`) for an
