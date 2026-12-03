@@ -16,7 +16,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GeoJSONLayerHook, MarkerHook, TrailHook } from '../js/maplibrex/hooks';
-import { type FrameClock, stubReducedMotion, useFrameClock } from './frame-clock';
+import { type FrameClock, renderMap, stubReducedMotion, useFrameClock } from './frame-clock';
 import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';
 import type { FakeMap } from './mocks/maplibre-gl';
 
@@ -365,13 +365,17 @@ describe('a trail of the points of a geojson layer', () => {
   });
 
   it('grows under a point moving with transition, on each frame', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const fleet = mountFleet(collection([vehicle('a', 0), vehicle('b', 5)]), { transition: 1000 });
     mountFleetTrail();
     sendFleet(fleet, collection([vehicle('a', 10), vehicle('b', 5)]), { transition: 1000 });
 
+    // Each frame of the layer is drawn once MapLibre has rendered the last (#181).
     clock.frame(500);
+    renderMap(map);
     expect(trails().a[1][0]).toBeCloseTo(5, 9);
     clock.frame(1000);
+    renderMap(map);
     expect(trails()).toEqual({ a: [[0, 0], [10, 0]] });
   });
 

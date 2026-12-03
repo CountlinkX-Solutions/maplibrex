@@ -26,6 +26,17 @@
  * where the clock has them then. At the end of a move a point is drawn as
  * its data has it again.
  *
+ * When the source is written (#181). While new positions move, or points
+ * still move, the writer's writes are paced by the renders of the map the
+ * source is on (core/render-pacing.ts): after a write, the next waits for a
+ * render that saw the source settled, and then the moving points are drawn
+ * where the clock has them (`Movers.drawNow`), right after that render, with
+ * whatever else waits for the source. Written before MapLibre's render
+ * instead, on the frame loop, the source would never be settled at the end
+ * of one, and the map would neither load nor go idle while points move.
+ * The pacing starts over on each source put on the map, and stops with the
+ * layer, or once there is no `transition` and nothing moves.
+ *
  * What applies at once, as without `transition`: every geometry but a
  * Point, a feature that comes or goes (and the move of one that goes), a
  * point that turns into another geometry, data whose features have no ids
@@ -46,9 +57,11 @@
  * moves, so that a layer without it does no more work than before 0.6.0.
  */
 
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { FeatureWriter } from './feature-writer';
 import type { Drawing, Feature, FeatureId, FeatureMove, Geometry } from './feature-diff';
 import { type MoveOf, Movers, type Pose, type Position } from './movement';
+import { type PacedWrites, paceWrites } from './render-pacing';
 
 export interface TransitionOptions {
   /** How long a move takes, in milliseconds. None, or 0: new positions apply at once. */
@@ -96,8 +109,16 @@ export class PointTransitions {
   private listenedHeading?: string | null;
   /** A source is being put on the map with all of the data: the moves it tells of apply at once. */
   private adding = false;
+  /** The map the source was last put on, whose renders pace its writes (#181). */
+  private map?: MapLibreMap;
+  /** The pacing of the writes, and the map it follows, while one is wanted. */
+  private pacing?: { map: MapLibreMap; writes: PacedWrites };
 
-  constructor(private readonly writer: FeatureWriter) {}
+  /** @param sourceId the id of the source `writer` writes to, on its map */
+  constructor(
+    private readonly writer: FeatureWriter,
+    private readonly sourceId: string
+  ) {}
 
   /** Take new options: they apply to the moves that start from now on. Clustering ends the moves in progress. */
   configure(options: TransitionOptions): void {
@@ -107,10 +128,13 @@ export class PointTransitions {
   }
 
   /**
-   * `add` puts a source on the map, with all of the data as it is: the moves
-   * it tells of apply at once, and those in progress end.
+   * `add` puts a source on `map`, with all of the data as it is: the moves
+   * it tells of apply at once, and those in progress end. The pacing of the
+   * writes starts over, on that map: the new source holds none of them.
    */
-  sourceAdded(add: () => void): void {
+  sourceAdded(add: () => void, map?: MapLibreMap): void {
+    this.map = map;
+    this.pace(this.wanted, true);
     this.adding = true;
     try {
       add();
@@ -120,11 +144,13 @@ export class PointTransitions {
     this.finish();
   }
 
-  /** End the moves in progress, the points drawn as their data has them, and listen no more. */
+  /** End the moves in progress, the points drawn as their data has them, and listen and pace no more. */
   destroy(): void {
     this.finish();
     this.stopListening?.();
     this.stopListening = undefined;
+    this.map = undefined;
+    this.pace(false);
   }
 
   /** Whether new positions move. */
@@ -133,9 +159,18 @@ export class PointTransitions {
     return !cluster && isNumber(duration) && duration > 0;
   }
 
-  /** Listen for moves while new positions move or something moves, for the heading property of the options. */
+  /** Whether new positions move, or something moves. */
+  private get wanted(): boolean {
+    return this.active || this.movers.size > 0;
+  }
+
+  /**
+   * Listen for moves, and pace the writes, while new positions move or
+   * something moves; for the heading property of the options.
+   */
   private listen(): void {
-    const wanted = this.active || this.movers.size > 0;
+    const wanted = this.wanted;
+    this.pace(wanted);
     const heading = this.options.heading || undefined;
     if (wanted && this.stopListening && heading === this.listenedHeading) return;
     this.stopListening?.();
@@ -226,6 +261,25 @@ export class PointTransitions {
     }
     this.writer.draw(drawings);
     if (this.movers.size === 0) this.listen();
+  }
+
+  /**
+   * Pace the writes by the renders of the map the source is on while
+   * `wanted`, or no longer, which lets what waited go. `again`: with a new
+   * pacing, also on the same map, for a source just put on it.
+   */
+  private pace(wanted: boolean, again = false): void {
+    const map = wanted ? this.map : undefined;
+    if (!again && this.pacing?.map === map) return;
+    this.pacing?.writes.stop();
+    this.pacing = map && { map, writes: paceWrites(map, this.sourceId, () => this.release()) };
+    this.writer.pace(this.pacing?.writes);
+  }
+
+  /** A render let the writes go: a frame of the moves, where the clock has them, goes with what else waits. */
+  private release(): void {
+    this.movers.drawNow();
+    this.writer.flush();
   }
 
   /** End every move in progress at its destination: the points drawn as their data has them. */

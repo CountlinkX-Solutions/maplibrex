@@ -1119,6 +1119,20 @@ export class FakeMap extends Emitter {
   /** MapLibre's `Style.loaded()`: the style document and all its tiles have loaded. */
   isStyleLoaded = (): boolean => this.styleDocumentLoaded && !this.tilesLoading;
   loaded = (): boolean => this.styleDocumentLoaded && !this.tilesLoading;
+  /**
+   * MapLibre's `isSourceLoaded`: the tiles of the source have loaded (here,
+   * none load while `setTilesLoading` says so). For a source not on the map
+   * it fires an `error` and returns undefined, as maplibre-gl 5.24.1 and
+   * 6.20.0 do. Whether a GeoJSON source's worker is busy is the source's own
+   * `loaded()`.
+   */
+  isSourceLoaded = vi.fn((id: string): boolean | undefined => {
+    if (!this.sources.has(id)) {
+      this.fireError(`There is no tile manager with ID '${id}'`);
+      return undefined;
+    }
+    return !this.tilesLoading;
+  });
   getCanvas = () => this.canvas;
   getCanvasContainer = () => this.canvasContainer;
   getZoom = () => this.zoom;

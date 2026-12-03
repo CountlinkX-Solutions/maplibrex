@@ -285,25 +285,35 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     the data as it is, and data that arrived during a style change applies
     at once.
   * Each frame gives MapLibre the moving points only (see "Updating part
-    of the data"). While MapLibre is still working on the last change, no
-    frame is worked out; the next one puts each point where the time has
-    it. Nothing runs while no point moves, and a tab shown again after
-    being hidden shows each point where the time elapsed puts it.
+    of the data"), right after MapLibre has drawn the map with the last
+    change done. So the map still loads and goes idle while points move,
+    which `map:loaded`, and the map's `curtain` and opening flight (`fly`),
+    wait for. While MapLibre is still working on the last change, no frame
+    is worked out; the next one puts each point where the time has it.
+    Nothing runs while no point moves, and a tab shown again after being
+    hidden shows each point where the time elapsed puts it.
 
   How many points can move. MapLibre indexes the source again in its
   worker for each change, and takes the next change only after that, so
   the number of points in the layer sets how often the points can advance.
-  Measured in Chromium 159 with software WebGL (SwiftShader), maplibre-gl
-  6.20.0, every point in view and every point of the layer moving at once:
-  100 points advanced 45 to 61 times a second, and 1,000 points 31 to 60
-  times, at under 1 ms and 1.2 to 2.2 ms of the page's time per frame. A
-  layer of 10,000 points advanced 6.5 to 11.5 times a second with all of
-  its points moving and 9 to 14 times with 1,000 of them moving, so its
-  points moved in visible steps either way; with
-  all 10,000 moving, each step also held the page up for 25 to 50 ms. Use
-  `transition` on layers of up to about a thousand points. A larger layer
-  still ends its moves on time, in steps. A GPU makes the drawing cheaper,
-  not the worker's indexing.
+  Measured for 0.6.0 in Chromium 159 with software WebGL (SwiftShader),
+  maplibre-gl 6.20.0, every point in view and every point of the layer
+  moving at once: 100 points advanced 45 to 61 times a second, and 1,000
+  points 31 to 60 times, at under 1 ms and 1.2 to 2.2 ms of the page's
+  time per frame. A layer of 10,000 points advanced 6.5 to 11.5 times a
+  second with all of its points moving and 9 to 14 times with 1,000 of them
+  moving, so its points moved in visible steps either way; with all 10,000
+  moving, each step also held the page up for 25 to 50 ms. Since 0.6.3 the
+  changes go right after MapLibre draws the map (see above), which costs
+  large layers some of that rate. Measured again for 0.6.3, in one run of
+  30 seconds each, headless Chromium with SwiftShader, every point moving
+  about 1 km every 2 seconds: 100 points still advanced about 60 times a
+  second on maplibre-gl 6.20.0 and 5.24.1; 1,000 points 47 times a second
+  on 6.20.0 and 41 on 5.24.1, against 59 and 55 before the change in the
+  same conditions; 10,000 points 7.1 times a second on 6.20.0, against
+  8.2. Use `transition` on layers of up to about a thousand points. A
+  larger layer still ends its moves on time, in steps. A GPU makes the
+  drawing cheaper, not the worker's indexing.
   """
 
   use Phoenix.Component

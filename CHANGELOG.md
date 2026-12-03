@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `<.geojson_layer>` with `transition` no longer keeps the map from
+  loading while its points move ([#181]). The layer gave MapLibre each
+  change on the page's animation frame, before MapLibre drew the map in
+  the same frame, so MapLibre never found the layer's source done at the
+  end of a frame. On maplibre-gl 5 and 6, with updates that moved the
+  points begun before the map had loaded, `map:loaded` came tens of
+  seconds late or not at all, a map's `curtain` lifted only at its timeout,
+  the opening flight (`fly`) never started, and `follow` jumped onto its
+  marker instead of gliding; MapLibre's `idle` did not fire while points
+  moved, whenever the updates began. The layer now gives MapLibre each
+  change right after MapLibre has drawn the map with the last one done, so
+  the map loads, and goes idle, as without `transition`. Points still move
+  without jumps, and data or pushes that arrive in between go with the
+  next change. A layer of 1,000 moving points advances less often than
+  before, 47 times a second instead of 59 on maplibre-gl 6.20.0 and 41
+  instead of 55 on 5.24.1 (one run each, with software WebGL); 100 points
+  still advance about 60 times a second. A layer without `transition`, and
+  markers, work as before. Beginning the updates of such a layer at
+  `map:loaded`, as the guide Tracking a fleet did in 0.6.2, is no longer
+  needed, and stays harmless.
+
 ## [0.6.2] - 2026-12-02
 
 Error events that say what failed. `map:error` carries the source, the HTTP

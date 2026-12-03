@@ -62,9 +62,17 @@
  * or went (after the move listeners drew theirs) and those `draw` drew, and
  * `drawnGeometry` gives the geometry a feature is drawn with now. Nothing
  * works that out while nothing listens.
+ *
+ * Paced writes (#181). While a layer moves its points, `pace` gives the
+ * writer the pacing of core/render-pacing.ts: then a write also waits, after
+ * the last one, for a render of the map that saw the source settled, and
+ * what waits goes as one write when the pacing lets it go. Without one, as
+ * for a layer without `transition`, a write waits only for the source to be
+ * done.
  */
 
 import type { SourceSpec } from './managed-source';
+import type { PacedWrites } from './render-pacing';
 import {
   type Drawing,
   type Feature,
@@ -137,6 +145,8 @@ export class FeatureWriter {
   private writing = false;
   /** The move listeners are being told; what they draw goes with the write that follows. */
   private telling = false;
+  /** The pacing of the writes by the map's renders, while the layer moves its points (#181). */
+  private paced?: PacedWrites;
 
   /**
    * @param ownSource the source object to write to apart from ManagedSource's
@@ -242,18 +252,35 @@ export class FeatureWriter {
     return this.drawn.get(id)?.geometry ?? feature.geometry;
   }
 
-  /** Whether a write would reach the source now: it is there, and done with the last one. */
-  ready(): boolean {
-    const source = this.ownSource();
-    return source != null && this.spec !== undefined && !isBusy(source);
+  /**
+   * Pace the writes with `paced` (#181), or, with none, no longer: what
+   * waited for the pacing then goes, if the source is done.
+   */
+  pace(paced: PacedWrites | undefined): void {
+    if (paced === this.paced) return;
+    this.paced = paced;
+    if (!paced) this.flush();
   }
 
-  /** Send what waits, if the source is there and done; for each `sourcedata` of the source, and after each change. */
+  /**
+   * Whether a write would reach the source now: it is there, done with the
+   * last one, and its pacing, if any, lets it go.
+   */
+  ready(): boolean {
+    const source = this.ownSource();
+    return source != null && this.spec !== undefined && !isBusy(source) && this.mayWrite();
+  }
+
+  /**
+   * Send what waits, if the source is there and done, and its pacing, if
+   * any, lets it go; for each `sourcedata` of the source, after each change,
+   * and when the pacing lets it go.
+   */
   flush(): void {
     if (this.telling || (!this.dataWaits && this.drawnWaits.size === 0)) return;
     const source = this.ownSource() as any;
     const spec = this.spec;
-    if (!source || !spec || isBusy(source)) return;
+    if (!source || !spec || isBusy(source) || !this.mayWrite()) return;
 
     const to = indexOf(spec);
     const held = this.held;
@@ -324,6 +351,10 @@ export class FeatureWriter {
     return features;
   }
 
+  private mayWrite(): boolean {
+    return this.paced?.mayWrite() ?? true;
+  }
+
   private send(write: () => unknown): void {
     this.writing = true;
     try {
@@ -331,6 +362,7 @@ export class FeatureWriter {
     } finally {
       this.writing = false;
     }
+    this.paced?.wrote();
   }
 
   /**

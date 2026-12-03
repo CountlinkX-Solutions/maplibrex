@@ -615,6 +615,39 @@ describe('Movers', () => {
     expect(clock.pending()).toBe(0);
   });
 
+  it('draws a frame at once with drawNow(), apart from the loop, where the clock has the moves, as a frame would (#181)', () => {
+    movers.moveTo(
+      [
+        ['a', pose(0, 0), pose(10, 0)],
+        ['b', pose(0, 0), pose(0, 10)]
+      ],
+      { duration: 1000 }
+    );
+    movers.moveTo([['c', pose(0, 0), pose(5, 0)]], { duration: 100 });
+    clock.wait(250);
+
+    movers.drawNow();
+    expect(calls).toHaveLength(1);
+    expect([...last().poses.keys()]).toEqual(['a', 'b', 'c']);
+    expect(last().poses.get('a')!.lngLat[0]).toBeCloseTo(2.5, 10);
+    expect(last().poses.get('c')).toEqual(pose(5, 0));
+    expect(last().moving).toEqual(['a', 'b']);
+    // The loop goes on for the moves in progress.
+    expect(clock.pending()).toBe(1);
+  });
+
+  it('draws nothing with drawNow() while nothing moves, and only the moves whose time is up while it is not ready', () => {
+    movers.drawNow();
+    expect(calls).toEqual([]);
+
+    const gated = new Movers<string>((poses) => calls.push({ poses: new Map(poses), moving: [] }), () => false);
+    gated.moveTo([['a', pose(0, 0), pose(10, 0)]], { duration: 1000 });
+    gated.moveTo([['b', pose(0, 0), pose(0, 10)]], { duration: 100 });
+    clock.wait(500);
+    gated.drawNow();
+    expect(calls).toEqual([{ poses: new Map([['b', pose(0, 10)]]), moving: [] }]);
+  });
+
   it('shares the one loop with every other move of the page', () => {
     const drawn: Pose[] = [];
     new Mover((p) => drawn.push(p)).moveTo(pose(0, 0), pose(1, 0), { duration: 1000 });

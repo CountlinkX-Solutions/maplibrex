@@ -68,6 +68,16 @@ export function useFrameClock(start = 0): FrameClock {
   return clock;
 }
 
+/**
+ * MapLibre renders `map`, then the task that follows the render runs: the
+ * one in which a layer that moves its points writes its source (#181).
+ * Needs `setTimeout` faked (`vi.useFakeTimers`).
+ */
+export function renderMap(map: { renderFrame(): void }): void {
+  map.renderFrame();
+  vi.advanceTimersByTime(0);
+}
+
 /** `matchMedia('(prefers-reduced-motion: reduce)')`, answering `reduced`, which `set` changes as the browser would. */
 export function stubReducedMotion(reduced: boolean) {
   const listeners = new Set<(event: { matches: boolean }) => void>();

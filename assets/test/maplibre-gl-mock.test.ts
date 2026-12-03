@@ -2569,6 +2569,22 @@ describe('FakeMap sources', () => {
     expect(events[0].isSourceLoaded).toBe(false);
   });
 
+  it('says whether the tiles of a source have loaded (isSourceLoaded), and fires an error for a source not there, as maplibre-gl 5.24.1 and 6.20.0 do', () => {
+    const map = new FakeMap();
+    const errors: string[] = [];
+    map.on('error', (e: { error: Error }) => errors.push(e.error.message));
+    map.addSource('s', { type: 'geojson', data: null });
+
+    expect(map.isSourceLoaded('s')).toBe(true);
+    map.setTilesLoading(true);
+    expect(map.isSourceLoaded('s')).toBe(false);
+    // Its worker is another matter: the source's own loaded().
+    expect(map.getSource('s').loaded()).toBe(true);
+
+    expect(map.isSourceLoaded('missing')).toBeUndefined();
+    expect(errors).toEqual(["There is no tile manager with ID 'missing'"]);
+  });
+
   it('fires sourcedata, as MapLibre does, once a source has been removed', () => {
     const map = new FakeMap();
     map.addSource('s', { type: 'geojson', data: null });

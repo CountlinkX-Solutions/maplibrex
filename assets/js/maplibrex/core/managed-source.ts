@@ -55,10 +55,11 @@
  *
  * Writes of a component's own (#137). An in-place update may apply itself
  * (`InPlaceUpdate.apply`), as GeoJSONLayerHook sends only what changed in
- * its data. `onAdd` says each time the source is put on the map, so that
- * the component knows what the new source object holds, and `ownSource()`
- * gives the source object to write to apart from `update()`, for writes
- * that have to wait for MapLibre.
+ * its data. `onAdd` says each time the source is put on the map, and on
+ * which map, so that the component knows what the new source object holds,
+ * and whose renders pace the writes of a layer moving its points (#181).
+ * `ownSource()` gives the source object to write to apart from `update()`,
+ * for writes that have to wait for MapLibre.
  */
 
 import type { Map, SourceSpecification } from 'maplibre-gl';
@@ -110,9 +111,10 @@ export interface ManagedSourceOptions {
   onFirstAdd?: () => void;
   /**
    * Called each time this class puts the source on the map, added or
-   * replaced, with the source object and the specification it was given.
+   * replaced, with the source object, the specification it was given, and
+   * the map.
    */
-  onAdd?: (source: unknown, spec: SourceSpec) => void;
+  onAdd?: (source: unknown, spec: SourceSpec, map: Map) => void;
   /** Called once the source is really gone after `destroy()`, if `onFirstAdd` ran. */
   onRemoved?: () => void;
   /** Called when MapLibre throws while the source is added or replaced. */
@@ -358,7 +360,7 @@ export class ManagedSource extends ManagedItem {
       this.wasAdded = true;
       this.options.onFirstAdd?.();
     }
-    this.options.onAdd?.(source, this.desired);
+    this.options.onAdd?.(source, this.desired, map);
   }
 
   /** Take the source on the map from the specification it was last given to the desired one, or add it. */
@@ -427,7 +429,7 @@ export class ManagedSource extends ManagedItem {
       }
       // The new source, or the previous one put back: this class's own either way.
       this.claim(map.getSource(this.id));
-      if (added) this.options.onAdd?.(added, this.desired);
+      if (added) this.options.onAdd?.(added, this.desired, map);
       users.forEach((layer, index) => {
         map.addLayer(layer, nextLayerOnMap(map, order, layer.id));
         recordAdd(map.getLayer(layer.id), adders[index]);

@@ -72,23 +72,23 @@ describe('ManagedSource, for writes of its own', () => {
     expect(map.getSource('s').setData).not.toHaveBeenCalled();
   });
 
-  it('says each time it puts its source on the map: added, replaced, put back after a style change', () => {
+  it('says each time it puts its source on the map, and on which map: added, replaced, put back after a style change', () => {
     const map = registerMap('map');
     const onAdd = vi.fn();
     const source = new ManagedSource('map', 's', spec(), {
       onAdd,
       inPlace: { data: { method: 'setData', args: (next) => [next.data] } }
     });
-    expect(onAdd).toHaveBeenLastCalledWith(map.getSource('s'), spec());
+    expect(onAdd).toHaveBeenLastCalledWith(map.getSource('s'), spec(), map);
 
     const replaced = { ...spec(), promoteId: 'uuid' };
     source.update(replaced);
     expect(onAdd).toHaveBeenCalledTimes(2);
-    expect(onAdd).toHaveBeenLastCalledWith(map.getSource('s'), replaced);
+    expect(onAdd).toHaveBeenLastCalledWith(map.getSource('s'), replaced, map);
 
     map.setStyle({ version: 8, sources: {}, layers: [] });
     expect(onAdd).toHaveBeenCalledTimes(3);
-    expect(onAdd).toHaveBeenLastCalledWith(map.getSource('s'), replaced);
+    expect(onAdd).toHaveBeenLastCalledWith(map.getSource('s'), replaced, map);
 
     // Changed in place: the same source object.
     source.update({ ...replaced, data: 'https://example.com/data.geojson' });

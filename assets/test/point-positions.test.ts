@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import { onPointMoves, pointPositions, publishPoints } from '../js/maplibrex/core/point-positions';
 import { GeoJSONLayerHook } from '../js/maplibrex/hooks';
-import { type FrameClock, stubReducedMotion, useFrameClock } from './frame-clock';
+import { type FrameClock, renderMap, stubReducedMotion, useFrameClock } from './frame-clock';
 import { type MountedHook, mountHook, resetEnvironment } from './helpers';
 import { FakeMap } from './mocks/maplibre-gl';
 
@@ -91,6 +91,7 @@ afterEach(() => {
   listening.splice(0).forEach((stop) => stop());
   for (const m of mounted.splice(0)) if (m.el.isConnected) m.destroy();
   resetEnvironment();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -187,15 +188,19 @@ describe('a geojson layer', () => {
   });
 
   it('tells where a point moving with transition is drawn, on each frame', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const m = mountFleet(collection([vehicle('a', 0), vehicle('b', 5)]), { transition: 1000 });
     const heard = listen();
     rerender(m, collection([vehicle('a', 10), vehicle('b', 5)]), { transition: 1000 });
     // The point stays where it is drawn as the move starts.
     expect(heard.at(-1)).toEqual([{ a: [0, 0] }, false]);
 
+    // Each frame is drawn once MapLibre has rendered the last (#181).
     clock.frame(500);
+    renderMap(map);
     expect(heard.at(-1)![0].a[0]).toBeCloseTo(5, 9);
     clock.frame(1000);
+    renderMap(map);
     expect(heard.at(-1)).toEqual([{ a: [10, 0] }, false]);
   });
 
