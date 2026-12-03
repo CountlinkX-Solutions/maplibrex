@@ -390,7 +390,9 @@ can come before or after their map and follow their assigns; a map style change
 leaves them alone. A marker given `transition` moves to a new position over that
 many milliseconds instead of jumping there, as a vehicle of a live fleet does
 between two reports, and a `<.map>` given `follow`, a marker's id, keeps that
-marker at its centre as it moves, until the user drags the map. A `geojson_layer` whose features have ids gives the map
+marker at its centre as it moves, until the user drags the map; given a tuple of
+a `geojson_layer`'s id and a feature's id, `{"fleet", 21}`, it keeps that point
+of the layer at its centre the same way. A `geojson_layer` whose features have ids gives the map
 only the features that changed in new `data`, and takes the changed features
 alone from the server with `layer:update_data`; given `transition`, its point
 features move to their new positions over that time too, a heading property
@@ -429,7 +431,7 @@ ordinary `handle_event/3` calls. The map, markers, layers and drawings push thes
 | `map:clicked` | `%{"lngLat" => [lng, lat], "point" => [x, y]}` |
 | `map:zoom_changed` | `%{"zoom" => z}` |
 | `map:error` | `%{"error" => message}`, with `"sourceId"`, `"status"`, `"url"` and `"tile"` when MapLibre gives them: where the error came from (see "Errors" in `MaplibreX.Components.Map`) |
-| `map:follow_ended` | `%{"mapId" => id, "markerId" => marker_id, "reason" => reason}`: the map stopped following the marker `follow` names, because the user took the map (`"user"`) or a camera command moved its centre (`"command"`) |
+| `map:follow_ended` | `%{"mapId" => id, "markerId" => marker_id, "reason" => reason}`, or for a feature of a layer `%{"mapId" => id, "layerId" => layer_id, "featureId" => feature_id, "reason" => reason}`: the map stopped following the marker or the feature `follow` names, because the user took the map (`"user"`) or a camera command moved its centre (`"command"`) |
 | `marker:clicked` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
 | `marker:drag_start` / `marker:dragging` / `marker:drag_end` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
 | `layer:feature_clicked` / `layer:feature_mouseenter` / `layer:feature_mouseleave` | `%{"layer_id" => id, "feature" => feature}` (no `feature` on `mouseleave`; `"features"` and `"lngLat"` instead of `"feature"` for `fill_extrusion_layer`) |

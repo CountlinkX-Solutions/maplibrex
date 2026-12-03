@@ -104,6 +104,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MaplibreX.Components.FillLayer` show a `<.fill_layer>` with
   `fill-opacity` 0 that answers in the whole area: MapLibre looks at no
   opacity when it finds the features under the pointer.
+- `follow` on `<.map>` takes a feature of a `<.geojson_layer>` too
+  ([#172]): `follow={{"fleet", 21}}`, the layer's id and the id of one of
+  its Point features (its `"id"`, or its `promote_id` property, a string or
+  an integer, as the data has it). The map keeps that point at its centre
+  by every rule of following a marker: the camera moves with each frame of
+  a move with `transition`, the user's zoom, rotation and tilt keep
+  following, a drag or a camera command with a centre ends it, and the
+  camera glides onto the point or jumps to it, under reduced motion too.
+  The camera follows the point where MapLibre draws it, which is a moment
+  behind the data the layer gives it, so that it does not run ahead of the
+  point. `map:follow_ended` then gives `"layerId"` and `"featureId"` in
+  place of `"markerId"`. A feature not in the data yet is followed once it
+  is drawn; one that leaves the data, a removed layer and a feature that is
+  not a Point leave the camera where it is until it comes back. In a
+  clustered layer the point's own position is followed, also inside a
+  cluster. A layer with `generate_id`, data given as a URL and the other
+  layer components follow nothing. A map that follows a marker is
+  unchanged: its `follow` is still the marker's id, and its
+  `map:follow_ended` still gives `"markerId"`.
 
 ### Changed
 
@@ -2405,6 +2424,7 @@ First public release.
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
 [#170]: https://github.com/CountlinkX-Solutions/maplibrex/issues/170
 [#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171
+[#172]: https://github.com/CountlinkX-Solutions/maplibrex/issues/172
 [#173]: https://github.com/CountlinkX-Solutions/maplibrex/issues/173
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
