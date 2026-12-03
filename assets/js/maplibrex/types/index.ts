@@ -278,6 +278,25 @@ export interface MapClickEventPayload extends MapEventPayload {
 }
 
 /**
+ * Map error event payload (`map:error`): the message of the error, and where
+ * it came from when MapLibre's error event says so (#167). Each optional key
+ * is there only when MapLibre gives a value of its type, never as `null`.
+ */
+export interface MapErrorEventPayload extends MapEventPayload {
+  type: 'error';
+  /** The message of the error, `'Unknown error'` when it has none. */
+  error: string;
+  /** The source the error belongs to: its TileJSON, its data, one of its tiles. */
+  sourceId?: string;
+  /** For a request that failed, the HTTP status of the response; 0 when none came. */
+  status?: number;
+  /** For a request that failed, the URL requested, as MapLibre gives it. */
+  url?: string;
+  /** For a tile that failed to load, its coordinates. */
+  tile?: { z: number; x: number; y: number };
+}
+
+/**
  * Marker drag event payload
  */
 export interface MarkerDragEventPayload extends MapEventPayload {
