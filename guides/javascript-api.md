@@ -466,6 +466,42 @@ style ends it. This hover and the pointer's are apart, so the pointer
 leaving a feature leaves it lit while a row still hovers it. The page
 hears only of the pointer's.
 
+### Pointer targets
+
+MapLibre answers the pointer over what a layer draws, and so do the
+layers' events, `cursor` and `hover`: a line two pixels wide is a target
+two pixels wide, and a polygon drawn by its outline alone answers only on
+the outline. There is no need for a second layer of your own to widen
+them.
+
+* A thin line, or small circles: give the layer component `hit_width`, a
+  number of pixels. It then answers within that many pixels of what it
+  draws, on every side: `layer:feature_clicked`,
+  `layer:feature_mouseenter`, `layer:feature_mouseleave`, `cursor` and
+  `hover` all answer over that area, with the same payloads as without
+  it. The feature is the one under the pointer when there is one, and
+  otherwise the nearest within reach. The layer asks MapLibre for the
+  features in a box `hit_width` pixels each way around the pointer on
+  every move: a large width over a dense layer costs a larger query on
+  every move of the pointer.
+* A hollow polygon: put a `fill_layer` with `"fill-opacity" => 0` over the
+  same source, next to the `line_layer` that draws the outline. It draws
+  nothing and answers in the whole area: when MapLibre looks for the
+  features under the pointer it looks at no opacity, only at
+  `visibility`, the zoom range and the `filter` (`queryRenderedFeatures`).
+  Give both layers `hover`, and the zone lights up from inside it and on
+  its outline: they set the same key on the same source.
+* Touch: a tap is a click to MapLibre, which fires the map's `click` after
+  it, so a tap within `hit_width` pixels of a thin line clicks it. That is
+  the main use of `hit_width` on a phone, where a finger covers far more
+  than a line's width. Touch screens have no hover.
+
+Your own code asking MapLibre the same question,
+`map.queryRenderedFeatures([[x1, y1], [x2, y2]], { layers: ["routes"] })`,
+gets the features in that box, topmost first, but nothing tells which is
+nearest the pointer; and a point given as `{ x, y }`, neither an array nor
+a MapLibre `Point`, is taken for the options, and the whole map queried.
+
 ### Sources and layers of your own
 
 A source or layer your code adds goes with each style change made through
