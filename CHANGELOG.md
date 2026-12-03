@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-03
+
+A map with things that move loads on time. A `<.geojson_layer>` with
+`transition`, and a `<.trail>`, gave MapLibre their changes before it drew
+each frame, so the map did not load while they moved: `map:loaded` came
+late or never, the `curtain` lifted at its timeout and the opening flight
+did not start. They now write right after MapLibre draws. An application
+written for 0.6.2 needs no changes; moving layers of 1,000 points and
+more, and layers with trails, advance less often than before (see Fixed).
+
 ### Fixed
 
 - A `<.geojson_layer>` with `transition` no longer keeps the map from
@@ -2290,7 +2300,8 @@ First public release.
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0
