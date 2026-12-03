@@ -26,9 +26,10 @@ A `<.geojson_layer>` draws every vehicle as a feature of one GeoJSON
 source, on the map's canvas: a circle, or an icon from `<.image>` in a
 symbol layer, turned to its heading and chosen by its state with
 expressions. It suits hundreds or thousands of vehicles. It can take only
-the vehicles that changed from the server (`layer:update_data`), and one
-`<.trail>` keeps a trail for each of its points. Its points have no HTML
-content, and the map cannot follow one: `follow` takes the id of a marker.
+the vehicles that changed from the server (`layer:update_data`), one
+`<.trail>` keeps a trail for each of its points, and the map can keep one
+of them at its centre (`follow`, with the layer's id and the vehicle's).
+Its points have no HTML content.
 
 | | Markers | A layer |
 | --- | --- | --- |
@@ -36,7 +37,7 @@ content, and the map cannot follow one: `follow` takes the id of a marker.
 | Drawn as | HTML: any HEEx, CSS animations | circles or icons, drawn by the map |
 | Moving between reports | `transition` | `transition`, on up to about a thousand points |
 | New positions | a new `lng_lat` for each marker | new `data`, or only the changed features with `layer:update_data` |
-| Following a vehicle | `follow` on the map | no |
+| Following a vehicle | `follow={"vehicle-21"}` on the map | `follow={{"fleet", 21}}` on the map |
 | Trails | `<.trail marker="...">`, one per marker | `<.trail layer="...">`, one for the layer |
 | Clicks | `marker:clicked` | `layer:feature_clicked` |
 | Hover | CSS `:hover` on the content | `hover`: the vehicle under the pointer has the feature state `hover`, with no round trip |
@@ -226,7 +227,8 @@ end
 
 The same fleet drawn by the map, as icons in a symbol layer. The LiveView
 assigns the full state once, at mount, and after that pushes only the
-vehicles that moved:
+vehicles that moved. A click on a vehicle makes the map follow it, as in
+the marker LiveView:
 
 ```elixir
 defmodule MyAppWeb.FleetLayerLive do
@@ -236,13 +238,22 @@ defmodule MyAppWeb.FleetLayerLive do
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: MyApp.Fleet.subscribe()
-    {:ok, assign(socket, :fleet, feature_collection(MyApp.Fleet.vehicles()))}
+    {:ok, assign(socket, fleet: feature_collection(MyApp.Fleet.vehicles()), followed: nil)}
   end
 
   @impl true
   def render(assigns) do
     ~H"""
-    <.map id="fleet-map" center={[-3.70, 40.42]} zoom={11} class="h-[80vh] w-full">
+    <button :if={@followed} phx-click="stop_following">Stop following</button>
+
+    <.map
+      id="fleet-map"
+      center={[-3.70, 40.42]}
+      zoom={11}
+      class="h-[80vh] w-full"
+      follow={@followed && {"fleet", @followed}}
+      events={["map:follow_ended"]}
+    >
       <.image id="truck" map_id="fleet-map" url="/images/truck.png" pixel_ratio={2} />
       <.image id="alert" map_id="fleet-map" animation={:pulse} color="#ef4444" size={72} pixel_ratio={2} />
       <.geojson_layer
@@ -254,6 +265,8 @@ defmodule MyAppWeb.FleetLayerLive do
         transition={5_000}
         transition_heading="heading"
         transition_max_distance={2_000}
+        cursor="pointer"
+        events={["layer:feature_clicked"]}
         layout={%{
           "icon-image" => ["case", ["get", "alert"], "alert", "truck"],
           "icon-rotate" => ["get", "heading"],
@@ -283,6 +296,19 @@ defmodule MyAppWeb.FleetLayerLive do
      })}
   end
 
+  @impl true
+  def handle_event("layer:feature_clicked", %{"feature" => %{"properties" => %{"vehicle_id" => id}}}, socket) do
+    {:noreply, assign(socket, :followed, id)}
+  end
+
+  def handle_event("map:follow_ended", _params, socket) do
+    {:noreply, assign(socket, :followed, nil)}
+  end
+
+  def handle_event("stop_following", _params, socket) do
+    {:noreply, assign(socket, :followed, nil)}
+  end
+
   defp feature_collection(vehicles) do
     %{type: "FeatureCollection", features: Enum.map(vehicles, &feature/1)}
   end
@@ -298,7 +324,7 @@ end
 ```
 
 * `promote_id="vehicle_id"` gives each feature its id. The push, the
-  movement and the trails all find a vehicle by it. While one feature of
+  movement, the trails and `follow` all find a vehicle by it. While one feature of
   the data has no id of its own, the layer refuses pushes, every point
   jumps, and that feature has no trail.
 * Each feature in `update` replaces the feature of its id, or is added
@@ -315,6 +341,10 @@ end
 * `<.trail layer="fleet">` keeps a trail for each point, under the icons
   (`before_id="fleet"`). `max_points={20}` keeps each trail short, which
   costs MapLibre less on every frame of a move.
+* `follow={@followed && {"fleet", @followed}}` keeps the clicked vehicle at
+  the centre. The click gives the feature as MapLibre has it, and its
+  `vehicle_id` property is its id, as the data has it: a vehicle whose id
+  is the integer `21` is followed as `{"fleet", 21}`, not `{"fleet", "21"}`.
 
 ## How positions travel
 
@@ -438,11 +468,12 @@ trail advances with its trail, which costs a large layer much of its rate
 
 ## Following a vehicle
 
-`follow` on `<.map>`, the id of a marker, keeps that marker at the centre
-as it moves. With `transition` on the marker, the camera moves with it on
-every frame, so the map travels with the vehicle instead of jumping from
-one report to the next. The marker LiveView above follows the vehicle the
-user clicks.
+`follow` on `<.map>` keeps a vehicle at the centre as it moves: the id of
+a marker, or, for a vehicle of a layer, a tuple of the layer's id and the
+vehicle's feature id, `{"fleet", 21}`. With `transition` on the marker or
+the layer, the camera moves with the vehicle on every frame, so the map
+travels with it instead of jumping from one report to the next. Both
+LiveViews above follow the vehicle the user clicks.
 
 * The user zooming, rotating or tilting the map keeps following. Dragging
   the map, panning it with the arrow keys, a box zoom or the geolocate
@@ -451,13 +482,26 @@ user clicks.
   `map:follow_ended`, with `"reason"` `"user"` or `"command"`.
 * Once following has ended, the map follows again only when `follow`
   changes. That is why the LiveView sets `@followed` to `nil` on
-  `map:follow_ended`: the next click sets the marker's id again, and the
-  map follows it.
+  `map:follow_ended`: the next click sets it again, and the map follows
+  that vehicle.
 * The camera keeps its bearing: the map does not turn with the vehicle's
   heading.
-* Only a marker can be followed. A vehicle drawn by a layer cannot.
+* For a layer, the camera keeps the vehicle at the centre where the map
+  draws it. The layer gives MapLibre each frame of a move as new data,
+  which MapLibre draws once it has worked it out; the camera moves onto
+  each frame as it is drawn, so it does not run ahead of the vehicle. A
+  large layer advances in fewer, larger steps (see
+  [Moving between reports](#moving-between-reports)), and the camera moves
+  with each of them.
+* A vehicle that leaves the layer's data, or a layer that is removed,
+  leaves the camera where it is, and the vehicle is followed again when it
+  comes back. In a clustered layer the camera follows the vehicle's own
+  position, also while it is drawn inside a cluster. Only a
+  `<.geojson_layer>` whose features have ids of their own (`promote_id`,
+  or an `"id"`) can be followed.
 
-See "Following a marker" in `MaplibreX.Components.Map` for the rest.
+See "Following a marker" and "Following a feature of a layer" in
+`MaplibreX.Components.Map` for the rest.
 
 ## Trails
 
@@ -549,8 +593,9 @@ reaches the map as the vehicle's `alert`, with its next position.
   Each of those trails is a source of its own, and the more there are the
   fewer frames the page draws (see [Trails](#trails)).
 * **Hundreds, up to about a thousand.** A symbol layer with ids, icons from
-  `<.image>`, `transition`, and one `<.trail layer="...">` with a low
-  `max_points`, whose pace the layer then moves at (see [Trails](#trails)).
+  `<.image>`, `transition`, `follow` with the layer's id and the vehicle's,
+  and one `<.trail layer="...">` with a low `max_points`, whose pace the
+  layer then moves at (see [Trails](#trails)).
   New `data` works, but sends the whole fleet for each
   batch: 251,797 to 251,836 bytes for 1,000 points in the measure above,
   where a push of the 10 that moved was 1,390 to 1,439 bytes.
@@ -610,7 +655,7 @@ on more than 1,000 points.
 * **Batching.** The library applies each position it is given. How often
   positions go to the page is the server's choice, as in `MyApp.Fleet`
   above.
-* **Following a point of a layer, or turning the map with the heading.**
-  `follow` takes a marker, and keeps the map's bearing.
+* **Turning the map with the heading.** `follow` keeps the map's bearing,
+  for a marker and for a point of a layer.
 * **Geofence tests and routing.** `<.draw>` edits the shapes; testing
   positions against them, and routes, are the server's work.
