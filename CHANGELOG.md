@@ -58,6 +58,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `promote_id` is declared to take a property name as well as a map of
   source layer => property, as MapLibre does: a name given as a literal no
   longer warns when the template compiles.
+- `hover` on `<.geojson_layer>`, `<.circle_layer>`, `<.line_layer>`,
+  `<.fill_layer>`, `<.symbol_layer>` and `<.fill_extrusion_layer>` lights
+  the feature under the pointer with no round trip ([#171]): it has the
+  feature state `hover: true`, which paint reads with
+  `["feature-state", "hover"]`, until the pointer leaves it, and nothing is
+  pushed to the server. Where features overlap, the topmost one is lit. The
+  layer's element dispatches `maplibrex:feature_hovered`, a bubbling DOM
+  event whose `detail` gives `layer_id` and `feature_id` (`null` for none),
+  each time the feature under the pointer changes, so the page can light a
+  row of a table with it; `FeatureHoveredDetail` types it. From outside the
+  map, `hover/2` and `unhover/1` in each of those modules, and the pushes
+  `layer:hover` and `layer:unhover`, light one feature of the layer at a
+  time, apart from the pointer's hover: one ending leaves the other. Both go
+  through the layer's feature state, as a key of their own, and survive
+  nothing: the pointer leaving the map, the feature leaving the data, a
+  style change, a new source and the layer removed end them, and they are
+  not set again. Touch screens have no hover. A feature without an id
+  cannot be lit, and the layer warns once; the pointer lights the features
+  of a `<.geojson_layer generate_id>`, whose `hover/2` is refused. The
+  events `layer:feature_mouseenter` and `layer:feature_mouseleave`, and the
+  `cursor`, are unchanged, with `hover` or without it.
 
 ### Changed
 
@@ -2358,6 +2379,7 @@ First public release.
 [#161]: https://github.com/CountlinkX-Solutions/maplibrex/issues/161
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
 [#170]: https://github.com/CountlinkX-Solutions/maplibrex/issues/170
+[#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185

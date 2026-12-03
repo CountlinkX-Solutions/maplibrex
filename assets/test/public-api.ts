@@ -17,4 +17,4 @@ export const PUBLIC_MAP_MANAGER_METHODS = ['whenReady', 'whenNextRegistered', 'g
 export const TEST_MAP_MANAGER_METHODS = ['register', 'unregister', 'clear'] as const;
 
 /** The documented types the package entry exports. */
-export const PUBLIC_TYPES = ['MapReadyCallback', 'MapAttach', 'MapDetach'] as const;
+export const PUBLIC_TYPES = ['MapReadyCallback', 'MapAttach', 'MapDetach', 'FeatureHoveredDetail'] as const;

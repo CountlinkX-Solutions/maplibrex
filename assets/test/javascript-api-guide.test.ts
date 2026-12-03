@@ -22,7 +22,7 @@ import { MapManager } from '../js/maplibrex/core/map-manager';
 import { changeStyle } from '../js/maplibrex/core/style-change';
 import { GeoJSONLayerHook } from '../js/maplibrex/hooks';
 import type { FakeMap } from './mocks/maplibre-gl';
-import { mountHook, registerMap, resetEnvironment } from './helpers';
+import { mountHook, registerMap, renderLiveView, resetEnvironment } from './helpers';
 import { PUBLIC_FUNCTIONS, PUBLIC_MAP_MANAGER_METHODS, PUBLIC_TYPES, TEST_MAP_MANAGER_METHODS } from './public-api';
 
 const GUIDE = readFileSync(join(__dirname, '../../guides/javascript-api.md'), 'utf8');
@@ -64,6 +64,30 @@ function removeMap(map: FakeMap, id = 'map'): void {
   MapManager.unregister(id, map as never);
   map.remove();
 }
+
+/** The `data-config` of `<.geojson_layer id="zones" hover>` of the hover samples, its ids promoted from `code`. */
+const ZONES = {
+  id: 'zones',
+  mapId: 'map',
+  source: { type: 'geojson', generateId: false, promoteId: 'code', data: { type: 'FeatureCollection', features: [] } },
+  layer: { id: 'zones', type: 'fill', source: 'zones-source', paint: {}, layout: {} },
+  beforeId: null,
+  hover: true
+};
+
+/** A map with `<.geojson_layer id="zones" hover>` on it, which draws the zone "Z 1" at x = 1. */
+function hoveredZones(): FakeMap {
+  const map = registerMap('map');
+  mountHook(GeoJSONLayerHook, ZONES);
+  map.drawFeatures('zones', (point: { x: number }) =>
+    point.x === 1 ? [{ type: 'Feature', id: 'Z 1', properties: { code: 'Z 1' }, geometry: null }] : []
+  );
+  return map;
+}
+
+/** The mouse pointer moves to `x` on the map's canvas. */
+const pointer = (map: FakeMap, x: number) =>
+  map.emit('mousemove', { type: 'mousemove', point: { x, y: 0 }, originalEvent: { timeStamp: 1e9 + x } });
 
 const SAMPLE_TESTS: [string, (sample: string) => void][] = [
   [
@@ -151,6 +175,69 @@ const SAMPLE_TESTS: [string, (sample: string) => void][] = [
       map = registerMap('map');
       expect(map.getFeatureState(quake)).toEqual({ selected: true });
       expect(map.getFeatureState({ source: 'quakes-source', id: 2 })).toEqual({});
+    }
+  ],
+  [
+    'hover: a row lights up while the pointer is over its zone on the map',
+    (sample) => {
+      // jsdom has no CSS.escape.
+      const escape = (value: string) => value.replace(/[^\w-]/g, (char) => `\\${char}`);
+      const { highlight } = run(sample, { CSS: { escape } }, ['highlight']);
+      const map = hoveredZones();
+
+      try {
+        pointer(map, 1);
+        expect(highlight.textContent).toBe('#zone-Z\\ 1 { background: #fef3c7; }');
+        pointer(map, 0);
+        expect(highlight.textContent).toBe('');
+      } finally {
+        highlight.remove();
+      }
+    }
+  ],
+  [
+    'hover: a hook sends the zone under the pointer to the server',
+    (sample) => {
+      const { HoveredZone } = run(sample, {}, ['HoveredZone']);
+      const pushEvent = vi.fn();
+      const hook = Object.assign(Object.create(HoveredZone), { el: document.createElement('div'), pushEvent });
+      const map = hoveredZones();
+
+      hook.mounted();
+      pointer(map, 1);
+      pointer(map, 0);
+      hook.destroyed();
+      pointer(map, 1);
+
+      expect(pushEvent.mock.calls).toEqual([
+        ['zone_hovered', { id: 'Z 1' }],
+        ['zone_hovered', { id: null }]
+      ]);
+    }
+  ],
+  [
+    'hover: a hook runs hover/2 and unhover/1 as the pointer enters and leaves a row',
+    (sample) => {
+      const { HoverRow } = run(sample, {}, ['HoverRow']);
+      // What `GeoJSONLayer.hover("zones", "Z 1")` and `unhover("zones")` render.
+      const ops = (event: string, detail: Record<string, unknown>) =>
+        JSON.stringify([['dispatch', { event, to: '#zones', detail }]]);
+      renderLiveView(
+        `<div id="map" phx-hook="MapHook"></div>` +
+          `<div id="zones" phx-hook="GeoJSONLayerHook" data-config='${JSON.stringify(ZONES)}'></div>` +
+          `<div id="zone-Z1" phx-hook="HoverRow" ` +
+          `data-hover='${ops('maplibrex:layer_hover', { layer_id: 'zones', feature_id: 'Z 1' })}' ` +
+          `data-unhover='${ops('maplibrex:layer_unhover', { layer_id: 'zones' })}'></div>`,
+        { hooks: { HoverRow } }
+      );
+      const map = MapManager.get('map') as unknown as FakeMap;
+      const row = document.getElementById('zone-Z1')!;
+      const zone = { source: 'zones-source', id: 'Z 1' };
+
+      row.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(map.getFeatureState(zone)).toEqual({ hover: true });
+      row.dispatchEvent(new MouseEvent('mouseleave'));
+      expect(map.getFeatureState(zone)).toEqual({});
     }
   ],
   [

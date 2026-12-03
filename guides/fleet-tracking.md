@@ -39,6 +39,7 @@ content, and the map cannot follow one: `follow` takes the id of a marker.
 | Following a vehicle | `follow` on the map | no |
 | Trails | `<.trail marker="...">`, one per marker | `<.trail layer="...">`, one for the layer |
 | Clicks | `marker:clicked` | `layer:feature_clicked` |
+| Hover | CSS `:hover` on the content | `hover`: the vehicle under the pointer has the feature state `hover`, with no round trip |
 
 ## From the report to the page
 

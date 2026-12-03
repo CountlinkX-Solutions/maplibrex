@@ -19,7 +19,9 @@ change, listed under "Breaking" in the changelog (while MaplibreX is below
   `whenReady`, `whenNextRegistered`, `get` and `isRegistered`.
 * `useMap`, `requireMap` and `followMap`.
 * For TypeScript, the types of their callbacks: `MapReadyCallback`,
-  `MapAttach` and `MapDetach`.
+  `MapAttach` and `MapDetach`; and `FeatureHoveredDetail`, the detail of
+  the `maplibrex:feature_hovered` event a layer with `hover` dispatches
+  (see [Hover](#hover)).
 * For tests of application code only, three more methods of `MapManager`:
   `register`, `unregister` and `clear`; see
   [Methods for tests](#methods-for-tests).
@@ -348,6 +350,105 @@ does not need: it shows that cursor over the layer's features and pushes
 nothing. The layers show their cursors on the map's canvas, and when the
 pointer leaves their features the canvas gets back the cursor it had
 before, one your code set included.
+
+### Hover
+
+For a feature lit under the pointer, give the layer component `hover`
+instead of code of your own: `geojson_layer`, `circle_layer`,
+`line_layer`, `fill_layer`, `symbol_layer` and `fill_extrusion_layer`
+take it. The layer gives the feature under the pointer the feature state
+`hover: true`, which paint reads with `["feature-state", "hover"]`, and
+takes it off when the pointer leaves that feature, in the browser,
+pushing nothing to the server. Where features overlap it is the topmost
+one. The layer sets it through the same record as its feature state, so
+it leaves your keys alone, as above; a `hover` key your code sets on the
+same feature holds whichever value was set last. A hover lasts no longer
+than the pointer is there: the pointer leaving the map, the feature
+leaving the data, a style change, a new source and the layer removed end
+it, and it is not set again. Touch screens have no hover: a touch lights
+nothing, and ends a hover the mouse left. A feature needs an id to be
+lit, as for feature state; a `geojson_layer` with `generate_id` lights
+its features too.
+
+Each time the feature under the pointer changes, the layer's element
+dispatches `maplibrex:feature_hovered`, which bubbles up to the document
+and the window, with `layer_id` and `feature_id` in its `detail`:
+`feature_id` is the feature's id as MapLibre gives it, and `null` when
+the pointer is over none of the layer's features, also when a hover ends
+for any of the reasons above. A layer the page no longer has dispatches
+its last one from the document. In TypeScript, the detail is a
+`FeatureHoveredDetail`. Here the layer is
+`<.geojson_layer id="zones" ... hover>`, and the table beside the map has
+a row `<tr id={"zone-#{zone.id}"}>` for each zone, which lights up while
+the pointer is over its zone on the map:
+
+```javascript
+// One rule, outside the LiveView, for the row of the zone under the pointer.
+const highlight = document.head.appendChild(document.createElement("style"))
+
+window.addEventListener("maplibrex:feature_hovered", ({ detail }) => {
+  if (detail.layer_id !== "zones") return
+  highlight.textContent =
+    detail.feature_id === null ? "" : `#zone-${CSS.escape(String(detail.feature_id))} { background: #fef3c7; }`
+})
+```
+
+A style rule outside the LiveView stays as it is when LiveView patches
+the table; a class your code adds to a row does not, as only what
+`Phoenix.LiveView.JS` commands change survives a patch.
+
+`JS.push` cannot send the event to the server: JS commands run from
+LiveView's bindings, such as `phx-click`, and LiveView has none for an
+event of your own. A hook's `pushEvent` can. Give `LiveSocket` the hook
+with `MapHooks`, and put it on an element of the LiveView that handles the
+event:
+
+```javascript
+const HoveredZone = {
+  mounted() {
+    this.onHovered = ({ detail }) => {
+      if (detail.layer_id === "zones") this.pushEvent("zone_hovered", { id: detail.feature_id })
+    }
+    window.addEventListener("maplibrex:feature_hovered", this.onHovered)
+  },
+  destroyed() {
+    window.removeEventListener("maplibrex:feature_hovered", this.onHovered)
+  }
+}
+```
+
+Each feature the pointer crosses is then a message to the server. When
+the server needs to know only that the pointer is on the layer's
+features, the layer's own events, `layer:feature_mouseenter` and
+`layer:feature_mouseleave`, push that.
+
+From outside the map, the other way round, the component modules'
+`hover/2` and `unhover/1` give one feature of the layer the same state,
+in the browser (see "Hover" in `MaplibreX.Components.GeoJSONLayer`): a
+row can light its zone. They are `Phoenix.LiveView.JS` commands, for
+`phx-click`, `phx-focus` and `phx-blur`; LiveView has no binding for the
+pointer entering an element, so a hook runs them for that. Each row
+renders them in attributes of its own,
+`data-hover={GeoJSONLayer.hover("zones", zone.id)}` and
+`data-unhover={GeoJSONLayer.unhover("zones")}`, with
+`phx-hook="HoverRow"`:
+
+```javascript
+const HoverRow = {
+  mounted() {
+    const run = attribute => this.liveSocket.execJS(this.el, this.el.getAttribute(attribute))
+    this.el.addEventListener("mouseenter", () => run("data-hover"))
+    this.el.addEventListener("mouseleave", () => run("data-unhover"))
+  }
+}
+```
+
+The commands dispatch `maplibrex:layer_hover`, with `feature_id` in its
+`detail`, and `maplibrex:layer_unhover` to the layer's element, which
+your code can dispatch too. The layer lights one feature from outside at
+a time: a new one takes the place of the last. This hover and the
+pointer's are apart, so the pointer leaving a feature leaves it lit while
+a row still hovers it. The page hears only of the pointer's.
 
 ### Sources and layers of your own
 
