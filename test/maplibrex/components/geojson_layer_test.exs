@@ -323,6 +323,20 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
       end
     end
 
+    # JSON keys are strings: 21 and "21" would render one key twice, and the
+    # browser would keep the last.
+    test "cannot give one id twice, as an integer and as a string" do
+      message =
+        assert_raise(ArgumentError, fn ->
+          rendered(feature_state: %{21 => %{selected: true}, "21" => %{alert: true}})
+        end).message
+
+      assert message =~
+               ~s(<.geojson_layer id="fleet">: feature_state gives the feature id "21" twice)
+
+      assert message =~ ~s(%{21 => %{selected: true}, "21" => %{alert: true}})
+    end
+
     test "must be a map of feature id, a string or an integer, to a map of state" do
       for value <- [
             [],

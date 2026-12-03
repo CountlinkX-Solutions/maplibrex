@@ -404,14 +404,19 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   Feature state finds a feature by its id: its `"id"`, or the property
   `promote_id` names. MapLibre draws the state of a feature by its `"id"`
   only when that id is a number, or a string of one, such as `"21"`, which
-  is the same feature as `21`. For string ids such as `"V-21"`, give the
-  layer `promote_id`, as above: without it, the layer warns once in the
-  browser console when such an id gets state. An id that no feature has
+  is the same feature as `21`. Give each id as it is in the data: state
+  given under `"5.0"` or `" 7"` is drawn on feature 5 or 7, but the layer
+  holds it under its own text, so removing `ids: [5]` does not clear it.
+  For string ids such as `"V-21"`, give the layer `promote_id`, as above:
+  without it, the layer warns once in the browser console when such an id
+  gets state, or holds state when `promote_id` is taken off. An id that no feature has
   keeps its state, for a feature that comes with that id later. With
   `generate_id`, which numbers the features in the order of the data, an id
   does not stay with its feature: `feature_state` then raises an
   `ArgumentError`, and the browser refuses the pushes and commands with an
-  error in the console. A push it does not take, or for a layer that no
+  error in the console. Turning `generate_id` on discards the state the
+  layer held, pushed state included, and turning it off again does not
+  bring it back. A push it does not take, or for a layer that no
   `<.geojson_layer>` on the page has, is refused the same way, as
   `layer:update_data` is.
 
@@ -773,14 +778,29 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   end
 
   defp feature_state!(%{feature_state: states} = assigns) do
-    if is_map(states) and Enum.all?(states, &feature_state_entry?/1) do
-      states
-    else
+    unless is_map(states) and Enum.all?(states, &feature_state_entry?/1) do
       raise ArgumentError,
             ~s(<.geojson_layer id="#{assigns.id}">: feature_state must be a map of feature id, a string ) <>
               "or an integer, to a map of state, keyed by atoms or strings, such as " <>
               ~s(%{"V-21" => %{selected: true}}, got: #{inspect(states, limit: 5, printable_limit: 100)})
     end
+
+    # The ids become JSON keys, strings: 21 and "21" would be one key, given twice.
+    case states |> Map.keys() |> Enum.map(&to_string/1) |> duplicate() do
+      nil ->
+        states
+
+      id ->
+        raise ArgumentError,
+              ~s(<.geojson_layer id="#{assigns.id}">: feature_state gives the feature id "#{id}" twice, ) <>
+                "as an integer and as a string, which are one feature in the browser; give it once, " <>
+                "got: #{inspect(states, limit: 5, printable_limit: 100)}"
+    end
+  end
+
+  # An element `list` holds more than once, or nil.
+  defp duplicate(list) do
+    list |> Enum.frequencies() |> Enum.find_value(fn {element, count} -> count > 1 && element end)
   end
 
   defp feature_state_entry?({id, state}) when (is_binary(id) or is_integer(id)) and is_map(state),
