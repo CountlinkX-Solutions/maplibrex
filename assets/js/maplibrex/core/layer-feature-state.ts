@@ -16,6 +16,11 @@
  *   number (core/feature-state-table.ts), so a string id that is not one,
  *   given state while the ids are known not to be promoted, is reported
  *   with a warning: once, until the ids are promoted again.
+ * - `idless`: why the features get no id at all, if they do not: a vector
+ *   tile source's `promoteId` map that names no property for the layer's
+ *   source layer (`FeatureIndex.getId` reads `properties[promoteId[layer]]`).
+ *   Their state is held but never drawn: any state given is reported with
+ *   a warning, once, until they get ids again.
  *
  * `<.geojson_layer>` knows both from its own config; a layer over a source it
  * names, from that source on the map (core/source-state-keeper.ts).
@@ -30,6 +35,8 @@ export interface FeatureStateRules {
   refusal(): string | undefined;
   /** Whether the features' ids come from a property: `false` when known not to, `undefined` when not known. */
   promoted(): boolean | undefined;
+  /** Why the features get no id at all, if they do not. */
+  idless?(): string | undefined;
   /** How the warning for a string id ends: what to do about it. */
   readonly advice: string;
 }
@@ -37,6 +44,8 @@ export interface FeatureStateRules {
 export class LayerFeatureState {
   /** A string id that MapLibre cannot draw state for was reported: once until the ids are promoted again. */
   private warned = false;
+  /** Features without ids were reported: once until they get ids again. */
+  private warnedIdless = false;
 
   /**
    * @param component names the layer in the warning, e.g. `<.fill_layer id="regions">`
@@ -80,12 +89,11 @@ export class LayerFeatureState {
    * string id the layer holds state for.
    */
   checkHeld(): void {
+    const idless = this.rules.idless?.();
+    if (idless === undefined) this.warnedIdless = false;
     const promoted = this.rules.promoted();
-    if (promoted) {
-      this.warned = false;
-    } else if (promoted === false) {
-      this.checkIds(this.table.ids());
-    }
+    if (promoted) this.warned = false;
+    if (idless !== undefined || promoted === false) this.checkIds(this.table.ids());
   }
 
   /** Whether the layer takes no feature state now, said with a log line for `what`. */
@@ -105,6 +113,15 @@ export class LayerFeatureState {
 
   /** Warn, once, of an id that gets state MapLibre will not draw (core/feature-state-table.ts). */
   private checkIds(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    const idless = this.rules.idless?.();
+    if (idless !== undefined) {
+      if (!this.warnedIdless) {
+        this.warnedIdless = true;
+        console.warn(`[MaplibreX] ${this.component}: feature state for "${ids[0]}": ${idless}`);
+      }
+      return;
+    }
     if (this.warned || this.rules.promoted() !== false) return;
     const id = ids.find(needsPromoteId);
     if (id === undefined) return;

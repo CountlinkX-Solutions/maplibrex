@@ -1,9 +1,12 @@
 /**
- * The feature state the library sets on a source (#170), kept in a table
- * so that it can be given again to a source MapLibre added anew
- * (core/feature-state-table.ts). Tested against the mock's feature state,
- * which keeps it as MapLibre does: with the source object, by source layer,
- * keyed by the id as a string.
+ * The feature state the library sets on a source (#170)
+ * (core/feature-state-table.ts). Each layer owns a FeatureStateTable, the
+ * state it set; every table on one source, and source layer, of one map
+ * writes through one shared record, which keeps each owner's value of each
+ * key with the order it was set, shows the last one, and settles the map's
+ * source from that: what it gave that source object, and nothing it did
+ * not give (the mock throws, as maplibre-gl 5 does, for a key removed from
+ * a feature with no state).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -13,26 +16,32 @@ import {
   readSetPayload,
   readStates
 } from '../js/maplibrex/core/feature-state-table';
-import { FakeMap } from './mocks/maplibre-gl';
-import { resetEnvironment } from './helpers';
+import { changeStyle } from '../js/maplibrex/core/style-change';
+import type { FakeMap } from './mocks/maplibre-gl';
+import { registerMap, resetEnvironment } from './helpers';
 
 const SOURCE = 'fleet-source';
 const POINTS = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
 const V21 = { source: SOURCE, id: 'V-21' };
 const V22 = { source: SOURCE, id: 'V-22' };
+const STYLE = (sources: Record<string, unknown>) => ({ version: 8, sources, layers: [] });
 
 let map: FakeMap;
-/** The map the table writes to, while there is one. */
-let target: FakeMap | undefined;
 
-function table(sourceLayer?: string): FeatureStateTable {
-  return new FeatureStateTable({ source: SOURCE, sourceLayer }, () => target as never);
+function table(sourceLayer?: string, hooks?: { sourceAdded?: () => void }): FeatureStateTable {
+  return new FeatureStateTable('map', sourceLayer === undefined ? { source: SOURCE } : { source: SOURCE, sourceLayer }, hooks);
+}
+
+/** A style change by URL that keeps the source: until `arrives()`, the map takes no writes. */
+function styleLoading(): { arrives: () => void } {
+  changeStyle(map as never, 'https://example.com/style.json');
+  const style = { ...STYLE({ [SOURCE]: POINTS }), layers: [{ id: 'background', type: 'background' }] };
+  return { arrives: () => map.respondToStyleRequest(style as never) };
 }
 
 beforeEach(() => {
-  map = new FakeMap();
-  map.addSource(SOURCE, POINTS);
-  target = map;
+  map = registerMap('map', undefined, { loaded: false });
+  map.finishStyleLoad(STYLE({ [SOURCE]: POINTS }) as never);
 });
 
 afterEach(() => {
@@ -40,8 +49,8 @@ afterEach(() => {
   resetEnvironment();
 });
 
-describe('set', () => {
-  it('merges into the state of each feature, on the map and in the table', () => {
+describe('one owner', () => {
+  it('merges into the state of each feature, on the map and in its table', () => {
     const states = table();
 
     states.set({ 'V-21': { selected: true }, 'V-22': { alert: true } });
@@ -52,17 +61,15 @@ describe('set', () => {
     expect(states.state('V-21')).toEqual({ selected: true, alert: true });
   });
 
-  it('removes a key given null, one the library set; never a key it did not set', () => {
+  it('removes a key given null, one it set; never a key it did not set', () => {
     const states = table();
     states.set({ 'V-21': { selected: true, alert: true } });
-    // The application's own JavaScript sets a key of its own.
     map.setFeatureState(V21, { hover: true });
 
     states.set({ 'V-21': { alert: null, hover: null } });
 
     expect(map.getFeatureState(V21)).toEqual({ selected: true, hover: true });
-    expect(map.removeFeatureState).toHaveBeenCalledTimes(1);
-    expect(map.removeFeatureState).toHaveBeenCalledWith(V21, 'alert');
+    expect(map.removeFeatureState.mock.calls).toEqual([[V21, 'alert']]);
   });
 
   it('writes a value it holds again: the map may have been given another since', () => {
@@ -75,39 +82,42 @@ describe('set', () => {
     expect(map.getFeatureState(V21)).toEqual({ selected: true });
   });
 
-  it('lists the ids it holds state for', () => {
+  it('keys the state by the id as a string, as MapLibre does, and lists the ids it holds', () => {
     const states = table();
-    states.setAttribute({ 'V-21': { selected: true } });
-    states.set({ 'V-22': { alert: true }, 'V-23': { alert: true } });
+
+    states.set({ 21: { selected: true }, 'V-22': { alert: true }, 'V-23': { alert: true } });
+    states.remove([21], 'selected');
     states.remove(['V-23']);
 
-    expect(states.ids()).toEqual(['V-21', 'V-22']);
+    expect(map.getFeatureState({ source: SOURCE, id: 21 })).toEqual({});
+    expect(states.ids()).toEqual(['V-22']);
   });
 
-  it('keys the state by the id as a string, as MapLibre does: 21 and "21" are one feature', () => {
+  it('logs a write MapLibre throws for, keeps the state, and writes it again with the next change', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const states = table();
+    map.setFeatureState.mockImplementationOnce(() => {
+      throw new Error('Style is not done loading.');
+    });
 
-    states.set({ 21: { selected: true } });
-    states.remove([21], 'selected');
+    states.set({ 'V-21': { selected: true } });
+    expect(String(error.mock.calls[0][0])).toContain(`[MaplibreX] Error setting feature state on "${SOURCE}"`);
+    expect(states.state('V-21')).toEqual({ selected: true });
 
-    expect(map.getFeatureState({ source: SOURCE, id: 21 })).toEqual({});
-    expect(states.state('21')).toEqual({});
+    states.set({ 'V-22': { alert: true } });
+    expect(map.getFeatureState(V21)).toEqual({ selected: true });
   });
 });
 
 describe('the attribute', () => {
   it('sets what it gives, then only what changed in it', () => {
     const states = table();
-
     states.setAttribute({ 'V-21': { selected: true, alert: true }, 'V-22': { selected: true } });
-    expect(map.getFeatureState(V21)).toEqual({ selected: true, alert: true });
-    expect(map.getFeatureState(V22)).toEqual({ selected: true });
-
     map.setFeatureState.mockClear();
+
     states.setAttribute({ 'V-21': { selected: true, alert: false }, 'V-22': { selected: true } });
 
-    expect(map.setFeatureState).toHaveBeenCalledTimes(1);
-    expect(map.setFeatureState).toHaveBeenCalledWith(V21, { alert: false });
+    expect(map.setFeatureState.mock.calls).toEqual([[V21, { alert: false }]]);
     expect(map.removeFeatureState).not.toHaveBeenCalled();
   });
 
@@ -119,250 +129,219 @@ describe('the attribute', () => {
     states.setAttribute({ 'V-21': { zone: ['a', 'b'], selected: true } });
 
     expect(map.setFeatureState).not.toHaveBeenCalled();
-    expect(map.removeFeatureState).not.toHaveBeenCalled();
   });
 
-  it('removes the keys it no longer gives, for a feature it keeps or one it drops, and no others', () => {
+  it('removes the keys it no longer gives, and no others; null, {} and no attribute give nothing', () => {
     const states = table();
     states.setAttribute({ 'V-21': { selected: true, alert: true }, 'V-22': { selected: true } });
-    // The application's own key, and one a push set.
     map.setFeatureState(V21, { hover: true });
     states.set({ 'V-22': { alert: true } });
 
-    states.setAttribute({ 'V-21': { selected: true } });
-
+    states.setAttribute({ 'V-21': { selected: true, alert: null }, 'V-22': {} });
     expect(map.getFeatureState(V21)).toEqual({ selected: true, hover: true });
     expect(map.getFeatureState(V22)).toEqual({ alert: true });
-  });
 
-  it('takes a null value, an empty state and no attribute at all as nothing given', () => {
-    const states = table();
-    states.setAttribute({ 'V-21': { selected: true }, 'V-22': { selected: true } });
-
-    states.setAttribute({ 'V-21': { selected: null }, 'V-22': {} });
-    expect(map.getFeatureState(V21)).toEqual({});
-    expect(map.getFeatureState(V22)).toEqual({});
-
-    states.setAttribute({ 'V-21': { selected: true } });
     states.setAttribute(undefined);
-    expect(map.getFeatureState(V21)).toEqual({});
+    expect(map.getFeatureState(V21)).toEqual({ hover: true });
   });
 
-  it('and a push: the last to set a key wins, and the attribute acts only when its value changes', () => {
+  it('and a push: the last to set a key wins, the attribute acting only when its value changes', () => {
     const states = table();
     states.setAttribute({ 'V-21': { selected: true, alert: true } });
 
-    // A push changes a key the attribute set: it holds through a re-render that leaves the attribute alone.
     states.set({ 'V-21': { alert: false } });
     states.setAttribute({ 'V-21': { selected: true, alert: true } });
     expect(map.getFeatureState(V21)).toEqual({ selected: true, alert: false });
 
-    // The attribute's value changes: the attribute wins.
     states.setAttribute({ 'V-21': { selected: false, alert: true } });
     expect(map.getFeatureState(V21)).toEqual({ selected: false, alert: false });
 
-    // A push removes a key; the attribute, unchanged for it, leaves it removed.
     states.set({ 'V-21': { selected: null } });
     states.setAttribute({ 'V-21': { selected: false, alert: true } });
     expect(map.getFeatureState(V21)).toEqual({ alert: false });
 
-    // The attribute drops a key a push changed since: its value changed, so it goes.
     states.setAttribute({ 'V-21': { selected: false } });
     expect(map.getFeatureState(V21)).toEqual({});
   });
 });
 
 describe('remove', () => {
-  function filled(): FeatureStateTable {
+  it('removes one key, every key it set, of the ids given or of all; ignores what it holds nothing for', () => {
     const states = table();
-    states.setAttribute({ 'V-21': { selected: true } });
-    states.set({ 'V-21': { alert: true }, 'V-22': { selected: true, alert: true } });
-    // The application's own key on each.
+    states.set({ 'V-21': { selected: true, alert: true }, 'V-22': { selected: true, alert: true } });
     map.setFeatureState(V21, { hover: true });
-    map.setFeatureState(V22, { hover: true });
-    return states;
-  }
 
-  it('removes one key of the features given', () => {
-    const states = filled();
-
-    states.remove(['V-21', 'V-22'], 'alert');
-
+    states.remove(['V-21', 'V-99'], 'alert');
     expect(map.getFeatureState(V21)).toEqual({ selected: true, hover: true });
-    expect(map.getFeatureState(V22)).toEqual({ selected: true, hover: true });
-  });
-
-  it('removes every key the library set on the features given', () => {
-    const states = filled();
-
-    states.remove(['V-21']);
-
-    expect(map.getFeatureState(V21)).toEqual({ hover: true });
-    expect(map.getFeatureState(V22)).toEqual({ selected: true, alert: true, hover: true });
-  });
-
-  it('removes from every feature the library set state on, without ids', () => {
-    const states = filled();
 
     states.remove(undefined, 'selected');
-    expect(map.getFeatureState(V21)).toEqual({ alert: true, hover: true });
-    expect(map.getFeatureState(V22)).toEqual({ alert: true, hover: true });
+    expect(map.getFeatureState(V22)).toEqual({ alert: true });
 
+    states.remove(['V-99']);
     states.remove();
     expect(map.getFeatureState(V21)).toEqual({ hover: true });
-    expect(map.getFeatureState(V22)).toEqual({ hover: true });
-    // Never the whole feature, nor the whole source: that would take the application's keys.
+    expect(map.getFeatureState(V22)).toEqual({});
     for (const [feature, key] of map.removeFeatureState.mock.calls) {
       expect(feature).toHaveProperty('id');
       expect(key).toEqual(expect.any(String));
     }
   });
-
-  it('ignores a feature or a key the library holds nothing for', () => {
-    const states = filled();
-
-    states.remove(['V-99', 'V-21'], 'hover');
-    states.remove(['V-99']);
-
-    expect(map.removeFeatureState).not.toHaveBeenCalled();
-    expect(map.getFeatureState(V21)).toEqual({ selected: true, alert: true, hover: true });
-  });
 });
 
-describe('without a map to write to, and restore', () => {
-  it('keeps what it is given, and gives all of it to the source restore names', () => {
-    target = undefined;
-    const states = table();
-    states.setAttribute({ 'V-21': { selected: true } });
-    states.set({ 'V-21': { alert: true }, 'V-22': { alert: true } });
-    states.remove(['V-22']);
-    expect(map.setFeatureState).not.toHaveBeenCalled();
+describe('owners on one source', () => {
+  it('show the value of a key set last, and the other owner’s again when that one is taken off', () => {
+    const fill = table();
+    const line = table();
+    fill.set({ 'V-21': { selected: 'fill' } });
+    line.set({ 'V-21': { selected: 'line' } });
+    expect(map.getFeatureState(V21)).toEqual({ selected: 'line' });
 
-    states.restore(map as never);
+    line.remove(['V-21'], 'selected');
+    expect(map.getFeatureState(V21)).toEqual({ selected: 'fill' });
 
-    expect(map.getFeatureState(V21)).toEqual({ selected: true, alert: true });
-    expect(map.getFeatureState(V22)).toEqual({});
-    expect(map.setFeatureState).toHaveBeenCalledTimes(1);
+    line.set({ 'V-21': { selected: 'line' } });
+    line.release();
+    expect(map.getFeatureState(V21)).toEqual({ selected: 'fill' });
+
+    fill.remove();
+    expect(map.getFeatureState(V21)).toEqual({});
   });
 
-  it('gives a source added again the state the library holds, not what the application set', () => {
-    const states = table();
-    states.set({ 'V-21': { selected: true } });
+  it('keep their own keys: one owner leaving takes off only what nobody else holds', () => {
+    const fill = table();
+    const line = table();
+    fill.set({ 'V-21': { selected: true, alert: true } });
+    line.set({ 'V-21': { alert: true, outlined: true } });
     map.setFeatureState(V21, { hover: true });
 
+    fill.release();
+
+    expect(map.getFeatureState(V21)).toEqual({ alert: true, outlined: true, hover: true });
+  });
+
+  it('a new source gets, in one pass, the value each key shows: the last set, not the last owner to come back', () => {
+    const first = table();
+    const second = table();
+    second.set({ 'V-21': { selected: 'second' } });
+    first.set({ 'V-21': { selected: 'first' } });
+
     map.removeSource(SOURCE);
+    map.setFeatureState.mockClear();
     map.addSource(SOURCE, POINTS);
-    states.restore(map as never);
 
-    expect(map.getFeatureState(V21)).toEqual({ selected: true });
-  });
-
-  it('forgets everything with clear, leaving the map as it is', () => {
-    const states = table();
-    states.setAttribute({ 'V-21': { selected: true } });
-
-    states.clear();
-    states.restore(map as never);
-    states.setAttribute({ 'V-21': { selected: true } });
-
-    expect(map.removeFeatureState).not.toHaveBeenCalled();
-    // The attribute starts over: its value is new to it, so it sets it.
-    expect(map.setFeatureState).toHaveBeenCalledTimes(2);
-  });
-
-  it('logs a write MapLibre throws for, and keeps the state', () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const states = table();
-    map.setFeatureState.mockImplementationOnce(() => {
-      throw new Error('Style is not done loading.');
-    });
-
-    states.set({ 'V-21': { selected: true } });
-
-    expect(error).toHaveBeenCalledTimes(1);
-    expect(String(error.mock.calls[0][0])).toContain(`[MaplibreX] Error setting feature state on "${SOURCE}"`);
-    expect(states.state('V-21')).toEqual({ selected: true });
+    expect(map.getFeatureState(V21)).toEqual({ selected: 'first' });
+    expect(map.setFeatureState.mock.calls).toEqual([[V21, { selected: 'first' }]]);
   });
 });
 
-describe('changes made without a map, for a source that is still there after (#170)', () => {
-  // A source the layer does not own, such as a basemap's, can stay on the
-  // map through a style change, during which nothing is written to it.
-  it('go with flush, removals included, to the source that kept the state', () => {
+describe('while the map cannot take writes, its source staying', () => {
+  it('sends nothing for a key set and then removed: the source never had it (maplibre-gl 5 would freeze)', () => {
+    const states = table();
+    const style = styleLoading();
+
+    states.set({ 6: { selected: true } });
+    states.set({ 6: { selected: null } });
+    style.arrives();
+
+    expect(map.setFeatureState).not.toHaveBeenCalled();
+    expect(map.removeFeatureState).not.toHaveBeenCalled();
+  });
+
+  it('settles from what it holds then: changes and removals of what the source had', () => {
     const states = table();
     states.set({ 'V-21': { selected: true, alert: true }, 'V-22': { alert: true } });
     map.setFeatureState(V21, { hover: true });
-    target = undefined;
+    const style = styleLoading();
 
     states.set({ 'V-21': { alert: null }, 'V-23': { selected: true } });
     states.remove(['V-22']);
-    expect(states.hasPending()).toBe(true);
-    target = map;
     map.setFeatureState.mockClear();
-    states.flush(map as never);
+    style.arrives();
 
     expect(map.getFeatureState(V21)).toEqual({ selected: true, hover: true });
     expect(map.getFeatureState(V22)).toEqual({});
     expect(map.getFeatureState({ source: SOURCE, id: 'V-23' })).toEqual({ selected: true });
-    expect(states.hasPending()).toBe(false);
-    // What did not change is not sent again.
     expect(map.setFeatureState.mock.calls).toEqual([[{ source: SOURCE, id: 'V-23' }, { selected: true }]]);
   });
 
-  it('are dropped by restore, which gives a new source all the state held', () => {
+  it('takes off, once it can, what an owner that left meanwhile had set', () => {
+    const fill = table();
+    const line = table();
+    fill.set({ 'V-21': { selected: 'fill' }, 'V-22': { alert: true } });
+    line.set({ 'V-21': { selected: 'line' } });
+    const style = styleLoading();
+
+    line.release();
+    fill.retarget({ source: 'elsewhere' });
+    style.arrives();
+
+    expect(map.getFeatureState(V21)).toEqual({});
+    expect(map.getFeatureState(V22)).toEqual({});
+  });
+
+  it('never removes from a new source a key it gave the one before', () => {
     const states = table();
     states.set({ 'V-21': { selected: true } });
-    target = undefined;
-    states.remove(['V-21']);
+    map.setStyle(STYLE({ [SOURCE]: POINTS }) as never, { diff: false });
 
-    map.removeSource(SOURCE);
-    map.addSource(SOURCE, POINTS);
-    states.restore(map as never);
-    states.flush(map as never);
+    states.set({ 'V-21': { selected: null } });
+    map.finishStyleLoad();
 
-    expect(states.hasPending()).toBe(false);
     expect(map.removeFeatureState).not.toHaveBeenCalled();
     expect(map.getFeatureState(V21)).toEqual({});
   });
 });
 
-describe('withdraw and retarget', () => {
-  it('withdraw takes the state held off the map, key by key, and keeps it', () => {
-    const states = table();
-    states.set({ 'V-21': { selected: true } });
-    map.setFeatureState(V21, { hover: true });
-
-    states.withdraw(map as never);
-
-    expect(map.getFeatureState(V21)).toEqual({ hover: true });
-    expect(states.state('V-21')).toEqual({ selected: true });
-  });
-
-  it('retarget makes the next writes and restores go to another source or source layer', () => {
+describe('retarget', () => {
+  it('takes the state off the source it named and gives it to the one it names now', () => {
     map.addSource('tiles', { type: 'vector', url: 'tiles.json' });
     const states = table();
     states.set({ 7: { selected: true } });
+    map.setFeatureState({ source: SOURCE, id: 7 }, { hover: true });
 
     states.retarget({ source: 'tiles', sourceLayer: 'roads' });
-    states.restore(map as never);
     states.set({ 7: { alert: true } });
 
+    expect(map.getFeatureState({ source: SOURCE, id: 7 })).toEqual({ hover: true });
     expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'roads', id: 7 })).toEqual({ selected: true, alert: true });
     expect(states.target).toEqual({ source: 'tiles', sourceLayer: 'roads' });
   });
 });
 
-describe('a source layer', () => {
-  it('goes with every write, for a vector tile source', () => {
+describe('a source that takes no state for the target', () => {
+  it('a GeoJSON source and a source layer: nothing is sent, so nothing is ever removed', () => {
+    const states = table('regions');
+
+    states.set({ 'V-21': { selected: true } });
+    states.remove(['V-21'], 'selected');
+
+    expect(states.sourceRefusal()).toMatch(/^its source "fleet-source" is a GeoJSON source, which has no source layers/);
+    expect(map.setFeatureState).not.toHaveBeenCalled();
+    expect(map.removeFeatureState).not.toHaveBeenCalled();
+  });
+
+  it('a vector tile source without a source layer, and a GeoJSON source with generateId, refuse too', () => {
     map.addSource('tiles', { type: 'vector', url: 'tiles.json' });
-    const states = new FeatureStateTable({ source: 'tiles', sourceLayer: 'roads' }, () => map as never);
-    const road = { source: 'tiles', sourceLayer: 'roads', id: '7' };
+    map.addSource('numbered', { ...POINTS, generateId: true });
 
-    states.set({ 7: { selected: true, alert: true } });
-    states.remove(['7'], 'alert');
+    expect(new FeatureStateTable('map', { source: 'tiles' }).sourceRefusal()).toMatch(/needs a source layer/);
+    expect(new FeatureStateTable('map', { source: 'numbered' }).sourceRefusal()).toMatch(/has generateId/);
+    expect(table().sourceRefusal()).toBeUndefined();
+  });
+});
 
-    expect(map.getFeatureState(road)).toEqual({ selected: true });
-    expect(map.removeFeatureState).toHaveBeenCalledWith(road, 'alert');
+describe('the source', () => {
+  it('coming after the owner gets its state, and the owner hears of each new source', () => {
+    const sourceAdded = vi.fn();
+    const states = new FeatureStateTable('map', { source: 'later' }, { sourceAdded });
+    states.set({ 'V-21': { selected: true } });
+    expect(sourceAdded).not.toHaveBeenCalled();
+
+    map.addSource('later', POINTS);
+
+    expect(map.getFeatureState({ source: 'later', id: 'V-21' })).toEqual({ selected: true });
+    expect(sourceAdded).toHaveBeenCalledTimes(1);
+    expect(states.source()).toBe(map.getSource('later'));
   });
 });
 
@@ -421,10 +400,6 @@ describe('readRemoval', () => {
 });
 
 describe('needsPromoteId', () => {
-  // MapLibre gives a GeoJSON feature's "id" to its tiles as a number
-  // (`parseInt` in @maplibre/vt-pbf), and finds a feature's state by the
-  // number of its id (`getNumericId`, data/feature_position_map.ts): a
-  // string that is not a number never meets its state.
   it('is true for an id that is not a number, written as a string', () => {
     expect(needsPromoteId('V-21')).toBe(true);
     expect(needsPromoteId('')).toBe(true);
