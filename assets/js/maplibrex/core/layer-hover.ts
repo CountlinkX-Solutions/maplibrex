@@ -34,8 +34,11 @@
  * to an element inside that container, a marker or one of its elements,
  * from which the map keeps getting the pointer's moves), or after a touch.
  * The feature lit is asked again there when a camera move ends (`moveend`),
- * and, while one is lit, when the layer's source has new data
- * (`sourcedata`): the feature may have left the data, or moved.
+ * and, while one is lit and the map is not moving, when the layer's source
+ * has new data (`sourcedata`): the feature may have left the data, or
+ * moved. While the map moves the pointer's last place may be stale, as a
+ * drag fires no `mousemove` (and MapLibre's `drag` events give no place on
+ * the map), so `moveend` settles it, after the `mouseup` that ends a drag.
  *
  * Touch has no hover: a touch ends the pointer's, and the mouse events a
  * browser makes up after a tap are left alone, those it says come from a
@@ -50,9 +53,10 @@
  * the hover). Once the map can take writes again, the hover settles once
  * from the pointer's last place: at the next pointer event, or when the map
  * is next `idle`, by which time it has drawn the new style, layers put back
- * included. Data and camera events wait for that too. The page hears of any
- * other end of the pointer's hover (the attribute taken off, a new source
- * named, the layer removed) once the map can take the removal.
+ * included. Data and camera events wait for that too. The page hears of the
+ * attribute taken off, or a new source named, once the map can take the
+ * removal. A layer removed tells it at once: its element is gone, and the
+ * map may draw the feature lit until the new style is in place.
  *
  * From outside the map, `hover` and `unhover`, from the server
  * (`layer:hover` with `layer_id` and `feature_id`, `layer:unhover` with
@@ -315,7 +319,10 @@ export class LayerHover {
     this.outside.table.retarget(target);
   }
 
-  /** The layer is removed: both hovers end, the page told of the pointer's. */
+  /**
+   * The layer is removed: both hovers end, the page told of the pointer's
+   * at once, while the removal from the source may wait for a style change.
+   */
   destroy(): void {
     if (this.destroyed) return;
     this.stopFollowing();
@@ -371,9 +378,12 @@ export class LayerHover {
       }],
       ['touchstart', (event) => this.touch(map, event)],
       ['touchend', (event) => this.touch(map, event)],
-      // The feature lit may have left the data, or moved from under the pointer.
+      // The feature lit may have left the data, or moved from under the pointer. Not while the
+      // map moves: a drag fires no `mousemove`, so the pointer's last place is where it began,
+      // and `moveend` asks again once the map is still.
       ['sourcedata', (event) => {
-        if (this.pointer.feature !== undefined && event?.sourceId === this.pointer.table.target.source) this.update(map, false);
+        if (this.pointer.feature === undefined || map.isMoving()) return;
+        if (event?.sourceId === this.pointer.table.target.source) this.update(map, false);
       }],
       ['moveend', () => this.update(map, false)],
       ['idle', () => this.settle(map)]

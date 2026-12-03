@@ -748,6 +748,25 @@ describe('the camera moving under a still pointer', () => {
     ]);
   });
 
+  it('a drag-pan keeps the feature under the pointer lit: no data the source reports while the map moves asks again', () => {
+    const { map } = setUp();
+    // The map moves with the pointer: A stays under it, at x = 1 before the drag and x = 3 after.
+    let pannedBy = 0;
+    map.drawFeatures(kind.layerId, (at: { x: number }) => (at.x === 1 + pannedBy ? [A] : at.x === 1 ? [B] : []));
+    button(map, 'mousedown', 1);
+
+    map.userMove({ center: [1, 0] }, { ended: false, handler: 'dragPan' });
+    pannedBy = 2;
+    expect(map.isMoving()).toBe(true);
+    map.emit('sourcedata', { type: 'sourcedata', dataType: 'source', sourceId: 'regions', isSourceLoaded: true });
+    expect(map.getFeatureState({ source: 'regions', id: 'B' })).toEqual({});
+
+    button(map, 'mouseup', 3);
+    map.userMove({ center: [1, 0] }, { handler: 'dragPan' });
+    expect(map.getFeatureState({ source: 'regions', id: 'A' })).toEqual({ hover: true });
+    expect(details()).toEqual([{ layer_id: 'regions-layer', feature_id: 'A' }]);
+  });
+
   it('takes where a drag ends for where the pointer is, and nothing once the pointer is off the map', () => {
     const { map, draw } = setUp();
     draw([A]);
