@@ -101,11 +101,14 @@ defmodule MaplibreX.Components.SymbolLayer do
       end
 
   #{MaplibreX.Components.FeatureState.section("symbol_layer", ~S|"text-color" => ["case", ["boolean", ["feature-state", "selected"], false], "#e55e5e", "#333333"]|)}
+
+  #{MaplibreX.Components.Hover.section("symbol_layer", ~S|"text-color" => ["case", ["boolean", ["feature-state", "hover"], false], "#e55e5e", "#333333"]|)}
   """
 
   use Phoenix.Component
   use MaplibreX.Components.FeatureState
-  alias MaplibreX.Components.{Cursor, Events, FeatureState}
+  use MaplibreX.Components.Hover
+  alias MaplibreX.Components.{Cursor, Events, FeatureState, Hover}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:added layer:removed)
@@ -131,6 +134,7 @@ defmodule MaplibreX.Components.SymbolLayer do
   * `events` - #{Events.doc(@events)}
   * `cursor` - #{Cursor.doc()}
   #{FeatureState.attribute_doc()}
+  #{Hover.attribute_doc()}
 
   ## Paint Properties
 
@@ -194,6 +198,10 @@ defmodule MaplibreX.Components.SymbolLayer do
     default: nil,
     doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
 
+  attr :hover, :boolean,
+    default: false,
+    doc: "whether the feature under the pointer has the feature state `hover`, set in the browser"
+
   attr :feature_state, :map,
     default: nil,
     doc: "a map of feature id => map of state, which paint properties read with `feature-state`"
@@ -218,7 +226,12 @@ defmodule MaplibreX.Components.SymbolLayer do
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
       |> Map.new()
 
-    config = config |> Events.put(assigns, @events) |> Cursor.put(assigns, :symbol_layer)
+    config =
+      config
+      |> Events.put(assigns, @events)
+      |> Cursor.put(assigns, :symbol_layer)
+      |> Hover.put(assigns, :symbol_layer)
+
     assigns = assign(assigns, :config, Jason.encode!(config))
 
     ~H"""

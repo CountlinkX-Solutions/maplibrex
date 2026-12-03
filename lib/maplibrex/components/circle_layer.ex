@@ -78,11 +78,14 @@ defmodule MaplibreX.Components.CircleLayer do
       end
 
   #{MaplibreX.Components.FeatureState.section("circle_layer", ~S|"circle-stroke-width" => ["case", ["boolean", ["feature-state", "selected"], false], 3, 0]|)}
+
+  #{MaplibreX.Components.Hover.section("circle_layer", ~S|"circle-radius" => ["case", ["boolean", ["feature-state", "hover"], false], 8, 5]|)}
   """
 
   use Phoenix.Component
   use MaplibreX.Components.FeatureState
-  alias MaplibreX.Components.{Cursor, Events, FeatureState}
+  use MaplibreX.Components.Hover
+  alias MaplibreX.Components.{Cursor, Events, FeatureState, Hover}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:added layer:removed)
@@ -108,6 +111,7 @@ defmodule MaplibreX.Components.CircleLayer do
   * `events` - #{Events.doc(@events)}
   * `cursor` - #{Cursor.doc()}
   #{FeatureState.attribute_doc()}
+  #{Hover.attribute_doc()}
 
   ## Events
 
@@ -136,6 +140,10 @@ defmodule MaplibreX.Components.CircleLayer do
     default: nil,
     doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
 
+  attr :hover, :boolean,
+    default: false,
+    doc: "whether the feature under the pointer has the feature state `hover`, set in the browser"
+
   attr :feature_state, :map,
     default: nil,
     doc: "a map of feature id => map of state, which paint properties read with `feature-state`"
@@ -160,7 +168,12 @@ defmodule MaplibreX.Components.CircleLayer do
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
       |> Map.new()
 
-    config = config |> Events.put(assigns, @events) |> Cursor.put(assigns, :circle_layer)
+    config =
+      config
+      |> Events.put(assigns, @events)
+      |> Cursor.put(assigns, :circle_layer)
+      |> Hover.put(assigns, :circle_layer)
+
     assigns = assign(assigns, :config, Jason.encode!(config))
 
     ~H"""

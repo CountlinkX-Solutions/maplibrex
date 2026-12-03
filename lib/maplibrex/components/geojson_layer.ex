@@ -434,11 +434,18 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   their expressions. So the state can draw a feature larger, in another
   colour, or fainter, but cannot hide it, give it another icon or text, or
   change its sort key: for those, put the value in the feature's properties.
+
+  #{MaplibreX.Components.Hover.section("geojson_layer", ~S|"fill-opacity" => ["case", ["boolean", ["feature-state", "hover"], false], 0.6, 0.3]|)}
+
+  With `generate_id`, whose ids are not the application's, the pointer
+  lights the features all the same, as MapLibre's own hover example does;
+  `hover/2` is refused there, with an error in the browser console.
   """
 
   use Phoenix.Component
   use MaplibreX.Components.FeatureState
-  alias MaplibreX.Components.{Cursor, Events, FeatureState}
+  use MaplibreX.Components.Hover
+  alias MaplibreX.Components.{Cursor, Events, FeatureState, Hover}
   alias Phoenix.LiveView.JS
 
   @valid_types ~w(fill line circle symbol heatmap fill-extrusion)
@@ -489,6 +496,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     the module docs). `nil` (the default) sets none. It needs feature ids
     that stay with their features: with `generate_id`, or for anything but
     such a map, it raises an `ArgumentError`
+  #{Hover.attribute_doc()}
   * `transition` - How long a Point feature with an id takes to move to a
     new position, in milliseconds: instead of jumping, it goes from where
     it is drawn to the new position in a straight line over that time (see
@@ -569,20 +577,26 @@ defmodule MaplibreX.Components.GeoJSONLayer do
       MaplibreX.Components.GeoJSONLayer.set_feature_state("layer-id", "V-21", %{selected: true})
       MaplibreX.Components.GeoJSONLayer.remove_feature_state("layer-id", ids: ["V-21"], key: "selected")
 
+      # Light one feature from outside the map, and take it off
+      MaplibreX.Components.GeoJSONLayer.hover("layer-id", "V-21")
+      MaplibreX.Components.GeoJSONLayer.unhover("layer-id")
+
   Each one dispatches a DOM event to the layer's element, which its hook
   handles: `maplibrex:layer_set_paint_property`,
   `maplibrex:layer_set_layout_property`, `maplibrex:layer_set_filter`,
-  `maplibrex:layer_set_data`, `maplibrex:layer_set_feature_state` or
-  `maplibrex:layer_remove_feature_state`, with the payload of the server
-  command of the same name below as its `detail`. Your own JavaScript can
-  dispatch them too.
+  `maplibrex:layer_set_data`, `maplibrex:layer_set_feature_state`,
+  `maplibrex:layer_remove_feature_state`, `maplibrex:layer_hover` or
+  `maplibrex:layer_unhover`, with the payload of the server command of the
+  same name below as its `detail`. Your own JavaScript can dispatch them
+  too.
 
   From the server, push the same commands with `Phoenix.LiveView.push_event/3`:
   `layer:set_paint_property` (`layer_id`, `property`, `value`),
   `layer:set_layout_property` (the same), `layer:set_filter` (`layer_id`,
   `filter`), `layer:set_data` (`layer_id`, `data`),
-  `layer:set_feature_state` (`layer_id`, `states`) and
-  `layer:remove_feature_state` (`layer_id`, `ids`, `key`). One more is
+  `layer:set_feature_state` (`layer_id`, `states`),
+  `layer:remove_feature_state` (`layer_id`, `ids`, `key`), `layer:hover`
+  (`layer_id`, `feature_id`) and `layer:unhover` (`layer_id`). One more is
   pushed from the server only: `layer:update_data` (`layer_id`, `add`,
   `update`, `remove`), for part of the data (see "Updating part of the
   data").
@@ -636,6 +650,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     default: nil,
     doc: "a map of feature id => map of state, which paint properties read with `feature-state`"
 
+  attr :hover, :boolean,
+    default: false,
+    doc: "whether the feature under the pointer has the feature state `hover`, set in the browser"
+
   def geojson_layer(assigns) do
     # Validate layer type
     unless assigns.type in @valid_types do
@@ -684,7 +702,12 @@ defmodule MaplibreX.Components.GeoJSONLayer do
       |> maybe_put(:transitionHeading, transition_heading!(assigns))
       |> maybe_put(:transitionMaxDistance, transition_max_distance!(assigns))
 
-    config = config |> Events.put(assigns, @events) |> Cursor.put(assigns, :geojson_layer)
+    config =
+      config
+      |> Events.put(assigns, @events)
+      |> Cursor.put(assigns, :geojson_layer)
+      |> Hover.put(assigns, :geojson_layer)
+
     assigns = assign(assigns, :config, Jason.encode!(config))
 
     # `data-geojson` is an expression of `@data` alone: LiveView evaluates it,
