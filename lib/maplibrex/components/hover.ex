@@ -89,26 +89,33 @@ defmodule MaplibreX.Components.Hover do
         />
 
     Where features overlap, the topmost one MapLibre reports is the one
-    lit. A feature needs an id to be lit, as for feature state (see
-    "Feature state"): without one, the layer warns once in the browser
-    console. Touch screens have no hover: a touch lights nothing, and ends a
-    hover the mouse left. The hover ends, and is not set again, when the
-    pointer leaves the map, the feature leaves the data, the map's style
-    changes, the source is replaced, or the layer is removed. The events
-    `layer:feature_mouseenter` and `layer:feature_mouseleave`, and the
-    `cursor`, are the same with `hover` as without it.
+    lit, and an HTML marker over a feature keeps that feature lit. The hover
+    follows the pointer: it ends when the pointer leaves the map or the
+    feature leaves the data, and after a camera move the feature lit is the
+    one then under the pointer. While the map's style changes it holds, and
+    once the new style is drawn it settles on the feature under the
+    pointer. A new source, and the layer removed, end it. Touch screens have
+    no hover: a touch lights nothing, and ends a hover the mouse left. The
+    events `layer:feature_mouseenter` and `layer:feature_mouseleave`, and
+    the `cursor`, are the same with `hover` as without it.
+
+    A feature needs an id to be lit, as for feature state (see "Feature
+    state"): without one, the layer warns once in the browser console.
+    #{ids_paragraph(tag)}
 
     Each time the feature under the pointer changes, the layer's element
     dispatches `maplibrex:feature_hovered`, a DOM event that bubbles up to
     the window, with `layer_id` and `feature_id` in its `detail`, `nil` in
-    Elixir terms (`null`) when no feature is under the pointer: your
+    Elixir terms (`null`) when no feature is under the pointer. The window
+    hears every one, the last one of a layer LiveView removes included: your
     JavaScript can light a row of a table with it, or send it to the
     server from a hook (see "Hover" in the JavaScript API guide).
 
     From outside the map, `hover/2` lights one feature of the layer, and
     `unhover/1` takes it off, in the browser: a row of a table can light its
     feature. The layer lights one feature from outside at a time, apart from
-    the pointer's: one ending leaves the other.
+    the pointer's: one ending leaves the other. A change of the map's style
+    ends it.
 
         <button
           :for={zone <- @zones}
@@ -123,10 +130,35 @@ defmodule MaplibreX.Components.Hover do
     pointer enters and leaves a row. The server can push the same,
     `layer:hover` (`layer_id`, `feature_id`) and `layer:unhover`
     (`layer_id`). Both go through the layer's feature state, as a key of
-    their own (`hover`): they leave the other keys alone, and a `hover` your
-    own JavaScript sets on the same feature holds whichever value was set
-    last.
+    their own: they leave the other keys alone. The key `hover` belongs to
+    the layer, though, on a layer with `hover` or used with `hover/2`: the
+    pointer leaving a feature takes off a `hover` your own JavaScript set
+    on it. Give the state your JavaScript sets another key.
     """
+  end
+
+  # What the "Hover" section says of string ids: MapLibre reports every
+  # GeoJSON "id" that is a string and not a number as 0 under the pointer,
+  # which only a geojson_layer, owning its data, knows of.
+  defp ids_paragraph("geojson_layer") do
+    String.trim_trailing("""
+    Features with ids that are strings and not numbers, such as `"Z-1"`,
+    need `promote_id`: MapLibre reports every one of them as 0 under the
+    pointer. Without it, the layer lights none of them, and warns once; so
+    do the layer components drawn over its source.
+    """)
+  end
+
+  defp ids_paragraph(_tag) do
+    String.trim_trailing("""
+    Over a GeoJSON source, features with ids that are strings and not
+    numbers, such as `"Z-1"`, need the source's `promoteId`: MapLibre
+    reports every one of them as 0 under the pointer. Over a
+    `MaplibreX.Components.GeoJSONLayer`'s source, the layer knows its data:
+    without `promote_id` it lights none of them, and warns once. Over a
+    GeoJSON source of your own it cannot tell them apart, and lights the id
+    0 for each of them.
+    """)
   end
 
   # The attributes of the example that give the layer its features: its own
