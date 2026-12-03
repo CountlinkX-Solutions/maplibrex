@@ -110,6 +110,11 @@ export class FeatureStateTable {
     return Object.fromEntries(this.held.get(String(id)) ?? []);
   }
 
+  /** The ids of the features the library holds state for, as they were given. */
+  ids(): string[] {
+    return [...this.held.keys()];
+  }
+
   /** Merge `states` into the state of their features; a `null` value removes a key the library set. */
   set(states: FeatureStates): void {
     const changes: StateTable = new globalThis.Map();

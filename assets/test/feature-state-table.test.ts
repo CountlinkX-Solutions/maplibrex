@@ -75,6 +75,15 @@ describe('set', () => {
     expect(map.getFeatureState(V21)).toEqual({ selected: true });
   });
 
+  it('lists the ids it holds state for', () => {
+    const states = table();
+    states.setAttribute({ 'V-21': { selected: true } });
+    states.set({ 'V-22': { alert: true }, 'V-23': { alert: true } });
+    states.remove(['V-23']);
+
+    expect(states.ids()).toEqual(['V-21', 'V-22']);
+  });
+
   it('keys the state by the id as a string, as MapLibre does: 21 and "21" are one feature', () => {
     const states = table();
 
