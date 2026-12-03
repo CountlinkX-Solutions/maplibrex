@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `map:error` says where the error came from, when MapLibre does
+  ([#167]): `"sourceId"`, the source the error belongs to (its TileJSON or
+  its data could not be loaded, or one of its tiles); `"status"` and
+  `"url"`, the HTTP status (`0` when no response came) and the URL of a
+  request that failed; and `"tile"`, `%{"z" => z, "x" => x, "y" => y}`, a
+  tile that could not be loaded. Each is there only when MapLibre gives
+  it, on maplibre-gl 5 and 6, so that a LiveView can tell a style that
+  could not load from one failed tile without reading the message.
+  `"mapId"`, `"type"` and `"error"` are as before. The URL is the one
+  requested, with any access token the application put in it, as the
+  message already had it; it reaches the LiveView's event params, which
+  Phoenix logs at the debug level. "Errors" in `MaplibreX.Components.Map`
+  documents the payload.
+
 ## [0.6.1] - 2026-12-02
 
 Fixes to editing shapes in the select mode of `<.draw>`. The midpoint of an
@@ -2174,6 +2190,7 @@ First public release.
 [#156]: https://github.com/CountlinkX-Solutions/maplibrex/issues/156
 [#157]: https://github.com/CountlinkX-Solutions/maplibrex/issues/157
 [#161]: https://github.com/CountlinkX-Solutions/maplibrex/issues/161
+[#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.1...HEAD
 [0.6.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.5.0...v0.6.0

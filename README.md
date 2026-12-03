@@ -424,7 +424,7 @@ ordinary `handle_event/3` calls. The map, markers, layers and drawings push thes
 | `map:moved` | `%{"center" => [lng, lat], "zoom" => z, "bearing" => b, "pitch" => p}` |
 | `map:clicked` | `%{"lngLat" => [lng, lat], "point" => [x, y]}` |
 | `map:zoom_changed` | `%{"zoom" => z}` |
-| `map:error` | `%{"error" => message}` |
+| `map:error` | `%{"error" => message}`, with `"sourceId"`, `"status"`, `"url"` and `"tile"` when MapLibre gives them: where the error came from (see "Errors" in `MaplibreX.Components.Map`) |
 | `map:follow_ended` | `%{"mapId" => id, "markerId" => marker_id, "reason" => reason}`: the map stopped following the marker `follow` names, because the user took the map (`"user"`) or a camera command moved its centre (`"command"`) |
 | `marker:clicked` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
 | `marker:drag_start` / `marker:dragging` / `marker:drag_end` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |

@@ -397,6 +397,63 @@ defmodule MaplibreX.Components.Map do
 
   The [Tracking a fleet](fleet-tracking.md) guide has a complete LiveView
   that follows the vehicle the user clicks.
+
+  ## Errors
+
+  The map pushes `map:error` when MapLibre reports an error, with these
+  params:
+
+    * `"mapId"` - the map's id
+    * `"type"` - `"error"`
+    * `"error"` - the message of the error, `"Unknown error"` when it has
+      none
+    * `"sourceId"` - the id of the source the error belongs to: its TileJSON
+      or its data could not be loaded, or one of its tiles. An error of the
+      style itself, such as its style document or its sprite failing to
+      load, has none
+    * `"status"` - for a request that failed, the HTTP status of the
+      response, or `0` when no response came (the network failed, or the
+      browser refused the response, as it does without the CORS headers)
+    * `"url"` - for a request that failed, the URL requested
+    * `"tile"` - for a tile that could not be loaded, its coordinates, as
+      `%{"z" => z, "x" => x, "y" => y}`
+
+  `"mapId"`, `"type"` and `"error"` are always there. Each of the others is
+  there only when MapLibre gives it, never as `nil`, so a clause can match
+  on it to tell a map that could not load from one tile that failed:
+
+      def handle_event("map:error", params, socket) do
+        case params do
+          %{"tile" => _tile} ->
+            # One tile failed; the map shows the rest.
+            {:noreply, socket}
+
+          %{"sourceId" => source_id} ->
+            {:noreply, put_flash(socket, :error, "Could not load the map data " <> source_id)}
+
+          %{"status" => _status} ->
+            # A request of the style itself, its style document or its sprite
+            {:noreply, put_flash(socket, :error, "Could not load the map")}
+
+          _ ->
+            {:noreply, socket}
+        end
+      end
+
+  The URL is the one MapLibre requested, query string included: an access
+  token your application puts in its style or tile URLs, such as the key of
+  a tile provider, is in `"url"`, as it is in the message of the error.
+  Both arrive in the LiveView in the event's params, which Phoenix logs at
+  the `:debug` level unless the LiveView's `:log` option says otherwise
+  (see `Phoenix.LiveView`).
+
+  MapLibre does not report every failure. A tile the server answers with
+  404 is taken as one that does not exist: MapLibre shows that area from
+  tiles of other zoom levels where it can, and fires no error. From
+  maplibre-gl 5.11, a range of glyphs (the font of the labels) that fails
+  to load is drawn with a local font instead, with a warning in the browser
+  console and no error; before 5.11 it fails the tile that needed it, which
+  is reported as any failed tile is.
   """
 
   use Phoenix.Component
@@ -523,7 +580,10 @@ defmodule MaplibreX.Components.Map do
   * `map:clicked` - Fired when the map is clicked
   * `map:loaded` - Fired when the map finishes loading
   * `map:zoom_changed` - Fired when zoom level changes
-  * `map:error` - Fired when an error occurs
+  * `map:error` - Fired when MapLibre reports an error, such as a style,
+    a source or a tile that could not be loaded. Besides the message, its
+    params name the source, the HTTP status, the URL and the tile when
+    MapLibre gives them. See "Errors" in the module documentation
   * `map:follow_ended` - Fired when following the marker `follow` names
     ends while `follow` still names it: the user took the map
     (`"reason" => "user"`), or a camera command moved its centre
