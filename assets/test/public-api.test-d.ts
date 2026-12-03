@@ -7,6 +7,7 @@
 import type { Map } from 'maplibre-gl';
 import { describe, expectTypeOf, it } from 'vitest';
 import {
+  type FeatureHoveredDetail,
   type MapAttach,
   type MapDetach,
   type MapReadyCallback,
@@ -86,6 +87,10 @@ describe('the public JavaScript API', () => {
     expectTypeOf<MapReadyCallback>().toEqualTypeOf<(map: Map) => void>();
     expectTypeOf<MapAttach>().toEqualTypeOf<(map: Map) => (mapRemoved: boolean) => void>();
     expectTypeOf<MapDetach>().toEqualTypeOf<(mapRemoved: boolean) => void>();
+  });
+
+  it('names the detail of the maplibrex:feature_hovered event (#171)', () => {
+    expectTypeOf<FeatureHoveredDetail>().toEqualTypeOf<{ layer_id: string; feature_id: string | number | null }>();
   });
 });
 

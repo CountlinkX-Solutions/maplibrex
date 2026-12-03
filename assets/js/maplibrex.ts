@@ -64,7 +64,8 @@ import { listenForUnmountedLayerUpdates } from './maplibrex/core/layer-pushes';
 // gets a message that says what to add (#121).
 explainMissingHooks();
 // A `layer:update_data` push for a <.geojson_layer> that is not mounted is
-// refused with a message (#137), also before any geojson layer mounts.
+// refused with a message (#137), also before any geojson layer mounts; so
+// are the feature state (#170) and hover (#171) pushes for a layer that is not.
 listenForUnmountedLayerUpdates();
 
 /**
@@ -155,6 +156,8 @@ export {
 // callbacks. `maplibrex/map-manager` exports the same, without the hooks.
 export { MapManager, useMap, requireMap, followMap } from './maplibrex/core/map-manager';
 export type { MapReadyCallback, MapAttach, MapDetach } from './maplibrex/core/map-manager';
+// The detail of `maplibrex:feature_hovered`, which a layer with `hover` dispatches (#171).
+export type { FeatureHoveredDetail } from './maplibrex/core/layer-hover';
 export { EventDispatcher, createEventDispatcher } from './maplibrex/core/event-dispatcher';
 
 // Export types

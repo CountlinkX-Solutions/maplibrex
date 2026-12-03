@@ -463,6 +463,29 @@ also asks for a feature event it shows instead of the pointer. The layers
 whose features MaplibreX reports take it: `circle_layer`, `line_layer`,
 `fill_layer`, `symbol_layer`, `fill_extrusion_layer` and `geojson_layer`.
 
+The same layers light the feature under the pointer themselves with
+`hover`, which gives it the feature state `hover` while the pointer is on
+it, in the browser, with nothing pushed
+([#171](https://github.com/CountlinkX-Solutions/maplibrex/issues/171)):
+
+```heex
+<.geojson_layer
+  id="parcels"
+  map_id="map"
+  type="fill"
+  data={@parcels}
+  promote_id="parcel_id"
+  cursor="pointer"
+  hover
+  paint={%{"fill-opacity" => ["case", ["boolean", ["feature-state", "hover"], false], 0.8, 0.4]}}
+/>
+```
+
+A DOM event tells the page which feature is under the pointer, so a row of
+a table beside the map can light up with it, and `hover/2` and
+`unhover/1` light a feature from outside the map, a row say: see "Hover"
+in `MaplibreX.Components.GeoJSONLayer` and in the JavaScript API guide.
+
 Every `layer:*` event identifies its layer with `"layer_id"`. The same value is
 also sent as `"layerId"`, kept for compatibility with code written against
 `geojson_layer` in 0.1.0; prefer `"layer_id"` in new code.
