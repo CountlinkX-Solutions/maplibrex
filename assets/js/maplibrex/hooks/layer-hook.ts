@@ -33,11 +33,17 @@
  * through the same hover listeners, attached for the cursor alone when the
  * component asks for no hover event. A layer that reports no features shows
  * none. Listeners and cursor follow `updated()`.
+ *
+ * Feature state (#170). The layers whose paint can read feature state take
+ * the `feature_state` attribute and the commands `set_feature_state` and
+ * `remove_feature_state`, from the server and as DOM events, and set it on
+ * the source they name (hooks/named-source-feature-state.ts).
  */
 
 import type { HookContext, LiveViewHook } from '../types';
 import { type DesiredLayer, type LayerListener, type LayerSpec, ManagedLayer } from '../core/managed-layer';
 import { type EventPusher, push, wantsEvent } from '../core/push';
+import { NamedSourceFeatureState } from './named-source-feature-state';
 
 /** The `data-config` of a layer component; keys whose assign is nil are left out. */
 export interface LayerConfig {
@@ -70,6 +76,12 @@ export interface LayerHookDefinition {
    * event. A layer without it reports no clicks or hovers.
    */
   featurePayload?: (event: any) => Record<string, unknown>;
+  /**
+   * The component's name, such as `fill_layer`, for a layer whose paint can
+   * read feature state: it then takes feature state (#170). A layer without
+   * it takes none.
+   */
+  featureState?: string;
 }
 
 /** Click and hover payloads carry the first feature under the pointer. */
@@ -119,6 +131,8 @@ interface LayerHookContext extends HookContext {
   _maplibrex_layer?: ManagedLayer;
   /** Every click and hover listener of the layer, made once; those it asks for are on the map. */
   _maplibrex_layer_listeners?: Record<string, LayerListener>;
+  /** The feature state the layer sets on its source, for a layer that takes it (#170). */
+  _maplibrex_feature_state?: NamedSourceFeatureState;
 }
 
 export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
@@ -185,6 +199,9 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
           listeners: featureListenersFor(this, listeners),
           cursor: cursor(this, config)
         });
+        if (definition.featureState) {
+          this._maplibrex_feature_state = new NamedSourceFeatureState(this, config, definition.featureState);
+        }
       } catch (error) {
         console.error(`[MaplibreX] Error mounting ${definition.name}:`, error);
       }
@@ -199,6 +216,7 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
         if (config) layer.update(desiredLayer(config));
         layer.setListeners(featureListenersFor(this, this._maplibrex_layer_listeners ?? {}));
         layer.setCursor(cursor(this, config));
+        if (config) this._maplibrex_feature_state?.update(config);
       } catch (error) {
         console.error(`[MaplibreX] Error updating ${definition.name}:`, error);
       }
@@ -208,8 +226,11 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
       const layer = this._maplibrex_layer;
       if (!layer) return;
       this._maplibrex_layer = undefined;
+      const featureState = this._maplibrex_feature_state;
+      this._maplibrex_feature_state = undefined;
 
       try {
+        featureState?.destroy();
         layer.destroy();
       } catch (error) {
         console.error(`[MaplibreX] Error destroying ${definition.name}:`, error);

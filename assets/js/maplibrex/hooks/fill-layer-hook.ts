@@ -13,5 +13,6 @@ import { createLayerHook, firstFeature } from './layer-hook';
 export const FillLayerHook = createLayerHook({
   type: 'fill',
   name: 'fill layer',
-  featurePayload: firstFeature
+  featurePayload: firstFeature,
+  featureState: 'fill_layer'
 });

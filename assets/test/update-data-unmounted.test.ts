@@ -6,6 +6,8 @@
  */
 import { afterEach, expect, it, vi } from 'vitest';
 import '../js/maplibrex';
+import { FillLayerHook } from '../js/maplibrex/hooks';
+import { mountHook, resetEnvironment } from './helpers';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -21,7 +23,8 @@ it('refuses a push for a layer no mounted hook has, with no layer mounted yet', 
   ]);
 });
 
-// The feature state pushes (#170) are refused the same way.
+// The feature state pushes (#170) are refused the same way, for any layer
+// component that takes them.
 it('refuses a feature state push for a layer no mounted hook has, or without a layer_id', () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -32,8 +35,26 @@ it('refuses a feature state push for a layer no mounted hook has, or without a l
   window.dispatchEvent(new CustomEvent('phx:layer:remove_feature_state', { detail: {} }));
 
   expect(error.mock.calls.map((call) => call.join(' '))).toEqual([
-    '[MaplibreX] layer:set_feature_state for layer "fleet" refused: no <.geojson_layer> with that id is mounted on the page.',
-    '[MaplibreX] layer:remove_feature_state for layer "fleet" refused: no <.geojson_layer> with that id is mounted on the page.',
-    '[MaplibreX] layer:remove_feature_state refused: its payload has no layer_id, the id of the <.geojson_layer> to update.'
+    '[MaplibreX] layer:set_feature_state for layer "fleet" refused: no layer with that id that takes feature state is mounted on the page.',
+    '[MaplibreX] layer:remove_feature_state for layer "fleet" refused: no layer with that id that takes feature state is mounted on the page.',
+    '[MaplibreX] layer:remove_feature_state refused: its payload has no layer_id, the id of the layer to update.'
   ]);
+});
+
+it('takes a feature state push for a mounted layer over a source it names; not layer:update_data', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const m = mountHook(FillLayerHook, { id: 'regions', mapId: 'map', sourceId: 'regions-source', paint: {}, layout: {} });
+
+  window.dispatchEvent(
+    new CustomEvent('phx:layer:set_feature_state', { detail: { layer_id: 'regions', states: { 'ES-MD': { selected: true } } } })
+  );
+  window.dispatchEvent(new CustomEvent('phx:layer:update_data', { detail: { layer_id: 'regions', remove: [1] } }));
+  m.destroy();
+  window.dispatchEvent(new CustomEvent('phx:layer:remove_feature_state', { detail: { layer_id: 'regions' } }));
+
+  expect(error.mock.calls.map((call) => call.join(' '))).toEqual([
+    '[MaplibreX] layer:update_data for layer "regions" refused: no <.geojson_layer> with that id is mounted on the page.',
+    '[MaplibreX] layer:remove_feature_state for layer "regions" refused: no layer with that id that takes feature state is mounted on the page.'
+  ]);
+  resetEnvironment();
 });

@@ -14,5 +14,6 @@ import { createLayerHook } from './layer-hook';
 export const HeatmapLayerHook = createLayerHook({
   type: 'heatmap',
   name: 'heatmap layer',
-  without: ['layout']
+  without: ['layout'],
+  featureState: 'heatmap_layer'
 });
