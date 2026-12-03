@@ -30,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `map:loaded`, as the guide Tracking a fleet did in 0.6.2, is no longer
   needed, and stays harmless.
 
+### Documentation
+
+- The layer LiveView of the guide Tracking a fleet no longer waits for
+  `map:loaded` before it pushes the vehicles that moved ([#181]): it pushes
+  them from its mount, as before 0.6.2, and the notes that said why it
+  waited are gone. The guide's rates of moving points add those measured
+  again for 0.6.3, and say how they were measured.
+
 ## [0.6.2] - 2026-12-02
 
 Error events that say what failed. `map:error` carries the source, the HTTP
