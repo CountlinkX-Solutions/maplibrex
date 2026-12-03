@@ -244,6 +244,26 @@ code can dispatch too (see "Feature state" in
 that way, and sets it again on each new source object, so it lasts as long
 as the layer: nothing to restore.
 
+The layers over a source they name whose paint can read feature state,
+`circle_layer`, `line_layer`, `fill_layer`, `symbol_layer`,
+`fill_extrusion_layer` and `heatmap_layer`, take the same attribute and
+commands, and set the state on their `source_id`, and for a vector tile
+source on their `source_layer`, which MapLibre needs there. The source is
+not theirs: it may come after the layer, be replaced, or belong to the
+map's style, as a basemap's vector source does. The layer sets its state
+on the source whenever MapLibre holds a new source object for that id,
+and a source a style change leaves in place keeps it. A choropleth with a
+selected region is a `fill_layer` over the regions' source with
+`feature_state={@selected}`, where `@selected` is `%{}` until the user
+picks a region, and then `%{code => %{selected: true}}`, and a paint
+property such as
+`"fill-opacity" => ["case", ["boolean", ["feature-state", "selected"], false], 0.9, 0.6]`;
+for string ids such as region codes, the source names the property that
+holds them, with `promote_id` on a `vector_tile_source` (see "Feature
+state" in `MaplibreX.Components.FillLayer`). Two layers on one source
+each manage only the state they set, and the same key set by both holds
+whichever set it last.
+
 The state your code sets with `map.setFeatureState` is your application's,
 as before 0.7.0. The layer sets and removes only the keys it set, so it
 never clears a key of yours, even on a feature it sets state on; and it

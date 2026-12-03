@@ -77,10 +77,42 @@ defmodule MaplibreX.Components.FillLayer do
         # Reset highlight
         {:noreply, socket}
       end
+
+  #{MaplibreX.Components.FeatureState.section("fill_layer", ~S|"fill-opacity" => ["case", ["boolean", ["feature-state", "selected"], false], 0.8, 0.3]|)}
+
+  A choropleth whose selected region follows the LiveView: the regions
+  are coloured by their data, and the one selected in a table, say, is
+  drawn more opaque. The assign is the state itself, so selecting another
+  region sets the new one and removes the state of the one before, and
+  sends neither the regions nor their data again:
+
+      def mount(_params, _session, socket) do
+        {:ok, assign(socket, selected: %{})}
+      end
+
+      def handle_event("select_region", %{"code" => code}, socket) do
+        {:noreply, assign(socket, selected: %{code => %{selected: true}})}
+      end
+
+      <.fill_layer
+        id="regions-fill"
+        map_id="my-map"
+        source_id="regions"
+        source_layer="boundaries"
+        feature_state={@selected}
+        paint={%{
+          "fill-color" => ["interpolate", ["linear"], ["get", "population"], 0, "#f2f0f7", 5_000_000, "#54278f"],
+          "fill-opacity" => ["case", ["boolean", ["feature-state", "selected"], false], 0.9, 0.6]
+        }}
+      />
+
+  The source names its ids: `promote_id="code"` on its
+  `MaplibreX.Components.VectorTileSource`, as the region codes are strings.
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.{Cursor, Events}
+  use MaplibreX.Components.FeatureState
+  alias MaplibreX.Components.{Cursor, Events, FeatureState}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:added layer:removed)
@@ -105,6 +137,7 @@ defmodule MaplibreX.Components.FillLayer do
   * `before_id` - ID of layer to insert this layer before
   * `events` - #{Events.doc(@events)}
   * `cursor` - #{Cursor.doc()}
+  #{FeatureState.attribute_doc()}
 
   ## Events
 
@@ -133,7 +166,13 @@ defmodule MaplibreX.Components.FillLayer do
     default: nil,
     doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
 
+  attr :feature_state, :map,
+    default: nil,
+    doc: "a map of feature id => map of state, which paint properties read with `feature-state`"
+
   def fill_layer(assigns) do
+    FeatureState.check!("fill_layer", assigns.id, assigns.feature_state)
+
     # Build configuration
     config =
       %{
@@ -159,6 +198,7 @@ defmodule MaplibreX.Components.FillLayer do
       id={@id}
       phx-hook="FillLayerHook"
       data-config={@config}
+      data-feature-state={@feature_state && Jason.encode!(@feature_state)}
       style="display: none;"
     />
     """

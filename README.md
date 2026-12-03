@@ -394,9 +394,11 @@ marker at its centre as it moves, until the user drags the map. A `geojson_layer
 only the features that changed in new `data`, and takes the changed features
 alone from the server with `layer:update_data`; given `transition`, its point
 features move to their new positions over that time too, a heading property
-turning with them. A `geojson_layer` also sets the feature state its
-`feature_state` attribute and its pushes give, such as a selected or alerted
-feature, and sets it again after a map style change. A `trail` keeps, in the browser, the last positions of a
+turning with them. A `geojson_layer`, and the `circle_layer`, `line_layer`,
+`fill_layer`, `symbol_layer`, `fill_extrusion_layer` and `heatmap_layer` over
+the source they name, also set the feature state their `feature_state`
+attribute and their pushes give, such as a selected or alerted feature, and
+set it again after a map style change. A `trail` keeps, in the browser, the last positions of a
 marker, or of each point of a `geojson_layer`, and draws them as a line that
 grows behind it as it moves, bounded by a number of positions or an age and
 broken where it jumps. All of these
@@ -527,7 +529,11 @@ push_event(socket, "layer:set_feature_state", %{layer_id: "fleet", states: %{"V-
 ```
 
 The state the layer sets comes back after a map style change. See "Feature
-state" in `MaplibreX.Components.GeoJSONLayer`.
+state" in `MaplibreX.Components.GeoJSONLayer`. The layers over a source they
+name, such as a `<.fill_layer>` over a vector tile source for a choropleth
+with a selected region, take the same attribute and pushes, and set the
+state on their `source_id` and `source_layer`: see "Feature state" in
+`MaplibreX.Components.FillLayer`.
 
 ## Tracking a fleet
 

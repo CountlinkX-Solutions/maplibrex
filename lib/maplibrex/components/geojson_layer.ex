@@ -431,7 +431,8 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.{Cursor, Events}
+  use MaplibreX.Components.FeatureState
+  alias MaplibreX.Components.{Cursor, Events, FeatureState}
   alias Phoenix.LiveView.JS
 
   @valid_types ~w(fill line circle symbol heatmap fill-extrusion)
@@ -777,36 +778,8 @@ defmodule MaplibreX.Components.GeoJSONLayer do
             "or a property named by promote_id, instead of generate_id={true}"
   end
 
-  defp feature_state!(%{feature_state: states} = assigns) do
-    unless is_map(states) and Enum.all?(states, &feature_state_entry?/1) do
-      raise ArgumentError,
-            ~s(<.geojson_layer id="#{assigns.id}">: feature_state must be a map of feature id, a string ) <>
-              "or an integer, to a map of state, keyed by atoms or strings, such as " <>
-              ~s(%{"V-21" => %{selected: true}}, got: #{inspect(states, limit: 5, printable_limit: 100)})
-    end
-
-    # The ids become JSON keys, strings: 21 and "21" would be one key, given twice.
-    case states |> Map.keys() |> Enum.map(&to_string/1) |> duplicate() do
-      nil ->
-        states
-
-      id ->
-        raise ArgumentError,
-              ~s(<.geojson_layer id="#{assigns.id}">: feature_state gives the feature id "#{id}" twice, ) <>
-                "as an integer and as a string, which are one feature in the browser; give it once, " <>
-                "got: #{inspect(states, limit: 5, printable_limit: 100)}"
-    end
-  end
-
-  # An element `list` holds more than once, or nil.
-  defp duplicate(list) do
-    list |> Enum.frequencies() |> Enum.find_value(fn {element, count} -> count > 1 && element end)
-  end
-
-  defp feature_state_entry?({id, state}) when (is_binary(id) or is_integer(id)) and is_map(state),
-    do: Enum.all?(Map.keys(state), &(is_binary(&1) or is_atom(&1)))
-
-  defp feature_state_entry?(_entry), do: false
+  defp feature_state!(%{feature_state: states} = assigns),
+    do: FeatureState.check!("geojson_layer", assigns.id, states)
 
   # `transition` (#138): how long a point's move takes, in milliseconds, a
   # non-negative integer; nil for none. `attr` checks the type of a literal
@@ -938,63 +911,6 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   @spec hide(String.t()) :: JS.t()
   def hide(layer_id) do
     set_layout_property(layer_id, "visibility", "none")
-  end
-
-  @doc """
-  Sets feature state on a feature of a layer, in the browser: `state`, a
-  map of key => value, is merged into the state of the feature
-  `feature_id`, and a `nil` value removes that key (see "Feature state" in
-  the module docs).
-
-  ## Examples
-
-      <button phx-click={MaplibreX.Components.GeoJSONLayer.set_feature_state("fleet", "V-21", %{selected: true})}>
-        Select V-21
-      </button>
-  """
-  @spec set_feature_state(String.t(), String.t() | integer(), map()) :: JS.t()
-  def set_feature_state(layer_id, feature_id, state) when is_map(state) do
-    command(layer_id, "set_feature_state", %{states: %{feature_id => state}})
-  end
-
-  @doc """
-  Removes feature state the layer set, in the browser, as MapLibre's
-  `removeFeatureState` does (see "Feature state" in the module docs):
-
-  * `ids` - the ids of the features, strings or integers; without it,
-    every feature the layer set state on.
-  * `key` - one key of their state; without it, every key the layer set.
-
-  ## Examples
-
-      <button phx-click={MaplibreX.Components.GeoJSONLayer.remove_feature_state("fleet", key: "selected")}>
-        Clear the selection
-      </button>
-  """
-  @spec remove_feature_state(String.t(), keyword()) :: JS.t()
-  def remove_feature_state(layer_id, options \\ []) do
-    command(layer_id, "remove_feature_state", Enum.reduce(options, %{}, &removal_option!/2))
-  end
-
-  defp removal_option!({:ids, ids}, payload) when is_list(ids) do
-    if Enum.all?(ids, &(is_binary(&1) or is_integer(&1))),
-      do: Map.put(payload, :ids, ids),
-      else: raise_removal_option!({:ids, ids})
-  end
-
-  defp removal_option!({:key, key}, payload) when is_binary(key) and key != "",
-    do: Map.put(payload, :key, key)
-
-  defp removal_option!({:key, key}, payload)
-       when is_atom(key) and key not in [nil, true, false],
-       do: Map.put(payload, :key, Atom.to_string(key))
-
-  defp removal_option!(option, _payload), do: raise_removal_option!(option)
-
-  defp raise_removal_option!(option) do
-    raise ArgumentError,
-          "remove_feature_state/2 takes ids: a list of feature ids, strings or integers, " <>
-            ~s(and key: the name of a key of the state, such as "selected"; got: #{inspect(option)})
   end
 
   # The DOM event the layer's hook takes for `name`, dispatched to its

@@ -110,6 +110,13 @@ defmodule MaplibreX do
 
   See "JavaScript Commands" and "Feature state" in
   `MaplibreX.Components.GeoJSONLayer`.
+
+  The layers over a source they name whose paint can read feature state,
+  `<.circle_layer>`, `<.line_layer>`, `<.fill_layer>`, `<.symbol_layer>`,
+  `<.fill_extrusion_layer>` and `<.heatmap_layer>`, take the same
+  `feature_state` attribute, pushes and commands, and set the state on
+  their `source_id`, and `source_layer` for a vector tile source: see
+  "Feature state" in `MaplibreX.Components.FillLayer`.
   """
 
   @default_style "https://demotiles.maplibre.org/style.json"

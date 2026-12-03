@@ -91,10 +91,13 @@ defmodule MaplibreX.Components.HeatmapLayer do
         IO.inspect(layer_id, label: "Heatmap layer removed")
         {:noreply, socket}
       end
+
+  #{MaplibreX.Components.FeatureState.section("heatmap_layer", ~S|"heatmap-weight" => ["case", ["boolean", ["feature-state", "selected"], false], 2, 1]|)}
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.Events
+  use MaplibreX.Components.FeatureState
+  alias MaplibreX.Components.{Events, FeatureState}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(layer:added layer:removed)
@@ -117,6 +120,7 @@ defmodule MaplibreX.Components.HeatmapLayer do
   * `max_zoom` - Maximum zoom level for layer visibility
   * `before_id` - ID of layer to insert this layer before
   * `events` - #{Events.doc(@events)}
+  #{FeatureState.attribute_doc()}
 
   ## Paint Properties
 
@@ -150,7 +154,13 @@ defmodule MaplibreX.Components.HeatmapLayer do
   attr :before_id, :string, default: nil
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
+  attr :feature_state, :map,
+    default: nil,
+    doc: "a map of feature id => map of state, which paint properties read with `feature-state`"
+
   def heatmap_layer(assigns) do
+    FeatureState.check!("heatmap_layer", assigns.id, assigns.feature_state)
+
     # Build configuration
     config =
       %{
@@ -174,6 +184,7 @@ defmodule MaplibreX.Components.HeatmapLayer do
       id={@id}
       phx-hook="HeatmapLayerHook"
       data-config={@config}
+      data-feature-state={@feature_state && Jason.encode!(@feature_state)}
       style="display: none;"
     />
     """

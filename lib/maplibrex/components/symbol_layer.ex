@@ -99,10 +99,13 @@ defmodule MaplibreX.Components.SymbolLayer do
         # Hide tooltip, reset highlight
         {:noreply, socket}
       end
+
+  #{MaplibreX.Components.FeatureState.section("symbol_layer", ~S|"text-color" => ["case", ["boolean", ["feature-state", "selected"], false], "#e55e5e", "#333333"]|)}
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.{Cursor, Events}
+  use MaplibreX.Components.FeatureState
+  alias MaplibreX.Components.{Cursor, Events, FeatureState}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:added layer:removed)
@@ -127,6 +130,7 @@ defmodule MaplibreX.Components.SymbolLayer do
   * `before_id` - ID of layer to insert this layer before
   * `events` - #{Events.doc(@events)}
   * `cursor` - #{Cursor.doc()}
+  #{FeatureState.attribute_doc()}
 
   ## Paint Properties
 
@@ -190,7 +194,13 @@ defmodule MaplibreX.Components.SymbolLayer do
     default: nil,
     doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
 
+  attr :feature_state, :map,
+    default: nil,
+    doc: "a map of feature id => map of state, which paint properties read with `feature-state`"
+
   def symbol_layer(assigns) do
+    FeatureState.check!("symbol_layer", assigns.id, assigns.feature_state)
+
     # Build configuration
     config =
       %{
@@ -216,6 +226,7 @@ defmodule MaplibreX.Components.SymbolLayer do
       id={@id}
       phx-hook="SymbolLayerHook"
       data-config={@config}
+      data-feature-state={@feature_state && Jason.encode!(@feature_state)}
       style="display: none;"
     />
     """
