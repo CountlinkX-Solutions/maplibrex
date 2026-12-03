@@ -360,24 +360,35 @@ take it. The layer gives the feature under the pointer the feature state
 `hover: true`, which paint reads with `["feature-state", "hover"]`, and
 takes it off when the pointer leaves that feature, in the browser,
 pushing nothing to the server. Where features overlap it is the topmost
-one. The layer sets it through the same record as its feature state, so
-it leaves your keys alone, as above; a `hover` key your code sets on the
-same feature holds whichever value was set last. A hover lasts no longer
-than the pointer is there: the pointer leaving the map, the feature
-leaving the data, a style change, a new source and the layer removed end
-it, and it is not set again. Touch screens have no hover: a touch lights
+one, and an HTML marker over a feature keeps that feature lit. The layer
+sets it through the same record as its feature state, so it leaves your
+keys alone, as above, save the key `hover` itself: on a layer with
+`hover`, or used with `hover/2` below, that key belongs to the layer, and
+the pointer leaving a feature takes off a `hover` your code set on it.
+Give the state your code sets another key.
+
+The hover follows the pointer: it ends when the pointer leaves the map,
+or the feature leaves the data, and after a camera move the feature lit
+is the one then under the pointer. While the map's style changes it
+holds, as the map draws what it drew before, and once the new style is
+drawn it settles on the feature under the pointer. A new source, and the
+layer removed, end it. Touch screens have no hover: a touch lights
 nothing, and ends a hover the mouse left. A feature needs an id to be
 lit, as for feature state; a `geojson_layer` with `generate_id` lights
-its features too.
+its features too. MapLibre reports every GeoJSON id that is a string and
+not a number, such as `"Z-1"`, as 0 under the pointer: such ids need
+`promote_id`. A `geojson_layer` knows its data, and without `promote_id`
+it lights none of them, nor do the layers over its source; over a
+GeoJSON source of your own, give the source `promoteId`.
 
 Each time the feature under the pointer changes, the layer's element
 dispatches `maplibrex:feature_hovered`, which bubbles up to the document
 and the window, with `layer_id` and `feature_id` in its `detail`:
 `feature_id` is the feature's id as MapLibre gives it, and `null` when
 the pointer is over none of the layer's features, also when a hover ends
-for any of the reasons above. A layer the page no longer has dispatches
-its last one from the document. In TypeScript, the detail is a
-`FeatureHoveredDetail`. Here the layer is
+for any of the reasons above. Listen for it on the window, which hears
+every one, the last one of a layer LiveView removes included. In
+TypeScript, the detail is a `FeatureHoveredDetail`. Here the layer is
 `<.geojson_layer id="zones" ... hover>`, and the table beside the map has
 a row `<tr id={"zone-#{zone.id}"}>` for each zone, which lights up while
 the pointer is over its zone on the map:
@@ -446,9 +457,10 @@ const HoverRow = {
 The commands dispatch `maplibrex:layer_hover`, with `feature_id` in its
 `detail`, and `maplibrex:layer_unhover` to the layer's element, which
 your code can dispatch too. The layer lights one feature from outside at
-a time: a new one takes the place of the last. This hover and the
-pointer's are apart, so the pointer leaving a feature leaves it lit while
-a row still hovers it. The page hears only of the pointer's.
+a time: a new one takes the place of the last, and a change of the map's
+style ends it. This hover and the pointer's are apart, so the pointer
+leaving a feature leaves it lit while a row still hovers it. The page
+hears only of the pointer's.
 
 ### Sources and layers of your own
 

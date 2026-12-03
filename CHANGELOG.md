@@ -63,21 +63,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the feature under the pointer with no round trip ([#171]): it has the
   feature state `hover: true`, which paint reads with
   `["feature-state", "hover"]`, until the pointer leaves it, and nothing is
-  pushed to the server. Where features overlap, the topmost one is lit. The
-  layer's element dispatches `maplibrex:feature_hovered`, a bubbling DOM
-  event whose `detail` gives `layer_id` and `feature_id` (`null` for none),
-  each time the feature under the pointer changes, so the page can light a
-  row of a table with it; `FeatureHoveredDetail` types it. From outside the
-  map, `hover/2` and `unhover/1` in each of those modules, and the pushes
-  `layer:hover` and `layer:unhover`, light one feature of the layer at a
-  time, apart from the pointer's hover: one ending leaves the other. Both go
-  through the layer's feature state, as a key of their own, and survive
-  nothing: the pointer leaving the map, the feature leaving the data, a
-  style change, a new source and the layer removed end them, and they are
-  not set again. Touch screens have no hover. A feature without an id
-  cannot be lit, and the layer warns once; the pointer lights the features
-  of a `<.geojson_layer generate_id>`, whose `hover/2` is refused. The
-  events `layer:feature_mouseenter` and `layer:feature_mouseleave`, and the
+  pushed to the server. Where features overlap, the topmost one is lit, and
+  an HTML marker over a feature keeps it lit. The hover follows the
+  pointer: it ends when the pointer leaves the map or the feature leaves
+  the data, a camera move that ends lights the feature then under the
+  pointer, and while the map's style changes it holds, to settle on the
+  feature under the pointer once the new style is drawn. The layer's
+  element dispatches `maplibrex:feature_hovered`, a bubbling DOM event
+  whose `detail` gives `layer_id` and `feature_id` (`null` for none), each
+  time the feature under the pointer changes, so the page can light a row
+  of a table with it; the window hears every one, and
+  `FeatureHoveredDetail` types it. From outside the map, `hover/2` and
+  `unhover/1` in each of those modules, and the pushes `layer:hover` and
+  `layer:unhover`, light one feature of the layer at a time, apart from
+  the pointer's hover: one ending leaves the other; a style change ends
+  it. Both go through the layer's feature state, and leave the other keys
+  alone; the key `hover` is the layer's. A new source and the layer
+  removed end them. Touch screens have no hover. A feature without an id
+  cannot be lit, and the layer warns once; MapLibre reports a GeoJSON id
+  that is a string and not a number as 0, so such ids need `promote_id`,
+  and a `<.geojson_layer>` without it lights none of them, nor do the
+  layers over its source. The pointer lights the features of a
+  `<.geojson_layer generate_id>`, whose `hover/2` is refused. The events
+  `layer:feature_mouseenter` and `layer:feature_mouseleave`, and the
   `cursor`, are unchanged, with `hover` or without it.
 
 ### Changed
