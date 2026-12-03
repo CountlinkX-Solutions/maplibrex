@@ -13,7 +13,9 @@
  * paint reads with `["feature-state", "hover"]`; the pointer leaving it
  * takes it off. Nothing is pushed to the server. The feature is the
  * topmost of the layer's features MapLibre finds under the pointer, the
- * first `queryRenderedFeatures` gives (`featuresUnderPointer`), asked on
+ * first `queryRenderedFeatures` gives (`featuresUnderPointer`,
+ * core/layer-pointer.ts), or, with the layer's hit width (#173), the one
+ * within reach that function gives, asked on
  * every move of the pointer over the map: the layer's `mouseenter` cannot
  * tell, as MapLibre fires it once when the pointer comes onto the layer's
  * features, not again when it goes from one of them to the next
@@ -95,11 +97,12 @@
  * source's `promoteId`.
  */
 
-import type { Map, MapGeoJSONFeature, PointLike } from 'maplibre-gl';
+import type { Map, PointLike } from 'maplibre-gl';
 import type { HookContext } from '../types';
 import { dispatchedCommand, listenForCommands } from './dom-commands';
 import { FeatureStateTable, type FeatureStates, type StateTarget, otherKeys, shown } from './feature-state-table';
 import type { LayerFeatureState } from './layer-feature-state';
+import { featuresUnderPointer } from './layer-pointer';
 import { HOVER, UNHOVER, refuse, takePushes } from './layer-pushes';
 import { type MapDetach, followMap } from './map-manager';
 import { afterStyleChange, beforeStyleChanges, isStyleChanging } from './style-change';
@@ -125,21 +128,6 @@ export interface FeatureHoveredDetail {
  * right away or after a short delay.
  */
 export const AFTER_TOUCH = 1000;
-
-/**
- * The features of the layer `layerId` drawn under `point` on `map`, the
- * topmost first: what the layer's own listeners find there
- * (`queryRenderedFeatures(point, { layers })`, `Map._createDelegatedListener`),
- * and none while the layer is not on the map, which MapLibre would answer
- * with an error event. The one place the hover asks which feature is under
- * the pointer: #173 widens it for thin lines and hollow polygons, for the
- * click and the cursor too, which MapLibre's layer listeners decide now
- * (core/managed-layer.ts).
- */
-export function featuresUnderPointer(map: Map, layerId: string, point: PointLike): MapGeoJSONFeature[] {
-  if (!map.getLayer(layerId)) return [];
-  return map.queryRenderedFeatures(point, { layers: [layerId] });
-}
 
 /** The id state can be given by for `feature`, as MapLibre gives it: a number or a non-empty string; none for `NaN`. */
 function idOf(feature: { id?: unknown } | undefined): string | number | undefined {
@@ -259,6 +247,8 @@ export class LayerHover {
   private telling?: () => void;
   /** The time stamp of the last touch on the map. */
   private touched = Number.NEGATIVE_INFINITY;
+  /** How many pixels around what the layer draws reach the pointer (#173); none: exactly. */
+  private hitWidth?: number;
   /** A feature without an id was reported: once for the layer. */
   private warnedIdless = false;
   private destroyed = false;
@@ -296,6 +286,11 @@ export class LayerHover {
     });
     this.stopTaking = takePushes(hook.el, layerId, { hover: true });
     this.stopFollowing = followMap(mapId, (map) => this.follow(map));
+  }
+
+  /** The layer's hit width (#173): the pointer lights a feature within that many pixels of it; with none, under it. */
+  setHitWidth(hitWidth: number | undefined): void {
+    this.hitWidth = hitWidth;
   }
 
   /** The `hover` attribute: whether the pointer lights the feature under it. */
@@ -450,7 +445,7 @@ export class LayerHover {
     const unreadable = this.pointer.table.unreadableId();
     // Once said, a source whose ids MapLibre reports as 0 is not asked again.
     const asked = point !== undefined && !(unreadable !== undefined && this.warnedIdless);
-    const feature = asked ? featuresUnderPointer(map, this.layerId, point)[0] : undefined;
+    const feature = asked ? featuresUnderPointer(map, this.layerId, point, this.hitWidth)[0] : undefined;
     const id = unreadable === undefined ? idOf(feature) : undefined;
     if (feature && id === undefined) this.warnIdless(unreadable);
     this.lightPointer(id);

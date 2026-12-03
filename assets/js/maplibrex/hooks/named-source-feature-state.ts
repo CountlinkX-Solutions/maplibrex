@@ -47,6 +47,7 @@ import { type ElementData, readData } from '../core/element-data';
 import { FeatureStateTable, type StateTarget } from '../core/feature-state-table';
 import { LayerFeatureState } from '../core/layer-feature-state';
 import { LayerHover } from '../core/layer-hover';
+import { hitWidthOf } from '../core/layer-pointer';
 import { REMOVE_FEATURE_STATE, SET_FEATURE_STATE, takePushes } from '../core/layer-pushes';
 
 /** What the layer's `data-config` says of its source. */
@@ -57,6 +58,8 @@ export interface NamedSourceConfig {
   sourceLayer?: string;
   /** Whether the feature under the pointer has the feature state `hover` (#171). */
   hover?: boolean;
+  /** How many pixels around what the layer draws reach the pointer (#173). */
+  hitWidth?: number;
 }
 
 /** The attribute the components render their `feature_state` in. */
@@ -137,6 +140,7 @@ export class NamedSourceFeatureState {
           'of its source names (promote_id on the component that adds it).',
         checks: this.state
       });
+      this.hover.setHitWidth(hitWidthOf(config.hitWidth));
       this.hover.setEnabled(config.hover === true);
     }
   }
@@ -152,6 +156,7 @@ export class NamedSourceFeatureState {
       this.table.retarget(targetOf(config));
       this.sourceAdded();
     }
+    this.hover?.setHitWidth(hitWidthOf(config.hitWidth));
     this.hover?.setEnabled(config.hover === true);
     const attributeData = readData(this.hook.el, FEATURE_STATE_ATTRIBUTE, undefined, this.attributeData);
     if (attributeData === this.attributeData) return;

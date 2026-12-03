@@ -1402,17 +1402,47 @@ export class FakeMap extends Emitter {
    *
    * A feature of a GeoJSON source has the id MapLibre reports there
    * (`reportedId`): a test draws the feature as its data has it.
+   *
+   * The geometry reaches `drawFeatures` as MapLibre reads it (`queryGeometry`):
+   * `{ x, y }` for a point, `[x, y]`; a box `{ box: true, minX, minY, maxX,
+   * maxY }` for two points, `[[x1, y1], [x2, y2]]`; and the whole canvas
+   * for anything else, which MapLibre takes for the options (6.5.0
+   * `src/ui/map.ts` 2557: a first argument that is neither a `Point` nor an
+   * array). A layer MapLibre builds no bucket for answers nothing: one with
+   * `visibility: "none"`, or outside its zoom range (`StyleLayer.isHidden`,
+   * `src/source/worker_tile.ts` 109); its opacity, or its colour's, is not
+   * looked at.
    */
-  queryRenderedFeatures = vi.fn((point?: unknown, options: { layers?: string[] } = {}): any[] => {
+  queryRenderedFeatures = vi.fn((geometry?: unknown, given?: { layers?: string[] }): any[] => {
+    const options = given ?? (Array.isArray(geometry) ? {} : ((geometry as { layers?: string[] } | undefined) ?? {}));
     const layers = options.layers ?? [...this.layerOrder];
     const missing = layers.find((id) => !this.layers.has(id));
     if (missing !== undefined) {
       this.fireError(`The layer '${missing}' does not exist in the map's style and cannot be queried for features.`);
       return [];
     }
-    const fromTop = [...this.layerOrder].reverse().filter((id) => layers.includes(id));
-    return fromTop.flatMap((id) => (this.featuresDrawn.get(id)?.(point) ?? []).map((feature) => this.reportedId(id, feature)));
+    const at = this.queryGeometry(geometry);
+    const fromTop = [...this.layerOrder].reverse().filter((id) => layers.includes(id) && !this.hidden(id));
+    return fromTop.flatMap((id) => (this.featuresDrawn.get(id)?.(at) ?? []).map((feature) => this.reportedId(id, feature)));
   });
+
+  /** The geometry of a query as `drawFeatures` gets it; see `queryRenderedFeatures`. */
+  private queryGeometry(geometry: unknown): any {
+    if (Array.isArray(geometry) && typeof geometry[0] === 'number') return { x: geometry[0], y: geometry[1] };
+    if (Array.isArray(geometry) && Array.isArray(geometry[0]) && Array.isArray(geometry[1])) {
+      const [[x1, y1], [x2, y2]] = geometry as [number, number][];
+      return { box: true, minX: Math.min(x1, x2), minY: Math.min(y1, y2), maxX: Math.max(x1, x2), maxY: Math.max(y1, y2) };
+    }
+    return { box: true, minX: 0, minY: 0, maxX: CANVAS_SIZE.width, maxY: CANVAS_SIZE.height };
+  }
+
+  /** Whether MapLibre builds no bucket for layer `id` at the map's zoom: not shown, or out of its zoom range. */
+  private hidden(id: string): boolean {
+    const layer = this.layers.get(id);
+    if (layer?.layout?.visibility === 'none') return true;
+    if (typeof layer?.minzoom === 'number' && this.zoom < layer.minzoom) return true;
+    return typeof layer?.maxzoom === 'number' && this.zoom >= layer.maxzoom;
+  }
 
   /**
    * `feature`, of layer `layerId`, with the id a query of maplibre-gl 5 and

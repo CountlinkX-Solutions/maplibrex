@@ -45,10 +45,18 @@
  * Its listeners are the map's own, apart from the three above, which it
  * leaves as they are: the events, and the cursor, are the same with it or
  * without it.
+ *
+ * Hit width (#173). With `hitWidth`, a number of pixels, the layer answers
+ * the pointer within that many pixels of what it draws: its click, hover
+ * and leave events and its cursor come from a `PointerTarget`
+ * (core/layer-pointer.ts), and the ManagedLayer keeps no listener of
+ * MapLibre's; the hover asks the same function. Without it, nothing
+ * changes. The width follows `updated()`.
  */
 
 import type { HookContext, LiveViewHook } from '../types';
 import { type DesiredLayer, type LayerListener, type LayerSpec, ManagedLayer } from '../core/managed-layer';
+import { LayerPointer, type PointerWants, hitWidthOf } from '../core/layer-pointer';
 import { type EventPusher, push, wantsEvent } from '../core/push';
 import { NamedSourceFeatureState } from './named-source-feature-state';
 
@@ -68,6 +76,8 @@ export interface LayerConfig {
   cursor?: string;
   /** Whether the feature under the pointer has the feature state `hover` (#171); only `true` when set. */
   hover?: boolean;
+  /** How many pixels around what the layer draws answer the pointer (#173); only when set. */
+  hitWidth?: number;
 }
 
 /** A layer spec key that some layer components do not have. */
@@ -142,6 +152,8 @@ interface LayerHookContext extends HookContext {
   _maplibrex_layer_listeners?: Record<string, LayerListener>;
   /** The feature state the layer sets on its source, for a layer that takes it (#170). */
   _maplibrex_feature_state?: NamedSourceFeatureState;
+  /** Where the layer's pointer events come from: MapLibre's layer listeners, or its hit width (#173). */
+  _maplibrex_pointer?: LayerPointer;
 }
 
 export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
@@ -191,6 +203,12 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
     return definition.featurePayload ? cursorFor(hook, config?.cursor) : undefined;
   }
 
+  /** The listeners and cursor the component wants, and its hit width, if the layer reports features. */
+  function pointer(hook: LayerHookContext, config: LayerConfig | undefined): [number | undefined, PointerWants] {
+    const wants = { listeners: featureListenersFor(hook, hook._maplibrex_layer_listeners ?? {}), cursor: cursor(hook, config) };
+    return [definition.featurePayload ? hitWidthOf(config?.hitWidth) : undefined, wants];
+  }
+
   return {
     mounted(this: LayerHookContext) {
       try {
@@ -200,14 +218,18 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
           return;
         }
 
-        const listeners = featureListeners(this, config.id) ?? {};
-        this._maplibrex_layer_listeners = listeners;
-        this._maplibrex_layer = new ManagedLayer(config.mapId, config.id, desiredLayer(config), {
+        this._maplibrex_layer_listeners = featureListeners(this, config.id) ?? {};
+        const [hitWidth, wants] = pointer(this, config);
+        const kept = LayerPointer.layerOptions(hitWidth, wants);
+        const layer = new ManagedLayer(config.mapId, config.id, desiredLayer(config), {
           label: `${definition.name} "${config.id}"`,
           onFirstAdd: () => push(this, 'layer:added', { layer_id: config.id, layerId: config.id }),
-          listeners: featureListenersFor(this, listeners),
-          cursor: cursor(this, config)
+          listeners: kept.listeners,
+          cursor: kept.cursor
         });
+        this._maplibrex_layer = layer;
+        this._maplibrex_pointer = new LayerPointer(config.mapId, config.id);
+        this._maplibrex_pointer.set(layer, hitWidth, wants);
         if (definition.featureState) {
           this._maplibrex_feature_state = new NamedSourceFeatureState(
             this,
@@ -228,8 +250,7 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
       try {
         const config = readConfig(this.el);
         if (config) layer.update(desiredLayer(config));
-        layer.setListeners(featureListenersFor(this, this._maplibrex_layer_listeners ?? {}));
-        layer.setCursor(cursor(this, config));
+        this._maplibrex_pointer?.set(layer, ...pointer(this, config));
         if (config) this._maplibrex_feature_state?.update(config);
       } catch (error) {
         console.error(`[MaplibreX] Error updating ${definition.name}:`, error);
@@ -244,6 +265,7 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
       this._maplibrex_feature_state = undefined;
 
       try {
+        this._maplibrex_pointer?.destroy();
         featureState?.destroy();
         layer.destroy();
       } catch (error) {
