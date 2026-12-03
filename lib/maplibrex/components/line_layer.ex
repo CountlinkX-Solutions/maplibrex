@@ -91,12 +91,16 @@ defmodule MaplibreX.Components.LineLayer do
   #{MaplibreX.Components.FeatureState.section("line_layer", ~S|"line-width" => ["case", ["boolean", ["feature-state", "selected"], false], 4, 1]|)}
 
   #{MaplibreX.Components.Hover.section("line_layer", ~S|"line-width" => ["case", ["boolean", ["feature-state", "hover"], false], 4, 1]|)}
+
+  #{MaplibreX.Components.HitWidth.section("line_layer")}
+
+  #{MaplibreX.Components.HitWidth.hollow_polygons()}
   """
 
   use Phoenix.Component
   use MaplibreX.Components.FeatureState
   use MaplibreX.Components.Hover
-  alias MaplibreX.Components.{Cursor, Events, FeatureState, Hover}
+  alias MaplibreX.Components.{Cursor, Events, FeatureState, HitWidth, Hover}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:added layer:removed)
@@ -123,6 +127,7 @@ defmodule MaplibreX.Components.LineLayer do
   * `cursor` - #{Cursor.doc()}
   #{FeatureState.attribute_doc()}
   #{Hover.attribute_doc()}
+  #{HitWidth.attribute_doc()}
 
   ## Events
 
@@ -150,6 +155,11 @@ defmodule MaplibreX.Components.LineLayer do
   attr :cursor, :string,
     default: nil,
     doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
+
+  attr :hit_width, :any,
+    default: nil,
+    doc:
+      "a number of pixels: the layer answers the pointer within that many pixels of what it draws"
 
   attr :hover, :boolean,
     default: false,
@@ -184,6 +194,7 @@ defmodule MaplibreX.Components.LineLayer do
       |> Events.put(assigns, @events)
       |> Cursor.put(assigns, :line_layer)
       |> Hover.put(assigns, :line_layer)
+      |> HitWidth.put(assigns, :line_layer)
 
     assigns = assign(assigns, :config, Jason.encode!(config))
 

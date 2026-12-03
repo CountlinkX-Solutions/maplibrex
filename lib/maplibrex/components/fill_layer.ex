@@ -82,6 +82,10 @@ defmodule MaplibreX.Components.FillLayer do
 
   #{MaplibreX.Components.Hover.section("fill_layer", ~S|"fill-opacity" => ["case", ["boolean", ["feature-state", "hover"], false], 0.8, 0.4]|)}
 
+  #{MaplibreX.Components.HitWidth.section("fill_layer")}
+
+  #{MaplibreX.Components.HitWidth.hollow_polygons()}
+
   A choropleth whose selected region follows the LiveView: the regions
   are coloured by their data, and the one selected in a table, say, is
   drawn more opaque. The assign is the state itself, so selecting another
@@ -115,7 +119,7 @@ defmodule MaplibreX.Components.FillLayer do
   use Phoenix.Component
   use MaplibreX.Components.FeatureState
   use MaplibreX.Components.Hover
-  alias MaplibreX.Components.{Cursor, Events, FeatureState, Hover}
+  alias MaplibreX.Components.{Cursor, Events, FeatureState, HitWidth, Hover}
 
   # The events this component can push; `events` takes these names (#45).
   @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:added layer:removed)
@@ -142,6 +146,7 @@ defmodule MaplibreX.Components.FillLayer do
   * `cursor` - #{Cursor.doc()}
   #{FeatureState.attribute_doc()}
   #{Hover.attribute_doc()}
+  #{HitWidth.attribute_doc()}
 
   ## Events
 
@@ -169,6 +174,11 @@ defmodule MaplibreX.Components.FillLayer do
   attr :cursor, :string,
     default: nil,
     doc: "a CSS cursor to show over the features, such as `\"pointer\"`"
+
+  attr :hit_width, :any,
+    default: nil,
+    doc:
+      "a number of pixels: the layer answers the pointer within that many pixels of what it draws"
 
   attr :hover, :boolean,
     default: false,
@@ -203,6 +213,7 @@ defmodule MaplibreX.Components.FillLayer do
       |> Events.put(assigns, @events)
       |> Cursor.put(assigns, :fill_layer)
       |> Hover.put(assigns, :fill_layer)
+      |> HitWidth.put(assigns, :fill_layer)
 
     assigns = assign(assigns, :config, Jason.encode!(config))
 

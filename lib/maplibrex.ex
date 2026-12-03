@@ -123,6 +123,12 @@ defmodule MaplibreX do
   "Feature state" in `MaplibreX.Components.FillLayer`. All of them but
   `<.heatmap_layer>`, which reports no features, take `hover` and its
   commands too: see "Hover" in `MaplibreX.Components.FillLayer`.
+
+  Those layers and `<.geojson_layer>` take `hit_width` too: they answer
+  the pointer within that many pixels of what they draw, for a thin line
+  that can be clicked, or tapped, without aiming at it. See "Pointer
+  target" in `MaplibreX.Components.LineLayer`, and "Hollow polygons" there
+  for a polygon that answers in its whole area.
   """
 
   @default_style "https://demotiles.maplibre.org/style.json"

@@ -440,12 +440,14 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   With `generate_id`, whose ids are not the application's, the pointer
   lights the features all the same, as MapLibre's own hover example does;
   `hover/2` is refused there, with an error in the browser console.
+
+  #{MaplibreX.Components.HitWidth.section("geojson_layer")}
   """
 
   use Phoenix.Component
   use MaplibreX.Components.FeatureState
   use MaplibreX.Components.Hover
-  alias MaplibreX.Components.{Cursor, Events, FeatureState, Hover}
+  alias MaplibreX.Components.{Cursor, Events, FeatureState, HitWidth, Hover}
   alias Phoenix.LiveView.JS
 
   @valid_types ~w(fill line circle symbol heatmap fill-extrusion)
@@ -497,6 +499,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     that stay with their features: with `generate_id`, or for anything but
     such a map, it raises an `ArgumentError`
   #{Hover.attribute_doc()}
+  #{HitWidth.attribute_doc()}
   * `transition` - How long a Point feature with an id takes to move to a
     new position, in milliseconds: instead of jumping, it goes from where
     it is drawn to the new position in a straight line over that time (see
@@ -650,6 +653,11 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     default: nil,
     doc: "a map of feature id => map of state, which paint properties read with `feature-state`"
 
+  attr :hit_width, :any,
+    default: nil,
+    doc:
+      "a number of pixels: the layer answers the pointer within that many pixels of what it draws"
+
   attr :hover, :boolean,
     default: false,
     doc: "whether the feature under the pointer has the feature state `hover`, set in the browser"
@@ -707,6 +715,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
       |> Events.put(assigns, @events)
       |> Cursor.put(assigns, :geojson_layer)
       |> Hover.put(assigns, :geojson_layer)
+      |> HitWidth.put(assigns, :geojson_layer)
 
     assigns = assign(assigns, :config, Jason.encode!(config))
 
