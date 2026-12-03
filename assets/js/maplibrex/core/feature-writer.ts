@@ -69,6 +69,17 @@
  * what waits goes as one write when the pacing lets it go. Without one, as
  * for a layer without `transition`, a write waits only for the source to be
  * done.
+ *
+ * What MapLibre shows (#172). A write reaches the screen once MapLibre's
+ * worker is done with it and the source's tiles have loaded again: until
+ * then the map shows what the source held before. While something listens
+ * (`onShown`), this class keeps, for the writes MapLibre may not show yet,
+ * how the source held the features they changed before them, and
+ * `shownGeometry` gives the geometry MapLibre shows; `shownIf` hears that
+ * the source settled, its writes then shown, and tells the listeners which
+ * features MapLibre may show somewhere else. A source put on the map anew
+ * shows the features where they were last shown until it settles, and
+ * shows none before its first data.
  */
 
 import type { SourceSpec } from './managed-source';
@@ -103,6 +114,9 @@ export type MoveListener = (moves: readonly FeatureMove[]) => void;
 /** Called with the ids of the features that may be drawn somewhere else; `undefined`: any of them may be (the ids changed meaning). */
 export type DrawnListener = (ids: readonly FeatureId[] | undefined) => void;
 
+/** Called with the ids of the features MapLibre may show somewhere else now; `undefined`: any of them (#172). */
+export type ShownListener = (ids: readonly FeatureId[] | undefined) => void;
+
 /** A listener, and the properties whose change it hears of as a move. */
 interface Listening {
   listener: MoveListener;
@@ -120,6 +134,17 @@ interface Held {
   own: boolean;
   /** Differences went to it since its data was last given whole. */
   diffed: boolean;
+}
+
+/**
+ * The writes MapLibre may not show yet (#172), and how it shows the
+ * features meanwhile: as the source held them before those writes.
+ */
+interface Unshown {
+  /** The geometry of each feature written by id, as the source held it before. */
+  ids: Map<FeatureId, Geometry | null | undefined>;
+  /** Every feature as the source held it before a write of all of them; those of `ids` excepted. */
+  base?: ReadonlyMap<FeatureId, Feature>;
 }
 
 const promoteIdOf = (spec: SourceSpec) => (typeof spec.promoteId === 'string' ? spec.promoteId : undefined);
@@ -147,6 +172,9 @@ export class FeatureWriter {
   private telling = false;
   /** The pacing of the writes by the map's renders, while the layer moves its points (#181). */
   private paced?: PacedWrites;
+  private readonly shownListeners = new Set<ShownListener>();
+  /** While something listens for what MapLibre shows, the writes it may not show yet (#172). */
+  private unshown?: Unshown;
 
   /**
    * @param ownSource the source object to write to apart from ManagedSource's
@@ -157,6 +185,8 @@ export class FeatureWriter {
   /** ManagedSource put `source` on the map with `spec`: it holds all of that data. */
   added(source: unknown, spec: SourceSpec): void {
     this.take(spec);
+    // The new source shows nothing until it settles: the features stay where they were last shown.
+    this.unshownAll(this.heldBefore(spec));
     const features = indexOf(spec);
     this.held =
       features && typeof source === 'object' && source !== null
@@ -172,6 +202,7 @@ export class FeatureWriter {
   write(source: any, spec: SourceSpec): void {
     this.take(spec);
     if (source !== this.ownSource() || !indexOf(spec)) {
+      this.unshownAll(this.heldBefore(spec));
       this.held = undefined;
       this.dataWaits = false;
       this.send(() => source.setData(spec.data));
@@ -240,6 +271,55 @@ export class FeatureWriter {
     };
   }
 
+  /**
+   * Call `listener` each time MapLibre may show features somewhere else, a
+   * write that changed them drawn (see `shownIf`), until the returned
+   * function is called (#172). While none listens, nothing keeps track of
+   * what MapLibre shows; from the first, the source is taken to show what
+   * it holds.
+   */
+  onShown(listener: ShownListener): () => void {
+    const own: ShownListener = (ids) => listener(ids);
+    if (this.shownListeners.size === 0) this.unshown = undefined;
+    this.shownListeners.add(own);
+    return () => {
+      if (this.shownListeners.delete(own) && this.shownListeners.size === 0) this.unshown = undefined;
+    };
+  }
+
+  /**
+   * The source is settled, if `settled()` says so: its worker done with
+   * what it was given and its tiles loaded, so that MapLibre draws, from its
+   * next render, what this class last gave it (#172). Asked only while a
+   * write may not be shown yet, before anything else goes to the source.
+   */
+  shownIf(settled: () => boolean): void {
+    const unshown = this.unshown;
+    if (!unshown || !settled()) return;
+    this.unshown = undefined;
+    const ids = unshown.base ? undefined : [...unshown.ids.keys()];
+    for (const listener of [...this.shownListeners]) {
+      try {
+        listener(ids);
+      } catch (error) {
+        console.error('[MaplibreX] Error in a listener of shown features:', error);
+      }
+    }
+  }
+
+  /**
+   * The geometry MapLibre shows the feature `id` with now: as this class
+   * gave it in the last write MapLibre has drawn, while something listens
+   * (`onShown`), or as the source holds it otherwise; undefined for one the
+   * source does not show, or holds data this class does not know (#172).
+   */
+  shownGeometry(id: FeatureId): Geometry | null | undefined {
+    const unshown = this.unshown;
+    if (unshown?.ids.has(id)) return unshown.ids.get(id);
+    if (unshown?.base) return unshown.base.get(id)?.geometry;
+    return this.held?.features.get(id)?.geometry;
+  }
+
   /** The ids of the features of the data, when they have ids of their own. */
   ids(): Iterable<FeatureId> {
     return (this.spec && indexOf(this.spec)?.keys()) ?? [];
@@ -306,6 +386,8 @@ export class FeatureWriter {
     }
 
     if (ids) {
+      // Before the features held change, in place for a copy of the class's own.
+      this.unshownIds(ids, held.features);
       const features = held.own ? (held.features as Map<FeatureId, Feature>) : new Map(held.features);
       for (const id of ids) {
         const feature = to.get(id);
@@ -318,6 +400,7 @@ export class FeatureWriter {
       held.features = features;
       held.own = true;
     } else {
+      this.unshownAll(held.features);
       held.own = this.drawn.size > 0;
       held.features = held.own ? this.drawnFeatures(to) : to;
     }
@@ -327,6 +410,7 @@ export class FeatureWriter {
 
   /** Give `source` all of the data of `spec`, its features drawn as they are drawn. */
   private replace(source: any, spec: SourceSpec): void {
+    this.unshownAll(this.heldBefore(spec));
     this.dataWaits = false;
     this.drawnWaits.clear();
     const index = indexOf(spec);
@@ -349,6 +433,33 @@ export class FeatureWriter {
       if (feature) features.set(id, drawnAt(feature, drawing));
     }
     return features;
+  }
+
+  /** What the source held before a write of all of `spec`'s data: the features under the same ids, or none. */
+  private heldBefore(spec: SourceSpec): ReadonlyMap<FeatureId, Feature> {
+    const held = this.held;
+    return held && held.promoteId === promoteIdOf(spec) ? held.features : NO_FEATURES;
+  }
+
+  /**
+   * A write of the features `ids` goes to the source, which held them as
+   * `before`: MapLibre shows them so until it draws the write, or as it
+   * showed them before an earlier write it has not drawn either (#172).
+   */
+  private unshownIds(ids: readonly FeatureId[], before: ReadonlyMap<FeatureId, Feature>): void {
+    if (this.shownListeners.size === 0) return;
+    const unshown: Unshown = (this.unshown ??= { ids: new Map() });
+    if (unshown.base) return;
+    for (const id of ids) {
+      if (!unshown.ids.has(id)) unshown.ids.set(id, before.get(id)?.geometry);
+    }
+  }
+
+  /** A write of all of the data goes to the source, which held `before`: MapLibre shows that until it draws the write (#172). */
+  private unshownAll(before: ReadonlyMap<FeatureId, Feature>): void {
+    if (this.shownListeners.size === 0) return;
+    const unshown: Unshown = (this.unshown ??= { ids: new Map() });
+    unshown.base ??= before;
   }
 
   private mayWrite(): boolean {

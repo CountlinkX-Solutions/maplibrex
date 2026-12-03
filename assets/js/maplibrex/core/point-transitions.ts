@@ -268,8 +268,14 @@ export class PointTransitions {
     if (this.movers.size === 0) this.listen();
   }
 
-  /** A render let the writes go: a frame of the moves, where the clock has them, goes with what else waits. */
+  /**
+   * A render let the writes go: a frame of the moves, where the clock has
+   * them, goes with what else waits. That render drew the writes before,
+   * if no `sourcedata` of the source said so (#172): MapLibre fires none
+   * for a tile it stops loading, which can be the last one.
+   */
   private release(): void {
+    this.writer.shownIf(() => this.pacing.settled());
     this.movers.drawNow();
     this.writer.flush();
   }

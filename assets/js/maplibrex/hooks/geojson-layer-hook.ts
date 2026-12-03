@@ -126,6 +126,7 @@ import { LayerPointer, type PointerWants, hitWidthOf } from '../core/layer-point
 import { FEATURE_STATE_COMMANDS, UPDATE_DATA, listenForUnmountedLayerUpdates, refuse, takePushes } from '../core/layer-pushes';
 import { PointTransitions, type TransitionOptions, positionOf } from '../core/point-transitions';
 import { type PublishedPoints, publishPoints } from '../core/point-positions';
+import { sourceSettled } from '../core/render-pacing';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
 import { cursorFor, featureListenersFor } from './layer-hook';
@@ -195,6 +196,8 @@ interface GeoJSONLayerHookState {
   published: PublishedPoints;
   /** Stops telling `published` of the writer's drawings. */
   stopPublishing: () => void;
+  /** Stops telling `published` what MapLibre shows, while it is told (#172). */
+  stopShowing: () => void;
   layer: ManagedLayer;
   /** Every click and hover listener of the layer, made once; those it asks for are on the map. */
   listeners: Record<string, LayerListener>;
@@ -380,11 +383,19 @@ export const GeoJSONLayerHook: LiveViewHook = {
       const writer = new FeatureWriter(() => managed?.ownSource());
       const transitions = new PointTransitions(writer, sourceId);
       transitions.configure(transitionOptionsOf(config));
-      // Before the source: its first add tells where the points are.
+      // Before the source: its first add tells where the points are. What MapLibre shows is
+      // worked out only while something follows it, a camera that follows a feature (#172).
+      let stopShowing: (() => void) | undefined;
+      const watchShown = (watching: boolean) => {
+        stopShowing?.();
+        stopShowing = watching ? writer.onShown((ids) => published.shown(ids)) : undefined;
+      };
       const published = publishPoints(mapId, layerId, {
         ids: () => writer.ids(),
         position: (id) => positionOf(writer.drawnGeometry(id)),
-        moving: () => transitions.moving
+        moving: () => transitions.moving,
+        shown: (id) => positionOf(writer.shownGeometry(id)),
+        watchShown
       });
       const stopPublishing = writer.onDrawn((ids) => published.moved(ids));
       // The feature state the layer sets on its source, through the record of that source (#170).
@@ -399,8 +410,10 @@ export const GeoJSONLayerHook: LiveViewHook = {
         },
         listeners: {
           sourcedata: (e, map) => {
-            // Data that waited for MapLibre to be done with the last goes now.
             try {
+              // What MapLibre shows from its next render, before anything new goes to the source (#172).
+              writer.shownIf(() => sourceSettled(map, sourceId));
+              // Data that waited for MapLibre to be done with the last goes now.
               writer.flush();
             } catch (error) {
               console.error(`[MaplibreX] Error updating GeoJSON source "${sourceId}":`, error);
@@ -434,6 +447,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
         transitions,
         published,
         stopPublishing,
+        stopShowing: () => watchShown(false),
         layer,
         listeners,
         pointer,
@@ -592,6 +606,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       // Its points went with it: what follows them hears so first.
       state.stopPublishing();
       state.published.unpublish();
+      state.stopShowing();
       state.stopCommands();
       state.pointer.destroy();
       state.transitions.destroy();

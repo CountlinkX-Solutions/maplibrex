@@ -51,6 +51,16 @@
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
 
+/**
+ * Whether the source `sourceId` of `map` is settled: its worker done with
+ * what it was given and its tiles loaded, so that MapLibre's next render
+ * draws what it holds. A source not on the map holds nothing to wait for.
+ */
+export function sourceSettled(map: MapLibreMap, sourceId: string): boolean {
+  const source = map.getSource(sourceId);
+  return !source || (source.loaded() && map.isSourceLoaded(sourceId));
+}
+
 /** The writes of one source, paced by the renders of its map. */
 export interface PacedWrites {
   /**
@@ -103,8 +113,7 @@ class MapPacing {
   }
 
   private settled(sourceId: string): boolean {
-    const source = this.map.getSource(sourceId);
-    return !source || (source.loaded() && this.map.isSourceLoaded(sourceId));
+    return sourceSettled(this.map, sourceId);
   }
 
   private readonly rendered = (): void => {
@@ -190,6 +199,11 @@ export class SourcePacing {
   want(wanted: boolean): void {
     this.wanted = wanted;
     this.pace(false);
+  }
+
+  /** Whether the source is settled on the map it was last put on (`sourceSettled`); false on none. */
+  settled(): boolean {
+    return this.map !== undefined && sourceSettled(this.map, this.sourceId);
   }
 
   /** Pace no more: no longer wanted, and on no map until the source is put on one again. */
