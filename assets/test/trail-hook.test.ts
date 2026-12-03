@@ -13,12 +13,21 @@
  * - A style change puts the source back with the line it had.
  * - It follows its attributes, and its removal takes the source and the
  *   layer off the map and stops following the marker.
+ * - While what it follows moves with `transition`, the line goes to the
+ *   source right after a MapLibre render that saw every moving source of
+ *   the map settled, never on the frame loop before MapLibre renders
+ *   (#185), so that MapLibre's `load` and `idle` can come while it moves.
+ *   Positions that arrive meanwhile go in the next write; a write that
+ *   waits for nothing else asks for the render; the end of the move, and
+ *   a trail of something that does not move, are written as before.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MapManager } from '../js/maplibrex/core/map-manager';
+import { markerPosition } from '../js/maplibrex/core/marker-positions';
 import { GeoJSONLayerHook, MarkerHook, TrailHook } from '../js/maplibrex/hooks';
 import { type FrameClock, renderMap, stubReducedMotion, useFrameClock } from './frame-clock';
 import { type MountedHook, mountHook, registerMap, resetEnvironment } from './helpers';
-import type { FakeMap } from './mocks/maplibre-gl';
+import { FakeMap } from './mocks/maplibre-gl';
 
 const ID = 'truck-trail';
 const SOURCE_ID = 'truck-trail-source';
@@ -117,20 +126,26 @@ describe('a trail', () => {
   });
 
   it('draws where a marker moving with transition is drawn, frame by frame, with a corner where it turned', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const truck = mountTruck();
     mountTrail();
+    // Each frame of the page, then MapLibre's render, after which the line goes to the source (#185).
+    const frame = (at: number) => {
+      clock.frame(at);
+      renderMap(map);
+    };
 
     send(truck, [10, 0]);
-    clock.frame(250);
+    frame(250);
     expectLine(map, [[0, 0], [2.5, 0]]);
-    clock.frame(500);
+    frame(500);
     expectLine(map, [[0, 0], [5, 0]]);
-    clock.frame(1000);
+    frame(1000);
     expectLine(map, [[0, 0], [10, 0]]);
 
     send(truck, [10, 10]);
-    clock.frame(1500);
-    clock.frame(2000);
+    frame(1500);
+    frame(2000);
     expectLine(map, [[0, 0], [10, 0], [10, 10]]);
   });
 
@@ -314,6 +329,192 @@ describe('a trail removed', () => {
   });
 });
 
+/** How many times `source` was written, whole or by difference. */
+const writesOf = (source: any): number => source.setData.mock.calls.length + source.updateData.mock.calls.length;
+
+/** MapLibre renders the map; then the task after the render runs, which writes what the render let go (#181, #185). */
+const render = () => renderMap(map);
+
+/** A frame of the page at `at`: the frame loop's callbacks (a marker's move, a layer's), then MapLibre's render. */
+function frame(at: number): void {
+  clock.frame(at);
+  render();
+}
+
+describe("the line of a moving marker, written after MapLibre's renders (#185)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  it('after a write, goes to the source only after a render, never on the frame loop before MapLibre renders', () => {
+    const truck = mountTruck();
+    mountTrail();
+    const source = map.getSource(SOURCE_ID);
+    send(truck, [10, 0]);
+    clock.frame(100);
+    expectLine(map, [[0, 0], [1, 0]]);
+
+    for (const time of [200, 300, 400]) {
+      const writes = writesOf(source);
+      clock.frame(time);
+      map.renderFrame();
+      // The render ends with the source settled: MapLibre's `load` and `idle` can come.
+      expect(writesOf(source)).toBe(writes);
+      vi.advanceTimersByTime(0);
+      expect(writesOf(source)).toBe(writes + 1);
+    }
+    expectLine(map, [[0, 0], [4, 0]]);
+  });
+
+  it('waits through renders that saw the source busy or its tiles loading, then goes where the marker is', () => {
+    const truck = mountTruck();
+    mountTrail();
+    const source = map.getSource(SOURCE_ID);
+    send(truck, [10, 0]);
+    clock.frame(100);
+
+    source.workerBusy = true;
+    frame(200);
+    source.workerBusy = false;
+    map.setTilesLoading(true);
+    frame(300);
+    expectLine(map, [[0, 0], [1, 0]]);
+
+    map.setTilesLoading(false);
+    frame(400);
+    expectLine(map, [[0, 0], [4, 0]]);
+  });
+
+  it('takes the positions that arrive while a write waits into the next write: no corner is lost, and the line ends under the marker', () => {
+    const truck = mountTruck();
+    mountTrail();
+    const source = map.getSource(SOURCE_ID);
+    send(truck, [10, 0]);
+    clock.frame(100);
+    const writes = writesOf(source);
+
+    // A turn while the line waits: from [5, 0], at 500, to [5, 10].
+    clock.frame(500);
+    send(truck, [5, 10]);
+    clock.frame(1000);
+    expect(writesOf(source)).toBe(writes);
+
+    render();
+    expect(writesOf(source)).toBe(writes + 1);
+    const coordinates = line(map);
+    expect(coordinates).toHaveLength(3);
+    expect(coordinates[1][0]).toBeCloseTo(5, 9);
+    expect(coordinates[1][1]).toBeCloseTo(0, 9);
+    expect(coordinates[2]).toEqual(markerPosition('map', 'truck')!.lngLat);
+    expect(coordinates[2][1]).toBeGreaterThan(4);
+  });
+
+  it('ends exactly where the marker ends: the last frame of the move goes at once, with what waited, and nothing paces it after', () => {
+    const truck = mountTruck();
+    mountTrail();
+    const source = map.getSource(SOURCE_ID);
+    send(truck, [10, 0]);
+    clock.frame(100);
+    clock.frame(500);
+    const writes = writesOf(source);
+
+    // No render since the last write: the move is over, and its end is written as a jump is, in one write.
+    clock.frame(1000);
+    expect(writesOf(source)).toBe(writes + 1);
+    expectLine(map, [[0, 0], [10, 0]]);
+    expect(map.listenerCount('render')).toBe(0);
+  });
+
+  it('asks MapLibre for a render when the line waits for nothing else: a marker makes the map render nothing', () => {
+    const truck = mountTruck();
+    mountTrail();
+    const source = map.getSource(SOURCE_ID);
+    send(truck, [10, 0]);
+    clock.frame(100);
+    map.triggerRepaint.mockClear();
+
+    // MapLibre is done with the write, and no render came: the next frame of the marker asks for one.
+    clock.frame(200);
+    expect(map.triggerRepaint).toHaveBeenCalled();
+    render();
+    expectLine(map, [[0, 0], [2, 0]]);
+
+    // While MapLibre works on the write, it renders once it is done: nothing asks.
+    source.workerBusy = true;
+    map.triggerRepaint.mockClear();
+    clock.frame(300);
+    expect(map.triggerRepaint).not.toHaveBeenCalled();
+
+    // Told it is done, the source asks for the render the waiting line needs.
+    source.workerBusy = false;
+    map.emit('sourcedata', { sourceId: SOURCE_ID, dataType: 'source', isSourceLoaded: true });
+    expect(map.triggerRepaint).toHaveBeenCalled();
+    render();
+    expectLine(map, [[0, 0], [3, 0]]);
+  });
+
+  it('writes the line of a marker without transition as before: each jump at once, and leaves the renders of the map alone', () => {
+    const truck = mountTruck({});
+    mountTrail();
+    const source = map.getSource(SOURCE_ID);
+    send(truck, [1, 0], {});
+    send(truck, [1, 1], {});
+
+    expect(writesOf(source)).toBe(2);
+    expectLine(map, [[0, 0], [1, 0], [1, 1]]);
+    expect(map.listenerCount('render')).toBe(0);
+    expect(map.triggerRepaint).not.toHaveBeenCalled();
+  });
+
+  it('listens for the renders of its map while the marker moves, and not once the trail is gone', () => {
+    const truck = mountTruck();
+    const trail = mountTrail();
+    expect(map.listenerCount('render')).toBe(0);
+
+    send(truck, [10, 0]);
+    clock.frame(100);
+    expect(map.listenerCount('render')).toBe(1);
+    trail.destroy();
+    expect(map.listenerCount('render')).toBe(0);
+  });
+
+  it('starts the pacing over on the source a style change puts back, which holds none of the writes', () => {
+    const truck = mountTruck();
+    mountTrail();
+    send(truck, [10, 0]);
+    clock.frame(100);
+
+    map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+    map.finishStyleLoad();
+    // No render since the last write, which went to the source the style change took away.
+    clock.frame(200);
+    expectLine(map, [[0, 0], [2, 0]]);
+    expect(map.listenerCount('render')).toBe(1);
+  });
+
+  it('follows a map rendered again with the same id, and leaves the renders of the first', () => {
+    const truck = mountTruck();
+    mountTrail();
+    send(truck, [10, 0]);
+    clock.frame(100);
+    const first = map;
+    first.remove();
+    MapManager.unregister('map', first as never);
+    map = new FakeMap();
+    MapManager.register('map', map as never);
+    expect(first.listenerCount('render')).toBe(0);
+
+    // On the new map the marker is at its destination; its next move paces the line there.
+    send(truck, [20, 0]);
+    clock.frame(200);
+    expect(map.listenerCount('render')).toBe(1);
+    clock.frame(300);
+    expectLine(map, [[10, 0], [11, 0]]);
+    render();
+    expectLine(map, [[10, 0], [12, 0]]);
+  });
+});
+
 describe('a trail of the points of a geojson layer', () => {
   const FLEET = 'fleet';
 
@@ -442,5 +643,59 @@ describe('a trail of the points of a geojson layer', () => {
     expect(trails()).toEqual({ a: [[0, 0], [1, 0]] });
     send(truck, [2, 0], {});
     expect(Object.keys(trails())).toEqual(['a']);
+  });
+
+  describe("written after MapLibre's renders while the points move (#185)", () => {
+    const MOVING = { transition: 1000 };
+    const FLEET_SOURCE_ID = `${FLEET}-source`;
+    /** Where the layer's source has the point `id`. */
+    const held = (id: string): number[] =>
+      map.getSource(FLEET_SOURCE_ID).data.features.find((feature: any) => feature.id === id).geometry.coordinates;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+
+    it("goes to the source with the layer's points, after a render that saw both sources settled, and ends where the points end", () => {
+      const fleet = mountFleet(collection([vehicle('a', 0), vehicle('b', 5)]), MOVING);
+      mountFleetTrail();
+      const trailSource = map.getSource(SOURCE_ID);
+      const fleetSource = map.getSource(FLEET_SOURCE_ID);
+      // A new speed too, which the layer's source gets at once: its moves are then drawn after renders only.
+      sendFleet(fleet, collection([vehicle('a', 10, 0, { speed: 10 }), vehicle('b', 5)]), MOVING);
+      frame(100);
+      expect(trails().a[1][0]).toBeCloseTo(1, 9);
+      expect(held('a')[0]).toBeCloseTo(1, 9);
+
+      // MapLibre still works on the trails: neither source is written, and the points wait for them.
+      trailSource.workerBusy = true;
+      const trailWrites = writesOf(trailSource);
+      const fleetWrites = writesOf(fleetSource);
+      frame(200);
+      expect(writesOf(trailSource)).toBe(trailWrites);
+      expect(writesOf(fleetSource)).toBe(fleetWrites);
+
+      trailSource.workerBusy = false;
+      frame(300);
+      expect(trails().a[1][0]).toBeCloseTo(3, 9);
+      expect(held('a')[0]).toBeCloseTo(3, 9);
+
+      // The end of the move, on the frame loop: written at once, as without transition.
+      clock.frame(1000);
+      expect(trails().a).toEqual([[0, 0], [10, 0]]);
+    });
+
+    it('writes the trails of a layer without transition as before: each change at once, and leaves the renders of the map alone', () => {
+      const fleet = mountFleet(collection([vehicle('a', 0)]));
+      mountFleetTrail();
+      const trailSource = map.getSource(SOURCE_ID);
+      sendFleet(fleet, collection([vehicle('a', 1)]));
+      sendFleet(fleet, collection([vehicle('a', 1, 1)]));
+
+      expect(writesOf(trailSource)).toBe(2);
+      expect(trails()).toEqual({ a: [[0, 0], [1, 0], [1, 1]] });
+      expect(map.listenerCount('render')).toBe(0);
+      expect(map.triggerRepaint).not.toHaveBeenCalled();
+    });
   });
 });
