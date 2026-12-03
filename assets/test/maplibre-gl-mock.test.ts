@@ -2819,6 +2819,61 @@ describe('FakeMap feature state', () => {
       "The source 'missing' does not exist in the map's style."
     ]);
   });
+
+  // MapLibre keys the state by `String(id)` (`SourceFeatureState`), so a
+  // number and its string are one feature.
+  it('keys the state by the id as a string, as MapLibre does', () => {
+    const map = new FakeMap();
+    map.addSource('s', POINTS);
+
+    map.setFeatureState({ source: 's', id: '21' }, { selected: true });
+    map.setFeatureState({ source: 's', id: 21 }, { alert: true });
+
+    expect(map.getFeatureState({ source: 's', id: 21 })).toEqual({ selected: true, alert: true });
+    expect(map.getFeatureState({ source: 's', id: '21' })).toEqual({ selected: true, alert: true });
+  });
+
+  it('removes one key of a feature, all of a feature, or all of a source, as MapLibre does', () => {
+    const map = new FakeMap();
+    map.addSource('s', POINTS);
+    map.addSource('t', POINTS);
+    for (const id of [1, 2]) map.setFeatureState({ source: 's', id }, { selected: true, hover: true });
+    map.setFeatureState({ source: 't', id: 1 }, { selected: true });
+
+    map.removeFeatureState({ source: 's', id: 1 }, 'hover');
+    expect(map.getFeatureState({ source: 's', id: 1 })).toEqual({ selected: true });
+
+    map.removeFeatureState({ source: 's', id: '1' });
+    expect(map.getFeatureState({ source: 's', id: 1 })).toEqual({});
+    expect(map.getFeatureState({ source: 's', id: 2 })).toEqual({ selected: true, hover: true });
+
+    map.removeFeatureState({ source: 's' });
+    expect(map.getFeatureState({ source: 's', id: 2 })).toEqual({});
+    expect(map.getFeatureState({ source: 't', id: 1 })).toEqual({ selected: true });
+  });
+
+  it('removes by source layer on a vector source, and refuses what MapLibre refuses, with its error events', () => {
+    const map = new FakeMap();
+    map.addSource('s', POINTS);
+    map.addSource('tiles', { type: 'vector', url: 'tiles.json' });
+    map.setFeatureState({ source: 'tiles', sourceLayer: 'roads', id: 1 }, { selected: true });
+    map.setFeatureState({ source: 'tiles', sourceLayer: 'water', id: 1 }, { selected: true });
+    const errors: string[] = [];
+    map.on('error', (e: any) => errors.push(e.error.message));
+
+    map.removeFeatureState({ source: 'tiles', sourceLayer: 'roads' });
+    expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'roads', id: 1 })).toEqual({});
+    expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'water', id: 1 })).toEqual({ selected: true });
+
+    map.removeFeatureState({ source: 'missing', id: 1 });
+    map.removeFeatureState({ source: 'tiles', id: 1 });
+    map.removeFeatureState({ source: 's' }, 'selected');
+    expect(errors).toEqual([
+      "The source 'missing' does not exist in the map's style.",
+      'The sourceLayer parameter must be provided for vector source types.',
+      'A feature id is required to remove its specific state property.'
+    ]);
+  });
 });
 
 describe('Marker popups', () => {

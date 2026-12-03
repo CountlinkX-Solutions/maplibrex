@@ -1337,6 +1337,40 @@ export class FakeMap extends Emitter {
     return { ...this.featureStates.get(source)?.get(featureKey(feature)) };
   });
 
+  /**
+   * MapLibre's `removeFeatureState`: with a `key`, that key of the feature;
+   * with an id alone, all of the feature's state; with neither, the state
+   * of every feature of the source (of its source layer, for a vector
+   * source). A GeoJSON source ignores `sourceLayer`. Refusals are those of
+   * `Style.removeFeatureState`, in their order.
+   */
+  removeFeatureState = vi.fn((target: FeatureIdentifier, key?: string) => {
+    this.checkLoaded();
+    const source = this.sources.get(target.source);
+    if (!source) return this.fireError(`The source '${target.source}' does not exist in the map's style.`);
+    const sourceLayer = source.type === 'vector' ? target.sourceLayer : undefined;
+    if (source.type === 'vector' && !sourceLayer) {
+      return this.fireError('The sourceLayer parameter must be provided for vector source types.');
+    }
+    if (key && typeof target.id !== 'string' && typeof target.id !== 'number') {
+      return this.fireError('A feature id is required to remove its specific state property.');
+    }
+    const states = this.featureStates.get(source);
+    if (!states) return;
+    if (target.id === undefined) {
+      const layer = `${sourceLayer ?? ''}/`;
+      for (const stored of [...states.keys()]) if (stored.startsWith(layer)) states.delete(stored);
+      return;
+    }
+    const stored = featureKey({ ...target, sourceLayer });
+    if (!key) {
+      states.delete(stored);
+      return;
+    }
+    const state = states.get(stored);
+    if (state) delete state[key];
+  });
+
   /** The feature state of each source object on the map; see `setFeatureState`. */
   private featureStates = new WeakMap<object, Map<string, Record<string, unknown>>>();
   addLayer = vi.fn((layer: any, beforeId?: string) => {
