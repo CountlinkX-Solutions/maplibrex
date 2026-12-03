@@ -285,6 +285,73 @@ describe('without a map to write to, and restore', () => {
   });
 });
 
+describe('changes made without a map, for a source that is still there after (#170)', () => {
+  // A source the layer does not own, such as a basemap's, can stay on the
+  // map through a style change, during which nothing is written to it.
+  it('go with flush, removals included, to the source that kept the state', () => {
+    const states = table();
+    states.set({ 'V-21': { selected: true, alert: true }, 'V-22': { alert: true } });
+    map.setFeatureState(V21, { hover: true });
+    target = undefined;
+
+    states.set({ 'V-21': { alert: null }, 'V-23': { selected: true } });
+    states.remove(['V-22']);
+    expect(states.hasPending()).toBe(true);
+    target = map;
+    map.setFeatureState.mockClear();
+    states.flush(map as never);
+
+    expect(map.getFeatureState(V21)).toEqual({ selected: true, hover: true });
+    expect(map.getFeatureState(V22)).toEqual({});
+    expect(map.getFeatureState({ source: SOURCE, id: 'V-23' })).toEqual({ selected: true });
+    expect(states.hasPending()).toBe(false);
+    // What did not change is not sent again.
+    expect(map.setFeatureState.mock.calls).toEqual([[{ source: SOURCE, id: 'V-23' }, { selected: true }]]);
+  });
+
+  it('are dropped by restore, which gives a new source all the state held', () => {
+    const states = table();
+    states.set({ 'V-21': { selected: true } });
+    target = undefined;
+    states.remove(['V-21']);
+
+    map.removeSource(SOURCE);
+    map.addSource(SOURCE, POINTS);
+    states.restore(map as never);
+    states.flush(map as never);
+
+    expect(states.hasPending()).toBe(false);
+    expect(map.removeFeatureState).not.toHaveBeenCalled();
+    expect(map.getFeatureState(V21)).toEqual({});
+  });
+});
+
+describe('withdraw and retarget', () => {
+  it('withdraw takes the state held off the map, key by key, and keeps it', () => {
+    const states = table();
+    states.set({ 'V-21': { selected: true } });
+    map.setFeatureState(V21, { hover: true });
+
+    states.withdraw(map as never);
+
+    expect(map.getFeatureState(V21)).toEqual({ hover: true });
+    expect(states.state('V-21')).toEqual({ selected: true });
+  });
+
+  it('retarget makes the next writes and restores go to another source or source layer', () => {
+    map.addSource('tiles', { type: 'vector', url: 'tiles.json' });
+    const states = table();
+    states.set({ 7: { selected: true } });
+
+    states.retarget({ source: 'tiles', sourceLayer: 'roads' });
+    states.restore(map as never);
+    states.set({ 7: { alert: true } });
+
+    expect(map.getFeatureState({ source: 'tiles', sourceLayer: 'roads', id: 7 })).toEqual({ selected: true, alert: true });
+    expect(states.target).toEqual({ source: 'tiles', sourceLayer: 'roads' });
+  });
+});
+
 describe('a source layer', () => {
   it('goes with every write, for a vector tile source', () => {
     map.addSource('tiles', { type: 'vector', url: 'tiles.json' });
