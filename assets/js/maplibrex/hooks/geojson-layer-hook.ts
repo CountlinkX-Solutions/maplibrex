@@ -416,13 +416,13 @@ export const GeoJSONLayerHook: LiveViewHook = {
       managed = source;
       const listeners = featureListeners(this, layerId);
       const wants: PointerWants = { listeners: featureListenersFor(this, listeners), cursor: cursorFor(this, config.cursor) };
-      const kept = LayerPointer.layerOptions(hitWidthOf(config.hitWidth), wants);
+      const pointer = new LayerPointer(mapId, layerId);
+      const kept = pointer.layerOptions(hitWidthOf(config.hitWidth), wants);
       const layer = new ManagedLayer(mapId, layerId, desiredLayer(config, commanded), {
         label: `GeoJSON layer "${layerId}"`,
         listeners: kept.listeners,
         cursor: kept.cursor
       });
-      const pointer = new LayerPointer(mapId, layerId);
       pointer.set(layer, hitWidthOf(config.hitWidth), wants);
       const state: GeoJSONLayerHookState = {
         config,
