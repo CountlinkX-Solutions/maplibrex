@@ -480,17 +480,24 @@ them.
   `layer:feature_mouseenter`, `layer:feature_mouseleave`, `cursor` and
   `hover` all answer over that area, with the same payloads as without
   it. The feature is the one under the pointer when there is one, and
-  otherwise the nearest within reach. The layer asks MapLibre for the
-  features in a box `hit_width` pixels each way around the pointer on
-  every move: a large width over a dense layer costs a larger query on
-  every move of the pointer.
+  otherwise the nearest within reach. For a symbol, the reach is measured
+  from the box MapLibre keeps around its icon or text, which includes
+  `icon-padding` and `text-padding`. A new `hit_width`, or one given or
+  taken off, while the pointer is within reach keeps the enters and leaves
+  in pairs. The layer asks MapLibre for the features in a box `hit_width`
+  pixels each way around the pointer on every move: a large width over a
+  dense layer costs a larger query on every move of the pointer.
 * A hollow polygon: put a `fill_layer` with `"fill-opacity" => 0` over the
   same source, next to the `line_layer` that draws the outline. It draws
   nothing and answers in the whole area: when MapLibre looks for the
   features under the pointer it looks at no opacity, only at
   `visibility`, the zoom range and the `filter` (`queryRenderedFeatures`).
   Give both layers `hover`, and the zone lights up from inside it and on
-  its outline: they set the same key on the same source.
+  its outline: they set the same key on the same source. Put the events
+  on the layer whose area you mean: on the fill, a click anywhere inside
+  the zone, but none just outside it, where the outline's `hit_width`
+  still lights it; on the line, a click on or near the outline. With the
+  events on both, a click on the outline pushes one from each layer.
 * Touch: a tap is a click to MapLibre, which fires the map's `click` after
   it, so a tap within `hit_width` pixels of a thin line clicks it. That is
   the main use of `hit_width` on a phone, where a finger covers far more

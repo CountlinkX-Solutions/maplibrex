@@ -66,8 +66,12 @@ defmodule MaplibreX.Components.HitWidth do
     box. `layer:feature_mouseenter` comes once as the pointer comes within
     reach of the layer's features, not again between two of them, and
     `layer:feature_mouseleave` once none is within reach, as without
-    `hit_width`. On a touch screen a tap near a thin line clicks it:
-    MapLibre gives the map a click after a tap.
+    `hit_width`; a new `hit_width`, or one given or taken off, while the
+    pointer is within reach keeps them in pairs: the leave comes at the next
+    move, if the pointer is out of reach then. On a touch screen a tap near a
+    thin line clicks it: MapLibre gives the map a click after a tap. For a
+    symbol, the reach is measured from the box MapLibre keeps around its
+    icon or text, which includes `icon-padding` and `text-padding`.
 
     The layer asks MapLibre which features are within reach on every move
     of the pointer over the map, a box `hit_width` pixels each way around
@@ -117,6 +121,13 @@ defmodule MaplibreX.Components.HitWidth do
     same key on the same source, and the zone stays lit while either holds
     it (see "Hover"). Its outline answers within `hit_width` pixels outside
     the zone too.
+
+    Put the events on the layer whose area you mean. On the fill, as above,
+    a click anywhere inside the zone pushes one `layer:feature_clicked`, but
+    a click just outside, where the outline's `hit_width` lights the zone,
+    pushes none. On the line, with `hit_width`, a click on or near the
+    outline pushes one, and a click inside the zone none. With the events on
+    both, a click on the outline pushes one from each layer.
     """
   end
 end
