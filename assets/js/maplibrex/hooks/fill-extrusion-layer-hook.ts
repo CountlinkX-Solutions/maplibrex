@@ -15,5 +15,6 @@ import { createLayerHook, allFeaturesAndLngLat } from './layer-hook';
 export const FillExtrusionLayerHook = createLayerHook({
   type: 'fill-extrusion',
   name: 'fill extrusion layer',
-  featurePayload: allFeaturesAndLngLat
+  featurePayload: allFeaturesAndLngLat,
+  featureState: 'fill_extrusion_layer'
 });

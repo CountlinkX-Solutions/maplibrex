@@ -58,7 +58,7 @@ import {
   ImageHook
 } from './maplibrex/hooks';
 import { explainMissingHooks } from './maplibrex/core/missing-hooks';
-import { listenForUnmountedLayerUpdates } from './maplibrex/hooks/geojson-layer-hook';
+import { listenForUnmountedLayerUpdates } from './maplibrex/core/layer-pushes';
 
 // A <.draw> whose hook, from maplibrex/draw, the application did not add
 // gets a message that says what to add (#121).

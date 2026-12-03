@@ -13,5 +13,6 @@ import { createLayerHook, firstFeature } from './layer-hook';
 export const CircleLayerHook = createLayerHook({
   type: 'circle',
   name: 'circle layer',
-  featurePayload: firstFeature
+  featurePayload: firstFeature,
+  featureState: 'circle_layer'
 });

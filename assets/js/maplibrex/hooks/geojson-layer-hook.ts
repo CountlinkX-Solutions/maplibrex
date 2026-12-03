@@ -101,11 +101,12 @@ import { type ElementData, readData } from '../core/element-data';
 import { type FeatureCollection, indexFeatures } from '../core/feature-diff';
 import { idPlace, noChanges, readChanges, withChanges } from '../core/feature-changes';
 import { FeatureWriter } from '../core/feature-writer';
-import { FeatureStateTable, needsPromoteId, readRemoval, readSetPayload, readStates } from '../core/feature-state-table';
+import { FeatureStateTable } from '../core/feature-state-table';
+import { type FeatureStateRules, LayerFeatureState } from '../core/layer-feature-state';
+import { FEATURE_STATE_COMMANDS, UPDATE_DATA, listenForUnmountedLayerUpdates, refuse, takePushes } from '../core/layer-pushes';
 import { MapManager } from '../core/map-manager';
 import { PointTransitions, type TransitionOptions, positionOf } from '../core/point-transitions';
 import { type PublishedPoints, publishPoints } from '../core/point-positions';
-import { sharedState } from '../core/shared-state';
 import { logger } from '../core/logger';
 import { push } from '../core/push';
 import { cursorFor, featureListenersFor } from './layer-hook';
@@ -176,6 +177,8 @@ interface GeoJSONLayerHookState {
   listeners: Record<string, LayerListener>;
   /** Stop taking the commands dispatched to the element. */
   stopCommands: () => void;
+  /** Stop taking the pushes for the layer's id, for the check for unmounted layers. */
+  stopTaking: () => void;
   /** The feature state attribute, from `data-feature-state` (#170). */
   featureState: ElementData;
   /** The feature state the layer sets on its source (#170). */
@@ -217,54 +220,6 @@ const transitionOptionsOf = (config: GeoJSONLayerConfig): TransitionOptions => (
   cluster: config.source.cluster === true
 });
 
-/** The server command that changes part of the data (#137). */
-const UPDATE_DATA = 'layer:update_data';
-
-/** The commands that set and remove feature state (#170), from the server and as DOM events. */
-const SET_FEATURE_STATE = 'layer:set_feature_state';
-const REMOVE_FEATURE_STATE = 'layer:remove_feature_state';
-/** Their names among the layer's commands. */
-const FEATURE_STATE_COMMANDS = ['set_feature_state', 'remove_feature_state'];
-
-/**
- * The elements of the mounted layers, with their layer ids, and whether the
- * page listens for pushes to a layer none has: one for the page, whatever
- * the copies of the bundle on it (core/shared-state.ts).
- */
-const updates = sharedState('geojsonLayerUpdates', () => ({ listening: false, layers: new Map<Element, string>() }));
-
-/** Log that `what`, a push or an attribute, for `layerId` is refused, and why. */
-function refuse(what: string, layerId: string | undefined, reason: string): void {
-  const layer = layerId === undefined ? '' : ` for layer "${layerId}"`;
-  console.error(`[MaplibreX] ${what}${layer} refused: ${reason}.`);
-}
-
-/**
- * Refuse, with a log line, each `layer:update_data`, `layer:set_feature_state`
- * and `layer:remove_feature_state` for a layer that no mounted hook has:
- * LiveView dispatches a push on the window too (`phx:layer:update_data`, ...),
- * whatever hooks handle it. Once for the page.
- */
-export function listenForUnmountedLayerUpdates(): void {
-  if (typeof window === 'undefined' || updates.listening) return;
-  updates.listening = true;
-  for (const pushed of [UPDATE_DATA, SET_FEATURE_STATE, REMOVE_FEATURE_STATE]) {
-    window.addEventListener(`phx:${pushed}`, (event) => {
-      const layerId = (event as CustomEvent<{ layer_id?: unknown } | null>).detail?.layer_id;
-      if (typeof layerId !== 'string') {
-        refuse(pushed, undefined, 'its payload has no layer_id, the id of the <.geojson_layer> to update');
-        return;
-      }
-      for (const [el, id] of updates.layers) {
-        // An element gone from the page without its hook's `destroyed()` holds no layer.
-        if (!el.isConnected) updates.layers.delete(el);
-        else if (id === layerId) return;
-      }
-      refuse(pushed, layerId, 'no <.geojson_layer> with that id is mounted on the page');
-    });
-  }
-}
-
 /** The attribute the component renders its data in (#47). */
 const DATA_ATTRIBUTE = 'data-geojson';
 
@@ -276,88 +231,12 @@ const NUMBERED_IDS =
   'the layer has generate_id, which numbers the features in the order of the data, so that an id does not stay ' +
   'with its feature; give the features ids of their own (an "id", or promote_id)';
 
-/**
- * The feature state of a geojson layer (#170): its attribute and its
- * commands, checked against the layer's config, over the table of the state
- * it sets on its source.
- */
-class LayerFeatureState {
-  /** A string id that MapLibre cannot draw state for was reported: once while the layer has no `promoteId` is enough. */
-  private warned = false;
-
-  constructor(
-    private readonly layerId: string,
-    private readonly table: FeatureStateTable,
-    private readonly config: () => GeoJSONLayerConfig
-  ) {}
-
-  /** The attribute's value, as `data-feature-state` gives it: `undefined` for none. */
-  attribute(value: unknown): void {
-    if (value === undefined) {
-      this.table.setAttribute(undefined);
-      return;
-    }
-    const states = this.refused('feature_state') ? undefined : this.read('feature_state', readStates(value));
-    if (!states) return;
-    this.checkIds(Object.keys(states));
-    this.table.setAttribute(states);
-  }
-
-  /** `layer:set_feature_state`, or its DOM event. */
-  set(payload: unknown): void {
-    const states = this.refused(SET_FEATURE_STATE) ? undefined : this.read(SET_FEATURE_STATE, readSetPayload(payload));
-    if (!states) return;
-    this.checkIds(Object.keys(states));
-    this.table.set(states);
-  }
-
-  /** `layer:remove_feature_state`, or its DOM event. */
-  remove(payload: unknown): void {
-    const removal = this.refused(REMOVE_FEATURE_STATE) ? undefined : this.read(REMOVE_FEATURE_STATE, readRemoval(payload));
-    if (removal) this.table.remove(removal.ids, removal.key);
-  }
-
-  /**
-   * The layer's config went from `previous` to `next`. With `generateId`
-   * turned on, the ids held address other features: they go. With
-   * `promoteId` taken off, the ids held are read from the features' "id"
-   * on the new source: those MapLibre cannot draw state for are reported.
-   */
-  configured(previous: GeoJSONLayerConfig, next: GeoJSONLayerConfig): void {
-    if (next.source.generateId && !previous.source.generateId) this.table.clear();
-    if (next.source.promoteId) {
-      this.warned = false;
-    } else if (previous.source.promoteId) {
-      this.checkIds(this.table.ids(), next);
-    }
-  }
-
-  /** Whether the layer's config takes no feature state, said with a log line for `what`. */
-  private refused(what: string): boolean {
-    if (!this.config().source.generateId) return false;
-    refuse(what, this.layerId, NUMBERED_IDS);
-    return true;
-  }
-
-  /** What a reader made of the value `what` gave, or `undefined` for a refusal, which it logs. */
-  private read<T>(what: string, read: T | string): T | undefined {
-    if (typeof read !== 'string') return read;
-    refuse(what, this.layerId, read);
-    return undefined;
-  }
-
-  /** Warn, once, of an id that gets state MapLibre will not draw on the layer as `config` has it (core/feature-state-table.ts). */
-  private checkIds(ids: readonly string[], config = this.config()): void {
-    if (this.warned || config.source.promoteId) return;
-    const id = ids.find(needsPromoteId);
-    if (id === undefined) return;
-    this.warned = true;
-    console.warn(
-      `[MaplibreX] <.geojson_layer id="${this.layerId}">: feature state for "${id}": MapLibre draws the state of a ` +
-        'feature by its "id" only when that is a number; give the layer promote_id to address its features by a string id.'
-    );
-  }
-}
+/** What the feature state of a geojson layer is checked against: its own config (core/layer-feature-state.ts). */
+const featureStateRules = (config: () => GeoJSONLayerConfig): FeatureStateRules => ({
+  refusal: () => (config().source.generateId ? NUMBERED_IDS : undefined),
+  promoted: () => !!config().source.promoteId,
+  advice: 'give the layer promote_id to address its features by a string id.'
+});
 
 /** `rendered` with the commanded properties on top; a commanded `null` removes the property. */
 function withCommanded(rendered: Record<string, unknown> | undefined, commanded: Record<string, unknown>) {
@@ -505,8 +384,14 @@ export const GeoJSONLayerHook: LiveViewHook = {
         layer,
         listeners,
         stopCommands: () => {},
+        stopTaking: () => {},
         featureState: readData(this.el, FEATURE_STATE_ATTRIBUTE, undefined),
-        featureStates: new LayerFeatureState(layerId, stateTable, () => state.config)
+        featureStates: new LayerFeatureState(
+          `<.geojson_layer id="${layerId}">`,
+          layerId,
+          stateTable,
+          featureStateRules(() => state.config)
+        )
       };
       this._maplibrex_geojson_layer = state;
       // With the source kept: set at once when it is on the map, and kept for its add otherwise.
@@ -567,7 +452,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
         updateData(payload);
       });
       listenForUnmountedLayerUpdates();
-      updates.layers.set(this.el, layerId);
+      state.stopTaking = takePushes(this.el, layerId, { updates: true, featureState: true });
       // Dispatched to this element, so meant for this layer whatever their `layer_id`. The
       // feature state commands, which refuse keys they do not take, leave out the element
       // that ran them, which LiveView's JS.dispatch adds as `dispatcher` (#170).
@@ -600,15 +485,18 @@ export const GeoJSONLayerHook: LiveViewHook = {
       dropOutdated(state.commanded, previous.config, config);
       // New data from the server is newer than data a command set.
       if (data !== state.data) state.commanded.data = undefined;
-      // Before the source changes: the one it adds gets what the layer holds.
-      state.featureStates.configured(previous.config, config);
       Object.assign(state, { config, configText, data, featureState });
+      // Before the source changes, the one it adds getting what the layer holds: with generate_id
+      // turned on, the ids held address other features, and go; a new promote_id, or none, decides
+      // whether the ids held are drawn.
+      const numbered = (layer: GeoJSONLayerConfig) => layer.source.generateId === true;
+      if (numbered(config) && !numbered(previous.config)) state.featureStates.table.clear();
+      state.featureStates.checkHeld();
       // Before the data: new data moves as the new options say.
       state.transitions.configure(transitionOptionsOf(config));
       state.source.update(desiredSource(config, data, state.commanded));
       state.layer.update(desiredLayer(config, state.commanded));
       // On the source as it is now; again when generate_id changes, which decides whether the layer takes it.
-      const numbered = (layer: GeoJSONLayerConfig) => layer.source.generateId === true;
       if (featureState !== previous.featureState || numbered(config) !== numbered(previous.config)) {
         state.featureStates.attribute(featureState.value);
       }
@@ -623,7 +511,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
     const state = this._maplibrex_geojson_layer;
     if (!state) return;
     this._maplibrex_geojson_layer = undefined;
-    updates.layers.delete(this.el);
+    state.stopTaking();
 
     try {
       // Its points went with it: what follows them hears so first.

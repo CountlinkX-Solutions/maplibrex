@@ -13,5 +13,6 @@ import { createLayerHook, firstFeature } from './layer-hook';
 export const LineLayerHook = createLayerHook({
   type: 'line',
   name: 'line layer',
-  featurePayload: firstFeature
+  featurePayload: firstFeature,
+  featureState: 'line_layer'
 });

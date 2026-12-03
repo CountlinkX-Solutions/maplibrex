@@ -13,5 +13,6 @@ import { createLayerHook, firstFeature } from './layer-hook';
 export const SymbolLayerHook = createLayerHook({
   type: 'symbol',
   name: 'symbol layer',
-  featurePayload: firstFeature
+  featurePayload: firstFeature,
+  featureState: 'symbol_layer'
 });
