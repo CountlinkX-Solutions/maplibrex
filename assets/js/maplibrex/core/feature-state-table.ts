@@ -6,8 +6,15 @@
  * commands (`set`, `remove`), and keeps what it set in this table, by id,
  * so that it can give it again to a source MapLibre added anew (`restore`).
  * The table is tied to a source, and for a vector tile source to a source
- * layer, not to a component: the GeoJSON layer hook uses it now, the layers
- * over a source of their own later.
+ * layer (`retarget` moves it), not to a component: the GeoJSON layer hook
+ * uses it for the source it owns, and the layer hooks for the source they
+ * name (core/source-state-keeper.ts).
+ *
+ * Changes made while no map can take them (none registered, its style
+ * changing, the source not there) are kept as pending, for the source that
+ * was there: `flush` sends them to that same source if it is still there
+ * after, as a source a layer does not own can be through a style change;
+ * `restore`, for a new source, gives it all the state held instead.
  *
  * Only the keys the library set are its own. The attribute acts on a key
  * only when its value for that key changes, so a command that set the key
@@ -95,15 +102,23 @@ export class FeatureStateTable {
   private readonly held: StateTable = new globalThis.Map();
   /** The attribute's last value, as `given` reads it. */
   private attribute: StateTable = new globalThis.Map();
+  /** Changes no map could take when they were made, for `flush`: a `null` value removes a key the library had set. */
+  private pending: StateTable = new globalThis.Map();
 
   /**
    * @param mapOf the map that has the source and can take its state now,
-   *   if any; state given while there is none is kept for `restore`
+   *   if any; state given while there is none is kept for `restore` and
+   *   `flush`
    */
   constructor(
-    private readonly target: StateTarget,
+    private where: StateTarget,
     private readonly mapOf: () => Map | undefined
   ) {}
+
+  /** Where the state goes. */
+  get target(): StateTarget {
+    return this.where;
+  }
 
   /** The state the library holds for feature `id`. */
   state(id: string | number): FeatureStateValues {
@@ -161,17 +176,52 @@ export class FeatureStateTable {
     this.apply(changes);
   }
 
-  /** Give `map`'s source, one MapLibre added anew, all of the state the library holds. */
+  /** Give `map`'s source, one MapLibre added anew, all of the state the library holds; what was pending is in it. */
   restore(map: Map): void {
+    this.pending = new globalThis.Map();
     for (const [id, keys] of this.held) {
       this.write('setting', () => map.setFeatureState(this.feature(id), Object.fromEntries(keys)));
     }
+  }
+
+  /** Whether changes wait for `flush`. */
+  hasPending(): boolean {
+    return this.pending.size > 0;
+  }
+
+  /** Send the changes no map could take when they were made to `map`'s source, the one that was there then. */
+  flush(map: Map): void {
+    const pending = this.pending;
+    this.pending = new globalThis.Map();
+    for (const [id, keys] of pending) this.send(map, id, keys);
+  }
+
+  /**
+   * Take the state the library set off `map`'s source, key by key, and keep
+   * it in the table: for a layer that leaves a source it does not own.
+   */
+  withdraw(map: Map): void {
+    const removed: StateTable = new globalThis.Map();
+    for (const [id, keys] of [...this.held, ...this.pending]) {
+      const names = removed.get(id) ?? new globalThis.Map<string, unknown>();
+      for (const key of keys.keys()) names.set(key, null);
+      removed.set(id, names);
+    }
+    this.pending = new globalThis.Map();
+    for (const [id, keys] of removed) this.send(map, id, keys);
+  }
+
+  /** Make `target` where the state goes from now on; what was pending was for the source before. */
+  retarget(target: StateTarget): void {
+    this.where = target;
+    this.pending = new globalThis.Map();
   }
 
   /** Forget everything, the attribute's last value included, and leave the map as it is. */
   clear(): void {
     this.held.clear();
     this.attribute = new globalThis.Map();
+    this.pending = new globalThis.Map();
   }
 
   /** Take `changes` into the table, and to the map if it can take them now. */
@@ -180,15 +230,14 @@ export class FeatureStateTable {
     const map = this.mapOf();
     for (const [id, keys] of changes) {
       const held = this.held.get(id) ?? new globalThis.Map<string, unknown>();
-      const set: [string, unknown][] = [];
-      const removed: string[] = [];
+      const made = new globalThis.Map<string, unknown>();
       for (const [key, value] of keys) {
         if (value == null) {
           // Only a key the library set: never one of other code.
-          if (held.delete(key)) removed.push(key);
+          if (held.delete(key)) made.set(key, null);
         } else {
           held.set(key, value);
-          set.push([key, value]);
+          made.set(key, value);
         }
       }
       if (held.size > 0) {
@@ -196,15 +245,28 @@ export class FeatureStateTable {
       } else {
         this.held.delete(id);
       }
-      if (!map) continue;
-      const feature = this.feature(id);
-      if (set.length > 0) this.write('setting', () => map.setFeatureState(feature, Object.fromEntries(set)));
-      for (const key of removed) this.write('removing', () => map.removeFeatureState(feature, key));
+      if (map) {
+        this.send(map, id, made);
+      } else if (made.size > 0) {
+        const pending = this.pending.get(id) ?? new globalThis.Map<string, unknown>();
+        for (const [key, value] of made) pending.set(key, value);
+        this.pending.set(id, pending);
+      }
+    }
+  }
+
+  /** Give `map` the changes `keys` of feature `id`: a value sets its key, `null` removes it. */
+  private send(map: Map, id: string, keys: globalThis.Map<string, unknown>): void {
+    const feature = this.feature(id);
+    const set = [...keys].filter(([, value]) => value != null);
+    if (set.length > 0) this.write('setting', () => map.setFeatureState(feature, Object.fromEntries(set)));
+    for (const [key, value] of keys) {
+      if (value == null) this.write('removing', () => map.removeFeatureState(feature, key));
     }
   }
 
   private feature(id: string): { source: string; sourceLayer?: string; id: string } {
-    const { source, sourceLayer } = this.target;
+    const { source, sourceLayer } = this.where;
     return sourceLayer === undefined ? { source, id } : { source, sourceLayer, id };
   }
 
