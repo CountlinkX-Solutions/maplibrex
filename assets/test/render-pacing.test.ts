@@ -19,9 +19,13 @@
  *   move never stalls on a render nobody asks for.
  * - The map has a `render` listener while a source on it is paced, and
  *   none after the last one stops.
+ * - The pacing of one source while it is wanted (`SourcePacing`, for a
+ *   moving layer and a trail, #185): on the map the source was last put
+ *   on, starting over with each source put there, given to the writer and
+ *   taken back once no longer wanted.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { paceWrites } from '../js/maplibrex/core/render-pacing';
+import { type PacedWrites, paceWrites, SourcePacing } from '../js/maplibrex/core/render-pacing';
 import { FakeMap } from './mocks/maplibre-gl';
 
 const EMPTY = { type: 'FeatureCollection', features: [] };
@@ -270,5 +274,96 @@ describe('the render listener', () => {
     render();
     afterRender();
     expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the pacing of one source while it is wanted (#185)', () => {
+  /** A writer that records the pacing it is given; `paced()` is the last. */
+  function writerOf() {
+    const pace = vi.fn((_paced: PacedWrites | undefined) => {});
+    return { pace, paced: () => pace.mock.calls.at(-1)?.[0] };
+  }
+
+  it('paces the writer on the map the source was put on, only while wanted, and gives it none once no longer', () => {
+    const writer = writerOf();
+    const release = vi.fn();
+    const pacing = new SourcePacing('a', writer, release);
+    pacing.want(true);
+    // Not on a map yet: nothing to pace by.
+    expect(writer.paced()).toBeUndefined();
+
+    pacing.added(map as never);
+    const paced = writer.paced()!;
+    expect(map.listenerCount('render')).toBe(1);
+    paced.wrote();
+    render();
+    afterRender();
+    expect(release).toHaveBeenCalledTimes(1);
+
+    pacing.want(false);
+    expect(writer.pace).toHaveBeenLastCalledWith(undefined);
+    expect(map.listenerCount('render')).toBe(0);
+  });
+
+  it('paces nothing for a source put on the map while not wanted', () => {
+    const writer = writerOf();
+    const pacing = new SourcePacing('a', writer, vi.fn());
+    pacing.added(map as never);
+
+    expect(writer.paced()).toBeUndefined();
+    expect(map.listenerCount('render')).toBe(0);
+  });
+
+  it('keeps its pacing while wanted again on the same map: a write waiting still waits', () => {
+    const writer = writerOf();
+    const pacing = new SourcePacing('a', writer, vi.fn());
+    pacing.added(map as never);
+    pacing.want(true);
+    const paced = writer.paced()!;
+    paced.wrote();
+
+    pacing.want(true);
+    expect(writer.paced()).toBe(paced);
+    expect(paced.mayWrite()).toBe(false);
+  });
+
+  it('starts over with each source put on the map, the same map too: the new source holds none of the writes', () => {
+    const writer = writerOf();
+    const pacing = new SourcePacing('a', writer, vi.fn());
+    pacing.want(true);
+    pacing.added(map as never);
+    const first = writer.paced()!;
+    first.wrote();
+
+    pacing.added(map as never);
+    const second = writer.paced()!;
+    expect(second).not.toBe(first);
+    expect(second.mayWrite()).toBe(true);
+    expect(map.listenerCount('render')).toBe(1);
+  });
+
+  it('follows the source to another map, and leaves the renders of the first', () => {
+    const writer = writerOf();
+    const pacing = new SourcePacing('a', writer, vi.fn());
+    pacing.want(true);
+    pacing.added(map as never);
+    const other = mapWith('a');
+
+    pacing.added(other as never);
+    expect(map.listenerCount('render')).toBe(0);
+    expect(other.listenerCount('render')).toBe(1);
+  });
+
+  it('stops on no map, and is not taken up again by being wanted', () => {
+    const writer = writerOf();
+    const pacing = new SourcePacing('a', writer, vi.fn());
+    pacing.want(true);
+    pacing.added(map as never);
+
+    pacing.stop();
+    expect(writer.pace).toHaveBeenLastCalledWith(undefined);
+    expect(map.listenerCount('render')).toBe(0);
+    pacing.want(true);
+    expect(map.listenerCount('render')).toBe(0);
   });
 });

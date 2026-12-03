@@ -58,7 +58,7 @@ import { followMap } from '../core/map-manager';
 
 import { logger } from '../core/logger';
 import { isEqual } from '../core/managed-item';
-import { type PublishedMarker, publishMarker } from '../core/marker-positions';
+import { type DrawnMarker, type PublishedMarker, publishMarker } from '../core/marker-positions';
 import { Mover, type Pose } from '../core/movement';
 import { given } from '../core/options';
 import { type EventPusher, push } from '../core/push';
@@ -207,6 +207,20 @@ function drawnPose(marker: maplibregl.Marker): Pose {
 /** Where the marker is now: where a move in progress has it by the clock, or where it is drawn. */
 function currentPose(state: MarkerHookState): Pose {
   return state.mover.pose() ?? drawnPose(state.marker);
+}
+
+/**
+ * Where the marker is drawn, for the rest of the library: dragged by the
+ * user, or drawn by a move in progress (#185), which a drag stops.
+ */
+function drawnMarker(state: MarkerHookState): DrawnMarker {
+  const drawn: DrawnMarker = drawnPose(state.marker);
+  if (state.isDragging()) {
+    drawn.dragged = true;
+  } else if (state.mover.target()) {
+    drawn.moving = true;
+  }
+  return drawn;
 }
 
 /** Draw the marker at `pose`: a frame of a move, or a jump (#136). */
@@ -439,9 +453,7 @@ export const MarkerHook: LiveViewHook = {
         };
         followDrags(state);
         this._maplibrex_marker = state;
-        state.published = publishMarker(config.mapId || 'default', current.id, () =>
-          state.isDragging() ? { ...drawnPose(state.marker), dragged: true } : drawnPose(state.marker)
-        );
+        state.published = publishMarker(config.mapId || 'default', current.id, () => drawnMarker(state));
         logger.debug(`[MaplibreX] Marker "${current.id}" created`);
 
         return (mapRemoved) => {

@@ -130,6 +130,33 @@ describe('onMarkerMove', () => {
     expect(heard).toHaveBeenLastCalledWith({ lngLat: [2, 2], rotation: 0 });
   });
 
+  it('says while a move with transition draws the marker, and no more from the last frame of the move (#185)', () => {
+    const m = mountHook(MarkerHook, moving);
+    const heard = vi.fn();
+    listen('map', 'truck', heard);
+
+    m.update({ ...moving, lngLat: [10, 0] });
+    clock.frame(500);
+    expect(heard).toHaveBeenLastCalledWith(expect.objectContaining({ moving: true }));
+    expect(markerPosition('map', 'truck')).toMatchObject({ moving: true });
+
+    clock.frame(1000);
+    expect(heard).toHaveBeenLastCalledWith({ lngLat: [10, 0], rotation: 0 });
+    expect(markerPosition('map', 'truck')).toEqual({ lngLat: [10, 0], rotation: 0 });
+  });
+
+  it('does not say it moves once a drag stops the move (#185)', () => {
+    const m = mountHook(MarkerHook, { ...moving, draggable: true });
+    const heard = vi.fn();
+    listen('map', 'truck', heard);
+    m.update({ ...moving, draggable: true, lngLat: [10, 0] });
+    clock.frame(500);
+
+    Marker.instances[0].pointerDown();
+    map.emit('mousemove', { lngLat: [2, 2] });
+    expect(heard).toHaveBeenLastCalledWith({ lngLat: [2, 2], rotation: 0, dragged: true });
+  });
+
   it('hears nothing when only something else changes', () => {
     const m = mountHook(MarkerHook, base);
     const heard = vi.fn();

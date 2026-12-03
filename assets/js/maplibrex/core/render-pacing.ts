@@ -24,7 +24,16 @@
  * One pacing for each map. A render lets the writes go only when it saw
  * every paced source of the map that waits settled, and then lets all of
  * them go in the same task: sources written after renders of their own
- * could keep the map busy by turns.
+ * could keep the map busy by turns. So the moving sources of one map
+ * advance together, at the pace of the slowest.
+ *
+ * What is paced (`SourcePacing`): the source of a layer while it has
+ * `transition` or its points move (core/point-transitions.ts), and the
+ * source of a trail while what it follows moves (hooks/trail-hook.ts,
+ * #185), which a marker or a layer with `transition` would otherwise write
+ * on every frame of a move, before the render, as the layer did. The
+ * pacing starts over on each source put on the map, which holds none of
+ * the writes, and stops with what is paced.
  *
  * A render nobody asks for. A write makes MapLibre render once its worker
  * is done with it, and that render lets the next write go. So that a move
@@ -145,4 +154,56 @@ export function paceWrites(map: MapLibreMap, sourceId: string, release: () => vo
     },
     stop: () => own.delete(paced)
   };
+}
+
+/** What writes a source paced by a PacedWrites, or, given none, no longer: a FeatureWriter. */
+export interface PacedWriter {
+  pace(paced: PacedWrites | undefined): void;
+}
+
+/**
+ * The pacing of the writes of the source `sourceId`, while they are wanted
+ * paced, by the renders of the map the source was last put on: `writer` is
+ * given it, or none once it is no longer wanted, and `release` writes what
+ * waited once a render lets it go.
+ */
+export class SourcePacing {
+  /** The map the source was last put on. */
+  private map?: MapLibreMap;
+  private wanted = false;
+  /** The pacing, and the map it follows, while one is wanted. */
+  private pacing?: { map: MapLibreMap; writes: PacedWrites };
+
+  constructor(
+    private readonly sourceId: string,
+    private readonly writer: PacedWriter,
+    private readonly release: () => void
+  ) {}
+
+  /** The source was put on `map`: while wanted, a new pacing there, the new source holding none of the writes. */
+  added(map: MapLibreMap | undefined): void {
+    this.map = map;
+    this.pace(true);
+  }
+
+  /** Pace the writes while `wanted`, or no longer, which lets what waited go. */
+  want(wanted: boolean): void {
+    this.wanted = wanted;
+    this.pace(false);
+  }
+
+  /** Pace no more: no longer wanted, and on no map until the source is put on one again. */
+  stop(): void {
+    this.map = undefined;
+    this.want(false);
+  }
+
+  /** Pace by the renders of the map, while wanted: `again`, with a new pacing also on the same map. */
+  private pace(again: boolean): void {
+    const map = this.wanted ? this.map : undefined;
+    if (!again && this.pacing?.map === map) return;
+    this.pacing?.writes.stop();
+    this.pacing = map && { map, writes: paceWrites(map, this.sourceId, this.release) };
+    this.writer.pace(this.pacing?.writes);
+  }
 }

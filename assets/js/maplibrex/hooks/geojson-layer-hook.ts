@@ -334,7 +334,8 @@ export const GeoJSONLayerHook: LiveViewHook = {
       // Before the source: its first add tells where the points are.
       const published = publishPoints(mapId, layerId, {
         ids: () => writer.ids(),
-        position: (id) => positionOf(writer.drawnGeometry(id))
+        position: (id) => positionOf(writer.drawnGeometry(id)),
+        moving: () => transitions.moving
       });
       const stopPublishing = writer.onDrawn((ids) => published.moved(ids));
       const source = new ManagedSource(mapId, sourceId, desiredSource(config, data, commanded), {

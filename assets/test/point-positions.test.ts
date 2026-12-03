@@ -133,6 +133,26 @@ describe('the registry', () => {
     expect(heard).toEqual([[{ a: [0, 0] }, true]]);
   });
 
+  it('tells its listeners whether the publisher has points on their way, and none once it ends (#185)', () => {
+    const heard: boolean[] = [];
+    listening.push(onPointMoves('map', 'layer', (_positions, _all, moving) => heard.push(moving)));
+    let moving = false;
+    const published = publishPoints('map', 'layer', { ids: () => ['a'], position: () => [0, 0], moving: () => moving });
+
+    moving = true;
+    published.moved(['a']);
+    published.moved(undefined);
+    published.unpublish();
+    expect(heard).toEqual([false, true, true, false]);
+  });
+
+  it('tells that a publisher that says nothing of moves has no points on their way', () => {
+    const heard: boolean[] = [];
+    listening.push(onPointMoves('map', 'layer', (_positions, _all, moving) => heard.push(moving)));
+    publishPoints('map', 'layer', { ids: () => ['a'], position: () => [0, 0] }).moved(['a']);
+    expect(heard).toEqual([false, false]);
+  });
+
   it('keeps calling the other listeners when one throws', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     listening.push(
@@ -202,6 +222,30 @@ describe('a geojson layer', () => {
     clock.frame(1000);
     renderMap(map);
     expect(heard.at(-1)).toEqual([{ a: [10, 0] }, false]);
+  });
+
+  it('tells that points move while a move with transition draws them, and no more from its last frame (#185)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const m = mountFleet(collection([vehicle('a', 0), vehicle('b', 5)]), { transition: 1000 });
+    const heard: boolean[] = [];
+    listening.push(onPointMoves('map', ID, (_positions, _all, moving) => heard.push(moving)));
+
+    rerender(m, collection([vehicle('a', 10), vehicle('b', 5)]), { transition: 1000 });
+    expect(heard.at(-1)).toBe(true);
+    clock.frame(500);
+    renderMap(map);
+    expect(heard.at(-1)).toBe(true);
+    // The move ends on the frame loop, at its destination.
+    clock.frame(1000);
+    expect(heard.at(-1)).toBe(false);
+  });
+
+  it('tells that no point moves without transition', () => {
+    const m = mountFleet(collection([vehicle('a', 0)]));
+    const heard: boolean[] = [];
+    listening.push(onPointMoves('map', ID, (_positions, _all, moving) => heard.push(moving)));
+    rerender(m, collection([vehicle('a', 10)]));
+    expect(heard).toEqual([false]);
   });
 
   it('has no positions for data whose features have no ids of their own', () => {

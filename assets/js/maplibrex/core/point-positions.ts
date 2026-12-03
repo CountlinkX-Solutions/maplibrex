@@ -13,7 +13,9 @@
  *
  * A position is that of a Point feature with an id of its own (the ids the
  * layer's FeatureWriter finds its features by), where it is drawn: on its
- * way during a move. Other features have none.
+ * way during a move. Other features have none. Each change also says
+ * whether points of the layer are still on their way, so that a trail
+ * writes its line as the layer writes its points while they move (#185).
  */
 
 import type { FeatureId } from './feature-diff';
@@ -24,15 +26,23 @@ export interface PointSource {
   ids(): Iterable<FeatureId>;
   /** Where the feature `id` is drawn, for a Point; undefined for any other feature, or one the layer does not have. */
   position(id: FeatureId): Position | undefined;
+  /** Whether points are on their way now, in moves with `transition` (#185). None: never. */
+  moving?(): boolean;
 }
 
 /**
  * Called with where features are drawn now, by id: undefined for one gone,
  * or no longer a Point. With `all`, these are all of the layer's points,
  * and any other feature is gone: when the layer comes on its map, when its
- * ids change meaning, and, with none, when it goes.
+ * ids change meaning, and, with none, when it goes. `moving`: whether
+ * points of the layer are still on their way, false from the frame that
+ * ends the last move (#185).
  */
-export type PointMoveListener = (positions: ReadonlyMap<FeatureId, Position | undefined>, all: boolean) => void;
+export type PointMoveListener = (
+  positions: ReadonlyMap<FeatureId, Position | undefined>,
+  all: boolean,
+  moving: boolean
+) => void;
 
 /** What GeoJSONLayerHook tells about a layer it published. */
 export interface PublishedPoints {
@@ -76,9 +86,10 @@ function allOf(source: PointSource): Map<FeatureId, Position> {
 }
 
 function notify(entry: Entry, positions: ReadonlyMap<FeatureId, Position | undefined>, all: boolean): void {
+  const moving = entry.source?.moving?.() ?? false;
   for (const listener of [...entry.listeners]) {
     try {
-      listener(positions, all);
+      listener(positions, all, moving);
     } catch (error) {
       console.error('[MaplibreX] Error in a listener of point moves:', error);
     }
@@ -101,7 +112,7 @@ export function pointPositions(mapId: string, layerId: string): ReadonlyMap<Feat
 export function onPointMoves(mapId: string, layerId: string, listener: PointMoveListener): () => void {
   const key = keyOf(mapId, layerId);
   const entry = entryOf(key);
-  const own: PointMoveListener = (positions, all) => listener(positions, all);
+  const own: PointMoveListener = (positions, all, moving) => listener(positions, all, moving);
   entry.listeners.add(own);
   return () => {
     entry.listeners.delete(own);

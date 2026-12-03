@@ -5,8 +5,9 @@
  * and the marker's, and says each time the marker is drawn somewhere else
  * or turned: on each frame of a move, on a jump, as the user drags it.
  * Other code of the library, such as a camera that follows a marker (#139),
- * asks where a marker is drawn now and listens for its moves without
- * knowing about the hook. Internal: the bundle exports none of it.
+ * or a trail (#140), asks where a marker is drawn now and listens for its
+ * moves without knowing about the hook; a trail also hears whether a move
+ * draws it (#185). Internal: the bundle exports none of it.
  *
  * The position is MapLibre's for the marker, whose longitude may be a whole
  * number of turns off the one given, on the copy of the world it is drawn on.
@@ -18,6 +19,11 @@ export interface DrawnMarker {
   rotation: number;
   /** Set while the user drags the marker: the pointer places it (#139). */
   dragged?: true;
+  /**
+   * Set while a move with `transition` draws the marker, frame by frame, up
+   * to its last frame, which is drawn without it (#185).
+   */
+  moving?: true;
 }
 
 /** Called with where the marker is drawn now, or `undefined` when it has left its map. */

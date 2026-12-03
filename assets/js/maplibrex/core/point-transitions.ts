@@ -35,7 +35,9 @@
  * instead, on the frame loop, the source would never be settled at the end
  * of one, and the map would neither load nor go idle while points move.
  * The pacing starts over on each source put on the map, and stops with the
- * layer, or once there is no `transition` and nothing moves.
+ * layer, or once there is no `transition` and nothing moves. A trail that
+ * follows the points hears whether they move (`moving`), and paces its own
+ * writes with the layer's while they do (#185).
  *
  * What applies at once, as without `transition`: every geometry but a
  * Point, a feature that comes or goes (and the move of one that goes), a
@@ -61,7 +63,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { FeatureWriter } from './feature-writer';
 import type { Drawing, Feature, FeatureId, FeatureMove, Geometry } from './feature-diff';
 import { type MoveOf, Movers, type Pose, type Position } from './movement';
-import { type PacedWrites, paceWrites } from './render-pacing';
+import { SourcePacing } from './render-pacing';
 
 export interface TransitionOptions {
   /** How long a move takes, in milliseconds. None, or 0: new positions apply at once. */
@@ -109,16 +111,16 @@ export class PointTransitions {
   private listenedHeading?: string | null;
   /** A source is being put on the map with all of the data: the moves it tells of apply at once. */
   private adding = false;
-  /** The map the source was last put on, whose renders pace its writes (#181). */
-  private map?: MapLibreMap;
-  /** The pacing of the writes, and the map it follows, while one is wanted. */
-  private pacing?: { map: MapLibreMap; writes: PacedWrites };
+  /** The pacing of the writes by the renders of the map the source was last put on (#181). */
+  private readonly pacing: SourcePacing;
 
   /** @param sourceId the id of the source `writer` writes to, on its map */
   constructor(
     private readonly writer: FeatureWriter,
-    private readonly sourceId: string
-  ) {}
+    sourceId: string
+  ) {
+    this.pacing = new SourcePacing(sourceId, writer, () => this.release());
+  }
 
   /** Take new options: they apply to the moves that start from now on. Clustering ends the moves in progress. */
   configure(options: TransitionOptions): void {
@@ -133,8 +135,7 @@ export class PointTransitions {
    * writes starts over, on that map: the new source holds none of them.
    */
   sourceAdded(add: () => void, map?: MapLibreMap): void {
-    this.map = map;
-    this.pace(this.wanted, true);
+    this.pacing.added(map);
     this.adding = true;
     try {
       add();
@@ -149,8 +150,12 @@ export class PointTransitions {
     this.finish();
     this.stopListening?.();
     this.stopListening = undefined;
-    this.map = undefined;
-    this.pace(false);
+    this.pacing.stop();
+  }
+
+  /** Whether points are on their way now (#185). */
+  get moving(): boolean {
+    return this.movers.size > 0;
   }
 
   /** Whether new positions move. */
@@ -170,7 +175,7 @@ export class PointTransitions {
    */
   private listen(): void {
     const wanted = this.wanted;
-    this.pace(wanted);
+    this.pacing.want(wanted);
     const heading = this.options.heading || undefined;
     if (wanted && this.stopListening && heading === this.listenedHeading) return;
     this.stopListening?.();
@@ -261,19 +266,6 @@ export class PointTransitions {
     }
     this.writer.draw(drawings);
     if (this.movers.size === 0) this.listen();
-  }
-
-  /**
-   * Pace the writes by the renders of the map the source is on while
-   * `wanted`, or no longer, which lets what waited go. `again`: with a new
-   * pacing, also on the same map, for a source just put on it.
-   */
-  private pace(wanted: boolean, again = false): void {
-    const map = wanted ? this.map : undefined;
-    if (!again && this.pacing?.map === map) return;
-    this.pacing?.writes.stop();
-    this.pacing = map && { map, writes: paceWrites(map, this.sourceId, () => this.release()) };
-    this.writer.pace(this.pacing?.writes);
   }
 
   /** A render let the writes go: a frame of the moves, where the clock has them, goes with what else waits. */
