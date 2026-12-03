@@ -890,12 +890,14 @@ describe('JS commands, in the browser (#22)', () => {
     const m = mountLayer();
 
     expect(commands(add).map(([type]) => type).sort()).toEqual([
+      'maplibrex:layer_hover',
       'maplibrex:layer_remove_feature_state',
       'maplibrex:layer_set_data',
       'maplibrex:layer_set_feature_state',
       'maplibrex:layer_set_filter',
       'maplibrex:layer_set_layout_property',
-      'maplibrex:layer_set_paint_property'
+      'maplibrex:layer_set_paint_property',
+      'maplibrex:layer_unhover'
     ]);
     m.destroy();
     expect(commands(remove)).toEqual(commands(add));

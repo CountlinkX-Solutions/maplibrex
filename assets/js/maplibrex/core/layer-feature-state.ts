@@ -111,8 +111,12 @@ export class LayerFeatureState {
     return undefined;
   }
 
-  /** Warn, once, of an id that gets state MapLibre will not draw (core/feature-state-table.ts). */
-  private checkIds(ids: readonly string[]): void {
+  /**
+   * Warn, once, of an id that gets state MapLibre will not draw
+   * (core/feature-state-table.ts): one given state here, or hovered from
+   * outside the map (core/layer-hover.ts).
+   */
+  checkIds(ids: readonly string[]): void {
     if (ids.length === 0) return;
     const idless = this.rules.idless?.();
     if (idless !== undefined) {

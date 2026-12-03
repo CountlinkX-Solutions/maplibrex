@@ -29,9 +29,12 @@
  * state on the source, which freezes the map; 6.20.0 guards it. Nor does it
  * write to a source that refuses the state (`stateRefusal`): a GeoJSON
  * source given a source layer, or with `generateId`; a vector tile source
- * without one. The keys set by other code, the application's own
- * JavaScript among them, are never touched, unless a table holds the same
- * key.
+ * without one. The one exception is a table of the ids MapLibre gives the
+ * features (`generatedIds`), the hover of the feature under the pointer
+ * (core/layer-hover.ts): a source with `generateId` takes its state, and
+ * that of no other table, whose values the record keeps but does not show
+ * there. The keys set by other code, the application's own JavaScript
+ * among them, are never touched, unless a table holds the same key.
  *
  * In one table, the attribute acts on a key only when its value for that
  * key changes, so a command that set the key since holds until then;
@@ -92,10 +95,17 @@ export interface Removal {
 /** Keys by feature id, as held or changed: in a change, a `null` value removes its key. */
 type StateTable = globalThis.Map<string, globalThis.Map<string, unknown>>;
 
-/** What a table hears from its record. */
-export interface TableHooks {
+/** What a table hears from its record, and what it holds. */
+export interface TableOptions {
   /** MapLibre holds a new source object for the target, which the record gives the state. */
   sourceAdded?: () => void;
+  /**
+   * The table holds the ids MapLibre gives the features, as it reports them
+   * now, for no longer than they stay with their features: a source with
+   * `generateId`, which numbers them in the order of the data, takes its
+   * state (#171).
+   */
+  generatedIds?: boolean;
 }
 
 /** The keys `Style.setFeatureState` refuses, with an error event. */
@@ -105,7 +115,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** `value` as a log line shows it: JSON, cut short. */
-function shown(value: unknown): string {
+export function shown(value: unknown): string {
   const text = JSON.stringify(value) ?? String(value);
   return text.length > 80 ? `${text.slice(0, 77)}...` : text;
 }
@@ -129,22 +139,37 @@ function given(states: FeatureStates | undefined): StateTable {
  * does not stay with its feature.
  */
 export function stateRefusal(source: object | undefined, target: StateTarget): string | undefined {
-  const found = source as { type?: unknown; serialize?: () => { generateId?: unknown } | undefined } | undefined;
+  const found = source as { type?: unknown } | undefined;
   const name = `its source "${target.source}"`;
-  if (found?.type === 'geojson') {
-    if (target.sourceLayer !== undefined) {
-      return `${name} is a GeoJSON source, which has no source layers: leave out source_layer`;
-    }
-    if (typeof found.serialize === 'function' && found.serialize()?.generateId === true) {
-      return (
-        `${name} has generateId, which numbers the features in the order of the data, so that an id ` +
-        'does not stay with its feature; give the features ids of their own (an "id", or promoteId)'
-      );
-    }
-  } else if (found?.type === 'vector' && target.sourceLayer === undefined) {
+  if (found?.type === 'geojson' && target.sourceLayer !== undefined) {
+    return `${name} is a GeoJSON source, which has no source layers: leave out source_layer`;
+  }
+  if (found?.type === 'vector' && target.sourceLayer === undefined) {
     return `${name} is a vector tile source, which needs a source layer: give the layer source_layer`;
   }
+  if (numbersFeatures(source, target)) {
+    return (
+      `${name} has generateId, which numbers the features in the order of the data, so that an id ` +
+      'does not stay with its feature; give the features ids of their own (an "id", or promoteId)'
+    );
+  }
   return undefined;
+}
+
+/**
+ * Whether `source`, a source object MapLibre holds, is a GeoJSON source
+ * that numbers its features in the order of the data (`generateId`, read
+ * through its `serialize()`), and takes state for `target`, which has no
+ * source layer: the one refusal a table of generated ids writes through.
+ */
+function numbersFeatures(source: object | undefined, target: StateTarget): boolean {
+  const found = source as { type?: unknown; serialize?: () => { generateId?: unknown } | undefined } | undefined;
+  return (
+    found?.type === 'geojson' &&
+    target.sourceLayer === undefined &&
+    typeof found.serialize === 'function' &&
+    found.serialize()?.generateId === true
+  );
 }
 
 /** One table's value of a key. */
@@ -190,6 +215,8 @@ class FeatureStateRecord {
   private givenTo?: object;
   /** Why `givenTo` takes no state for the target, if it does not. */
   private refusal?: string;
+  /** `givenTo` numbers its features (`generateId`): it takes the state of the tables of generated ids only. */
+  private numbered = false;
   /** The keys whose value shown may differ from what the source holds, by feature id. */
   private dirty = new globalThis.Map<string, Set<string>>();
   private readonly tables = new Set<FeatureStateTable>();
@@ -267,10 +294,13 @@ class FeatureStateRecord {
     if (records.get(this.key) === this) records.delete(this.key);
   }
 
-  /** The value of `key` of feature `id` the source shows: the one set last. */
+  /** The value of `key` of feature `id` the source shows: the one set last, of a table the source takes state from. */
   private shown(id: string, key: string): unknown {
     let last: Entry | undefined;
-    for (const entry of this.entries.get(id)?.get(key) ?? []) if (!last || entry.order > last.order) last = entry;
+    for (const entry of this.entries.get(id)?.get(key) ?? []) {
+      if (this.numbered && !entry.table.generatedIds) continue;
+      if (!last || entry.order > last.order) last = entry;
+    }
     return last?.value;
   }
 
@@ -284,6 +314,7 @@ class FeatureStateRecord {
     this.given = new globalThis.Map();
     this.givenTo = source;
     this.refusal = stateRefusal(source, this.target);
+    this.numbered = numbersFeatures(source, this.target);
     for (const [id, keys] of this.entries) for (const key of keys.keys()) this.mark(id, key);
     for (const table of [...this.tables]) table.sourceAdded();
     this.send(map);
@@ -294,6 +325,7 @@ class FeatureStateRecord {
     this.given = new globalThis.Map();
     this.givenTo = undefined;
     this.refusal = undefined;
+    this.numbered = false;
     this.disposeIfDone();
   }
 
@@ -301,8 +333,9 @@ class FeatureStateRecord {
   private send(map: Map): void {
     const dirty = this.dirty;
     this.dirty = new globalThis.Map();
-    // A source that takes no state is given none, and so has nothing to take off.
-    if (this.refusal === undefined) {
+    // A source that takes no state is given none, and so has nothing to take off; one that
+    // numbers its features takes that of the tables of generated ids (see `shown`).
+    if (this.refusal === undefined || this.numbered) {
       for (const [id, keys] of dirty) this.sendFeature(map, id, keys);
     }
     this.disposeIfDone();
@@ -381,7 +414,7 @@ export class FeatureStateTable {
   constructor(
     private readonly mapId: string,
     target: StateTarget,
-    private readonly hooks: TableHooks = {}
+    private readonly options: TableOptions = {}
   ) {
     this.record = recordFor(mapId, target);
     this.record.attach(this);
@@ -390,6 +423,11 @@ export class FeatureStateTable {
   /** Where the state goes. */
   get target(): StateTarget {
     return this.record.target;
+  }
+
+  /** Whether the table holds the ids MapLibre gives the features (`TableOptions.generatedIds`). */
+  get generatedIds(): boolean {
+    return this.options.generatedIds === true;
   }
 
   /** The state this table holds for feature `id`. */
@@ -493,7 +531,7 @@ export class FeatureStateTable {
 
   /** For the record: MapLibre holds a new source object for the target. */
   sourceAdded(): void {
-    if (!this.released) this.hooks.sourceAdded?.();
+    if (!this.released) this.options.sourceAdded?.();
   }
 
   /** Take every value this table holds off the record. */
@@ -526,7 +564,7 @@ export class FeatureStateTable {
 }
 
 /** Why `payload` is not an object of the keys `allowed` only, if it is not. */
-function otherKeys(payload: unknown, allowed: readonly string[]): string | undefined {
+export function otherKeys(payload: unknown, allowed: readonly string[]): string | undefined {
   if (!isObject(payload)) return `its payload must be a map, got ${shown(payload)}`;
   const other = Object.keys(payload).filter((key) => !allowed.includes(key));
   if (other.length === 0) return undefined;

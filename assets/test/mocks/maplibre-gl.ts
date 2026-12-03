@@ -1390,6 +1390,38 @@ export class FakeMap extends Emitter {
   });
   getLayer = vi.fn((id: string) => this.layers.get(id));
   getLayersOrder = (): string[] => [...this.layerOrder];
+
+  /**
+   * MapLibre's `queryRenderedFeatures(point, { layers })`: the features of
+   * the layers `layers` names (every layer, without it) drawn under
+   * `point`, topmost first. The mock draws nothing: a test says what each
+   * layer has under a point with `drawFeatures`, and the layers report it
+   * in their order from the top. As in MapLibre (`Style.queryRenderedFeatures`,
+   * 6.5.0 and 5.15.0 `src/style/style.ts`), a layer that is not in the style
+   * fires an error event, and nothing is found.
+   */
+  queryRenderedFeatures = vi.fn((point?: unknown, options: { layers?: string[] } = {}): any[] => {
+    const layers = options.layers ?? [...this.layerOrder];
+    const missing = layers.find((id) => !this.layers.has(id));
+    if (missing !== undefined) {
+      this.fireError(`The layer '${missing}' does not exist in the map's style and cannot be queried for features.`);
+      return [];
+    }
+    const fromTop = [...this.layerOrder].reverse().filter((id) => layers.includes(id));
+    return fromTop.flatMap((id) => this.featuresDrawn.get(id)?.(point) ?? []);
+  });
+
+  /** What each layer draws under a point, for `queryRenderedFeatures`; see `drawFeatures`. */
+  private featuresDrawn = new Map<string, (point: any) => any[]>();
+
+  /**
+   * Make layer `layerId` draw `features` under any point, or under each
+   * point what `features` gives for it, topmost first, for
+   * `queryRenderedFeatures`; again for the layer added again.
+   */
+  drawFeatures(layerId: string, features: any[] | ((point: any) => any[])): void {
+    this.featuresDrawn.set(layerId, typeof features === 'function' ? features : () => features);
+  }
   /** Asks for a frame; the mock draws none: `renderFrame()` draws one. */
   triggerRepaint = vi.fn();
   /**

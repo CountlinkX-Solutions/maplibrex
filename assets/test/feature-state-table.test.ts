@@ -28,7 +28,7 @@ const STYLE = (sources: Record<string, unknown>) => ({ version: 8, sources, laye
 
 let map: FakeMap;
 
-function table(sourceLayer?: string, hooks?: { sourceAdded?: () => void }): FeatureStateTable {
+function table(sourceLayer?: string, hooks?: { sourceAdded?: () => void; generatedIds?: boolean }): FeatureStateTable {
   return new FeatureStateTable('map', sourceLayer === undefined ? { source: SOURCE } : { source: SOURCE, sourceLayer }, hooks);
 }
 
@@ -327,6 +327,32 @@ describe('a source that takes no state for the target', () => {
     expect(new FeatureStateTable('map', { source: 'tiles' }).sourceRefusal()).toMatch(/needs a source layer/);
     expect(new FeatureStateTable('map', { source: 'numbered' }).sourceRefusal()).toMatch(/has generateId/);
     expect(table().sourceRefusal()).toBeUndefined();
+  });
+
+  it('a GeoJSON source with generateId takes the state of an owner of the ids MapLibre gives, and of no other (#171)', () => {
+    map.addSource('numbered', { ...POINTS, generateId: true });
+    const third = { source: 'numbered', id: '3' };
+    const pointer = new FeatureStateTable('map', { source: 'numbered' }, { generatedIds: true });
+    const owner = new FeatureStateTable('map', { source: 'numbered' });
+
+    pointer.set({ 3: { hover: true } });
+    // Set last, but on ids that do not stay with their features: held, never shown.
+    owner.set({ 3: { hover: false, selected: true } });
+    expect(map.getFeatureState(third)).toEqual({ hover: true });
+
+    pointer.remove(['3'], 'hover');
+    expect(map.getFeatureState(third)).toEqual({});
+    // The value shown is written again when a key changes; the owner's never.
+    for (const call of map.setFeatureState.mock.calls) expect(call).toEqual([third, { hover: true }]);
+    expect(pointer.sourceRefusal()).toMatch(/has generateId/);
+  });
+
+  it('nor does a GeoJSON source given a source layer take the state of an owner of generated ids', () => {
+    const pointer = table('regions', { generatedIds: true });
+
+    pointer.set({ 'V-21': { hover: true } });
+
+    expect(map.setFeatureState).not.toHaveBeenCalled();
   });
 });
 

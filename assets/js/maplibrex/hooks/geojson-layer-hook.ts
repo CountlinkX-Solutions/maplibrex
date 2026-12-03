@@ -78,6 +78,13 @@
  * once when one gets state without it. A feature state push for a layer no
  * mounted hook has is refused as `layer:update_data` is.
  *
+ * Hover (#171). `hover` in `data-config` gives the feature under the
+ * pointer the feature state `hover`, and the commands `hover` and
+ * `unhover`, pushes and DOM events, light one feature from outside the map
+ * (core/layer-hover.ts), through the same record of the layer's source,
+ * checked against the same rules: with `generateId` the pointer lights the
+ * features all the same, while `hover` from outside is refused.
+ *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
  * names, or all with `"all"`):
@@ -105,6 +112,7 @@ import { idPlace, noChanges, readChanges, withChanges } from '../core/feature-ch
 import { FeatureWriter } from '../core/feature-writer';
 import { FeatureStateTable } from '../core/feature-state-table';
 import { type FeatureStateRules, LayerFeatureState } from '../core/layer-feature-state';
+import { LayerHover } from '../core/layer-hover';
 import { FEATURE_STATE_COMMANDS, UPDATE_DATA, listenForUnmountedLayerUpdates, refuse, takePushes } from '../core/layer-pushes';
 import { PointTransitions, type TransitionOptions, positionOf } from '../core/point-transitions';
 import { type PublishedPoints, publishPoints } from '../core/point-positions';
@@ -141,6 +149,8 @@ interface GeoJSONLayerConfig {
   beforeId?: string | null;
   /** The CSS cursor over the layer's features (#114); see `cursorFor`, layer-hook.ts. */
   cursor?: string;
+  /** Whether the feature under the pointer has the feature state `hover` (#171); only `true` when set. */
+  hover?: boolean;
   /** How long a point takes to move to a new position, in milliseconds (#138). */
   transition?: number | null;
   /** The property holding a point's heading, which turns during a move (#138). */
@@ -184,6 +194,8 @@ interface GeoJSONLayerHookState {
   featureState: ElementData;
   /** The feature state the layer sets on its source (#170). */
   featureStates: LayerFeatureState;
+  /** The feature lit under the pointer, and from outside the map (#171). */
+  hover?: LayerHover;
 }
 
 interface GeoJSONLayerHookContext extends HookContext {
@@ -395,6 +407,14 @@ export const GeoJSONLayerHook: LiveViewHook = {
       this._maplibrex_geojson_layer = state;
       // With the source kept: set at once when it is on the map, and kept for its add otherwise.
       state.featureStates.attribute(state.featureState.value);
+      state.hover = new LayerHover(this, mapId, layerId, { source: sourceId }, {
+        component: `<.geojson_layer id="${layerId}">`,
+        idAdvice:
+          'give the features ids: an "id" that is a number, or a string of one, promote_id for ids such as "V-21", ' +
+          'or generate_id.',
+        checks: state.featureStates
+      });
+      state.hover.setEnabled(config.hover === true);
 
       const updateLayer = () => layer.update(desiredLayer(state.config, commanded));
       const commands: [string, (payload: any) => void][] = [
@@ -501,6 +521,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       }
       state.layer.setListeners(featureListenersFor(this, state.listeners));
       state.layer.setCursor(cursorFor(this, config.cursor));
+      state.hover?.setEnabled(config.hover === true);
     } catch (error) {
       console.error('[MaplibreX] Error updating GeoJSON layer:', error);
     }
@@ -511,7 +532,9 @@ export const GeoJSONLayerHook: LiveViewHook = {
     if (!state) return;
     this._maplibrex_geojson_layer = undefined;
     state.stopTaking();
-    // What it set comes off its source, as it goes, or off one a style change keeps (#170).
+    // A hover ends, the page told (#171); what it set comes off its source, as it goes, or off one a
+    // style change keeps (#170).
+    state.hover?.destroy();
     state.featureStates.table.release();
 
     try {
