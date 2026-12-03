@@ -17,7 +17,8 @@ import {
   REMOVED_STYLE,
   REMOVED_TWICE,
   ScaleControl,
-  type StyleSpec
+  type StyleSpec,
+  resetMocks
 } from './mocks/maplibre-gl';
 import type { FakeProgram, FakeWebGL } from './mocks/webgl';
 import { registerMap, resetEnvironment } from './helpers';
@@ -2850,6 +2851,43 @@ describe('FakeMap feature state', () => {
     map.removeFeatureState({ source: 's' });
     expect(map.getFeatureState({ source: 's', id: 2 })).toEqual({});
     expect(map.getFeatureState({ source: 't', id: 1 })).toEqual({ selected: true });
+  });
+
+  // maplibre-gl 5 (5.15.0 and 5.24.1, `SourceFeatureState.coalesceChanges`,
+  // `src/source/source_state.ts`) deletes the removed key from the feature's
+  // state object on the next frame, and throws there, on every frame after,
+  // for a feature that has no state on that source: the map freezes. The
+  // mock throws at the call, and records it, so that `resetMocks` fails the
+  // test even when the library caught it.
+  it('throws, as maplibre-gl 5 does on its next frames, for a key removed from a feature with no state on that source', () => {
+    const map = new FakeMap();
+    map.addSource('s', POINTS);
+    map.setFeatureState({ source: 's', id: 1 }, { selected: true });
+
+    expect(() => map.removeFeatureState({ source: 's', id: 2 }, 'selected')).toThrow(
+      'Cannot convert undefined or null to object'
+    );
+    expect(() => resetMocks()).toThrow(/removeFeatureState.*"selected".*feature "2".*no state/);
+    resetMocks();
+  });
+
+  it('keeps a feature whose state was removed, as MapLibre keeps its empty state: a key removed after does not throw', () => {
+    const map = new FakeMap();
+    map.addSource('s', POINTS);
+    map.addSource('tiles', { type: 'vector', url: 'tiles.json' });
+    map.setFeatureState({ source: 's', id: 1 }, { selected: true });
+    map.setFeatureState({ source: 'tiles', sourceLayer: 'roads', id: 7 }, { selected: true });
+
+    map.removeFeatureState({ source: 's', id: 1 });
+    map.removeFeatureState({ source: 'tiles', sourceLayer: 'roads' });
+
+    expect(() => map.removeFeatureState({ source: 's', id: 1 }, 'selected')).not.toThrow();
+    expect(() => map.removeFeatureState({ source: 'tiles', sourceLayer: 'roads', id: 7 }, 'selected')).not.toThrow();
+    // A source added again starts without any.
+    map.removeSource('s');
+    map.addSource('s', POINTS);
+    expect(() => map.removeFeatureState({ source: 's', id: 1 }, 'selected')).toThrow();
+    expect(() => resetMocks()).toThrow(/feature "1"/);
   });
 
   it('removes by source layer on a vector source, and refuses what MapLibre refuses, with its error events', () => {
