@@ -566,6 +566,8 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
     assert moduledoc =~ "layer:set_feature_state"
     assert moduledoc =~ "layer:remove_feature_state"
     assert moduledoc =~ "Layout properties cannot read feature state"
+    # A layer over its source sets state through the same record.
+    assert moduledoc =~ "the value the other layer set shows again"
 
     [doc] = for {{:function, :geojson_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
     assert doc =~ "`feature_state`"

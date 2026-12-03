@@ -260,9 +260,12 @@ property such as
 `"fill-opacity" => ["case", ["boolean", ["feature-state", "selected"], false], 0.9, 0.6]`;
 for string ids such as region codes, the source names the property that
 holds them, with `promote_id` on a `vector_tile_source` (see "Feature
-state" in `MaplibreX.Components.FillLayer`). Two layers on one source
-each manage only the state they set, and the same key set by both holds
-whichever set it last.
+state" in `MaplibreX.Components.FillLayer`); a `promote_id` map leaves the
+features of the source layers it does not name without any id. Two layers
+on one source, a `geojson_layer` on its own included, each manage only the
+state they set: when both set the same key of a feature, the value shown
+is the one set last, and when that layer takes it off, or goes, the value
+the other set shows again.
 
 The state your code sets with `map.setFeatureState` is your application's,
 as before 0.7.0. The layer sets and removes only the keys it set, so it
