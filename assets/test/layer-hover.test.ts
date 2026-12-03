@@ -628,7 +628,7 @@ describe('string ids that MapLibre reports as 0', () => {
     map.drawFeatures('zones', (at: { x: number }) => (at.x === 1 ? [point('Z-1', 1)] : at.x === 2 ? [point('Z-2', 2)] : []));
     map.drawFeatures('zones-ring', (at: { x: number }) => (at.x === 2 ? [point('Z-2', 2)] : []));
     // As MapLibre reports them: all as 0.
-    expect(map.queryRenderedFeatures({ x: 1, y: 0 }, { layers: ['zones'] })[0].id).toBe(0);
+    expect(map.queryRenderedFeatures([1, 0], { layers: ['zones'] })[0].id).toBe(0);
 
     move(map, 1);
     move(map, 2);

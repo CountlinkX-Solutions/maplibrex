@@ -88,6 +88,12 @@
  * reports them as 0 under the pointer (`unreadableIdOf`), for itself and
  * the layers over its source.
  *
+ * Hit width (#173). With `hitWidth` in `data-config`, a number of pixels,
+ * the layer answers the pointer within that many pixels of what it draws,
+ * as the other layers do (`LayerPointer`, core/layer-pointer.ts): its
+ * click, hover and leave events, its cursor and its hover. Without it,
+ * MapLibre's own layer listeners, as before.
+ *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
  * names, or all with `"all"`):
@@ -116,6 +122,7 @@ import { FeatureWriter } from '../core/feature-writer';
 import { FeatureStateTable, needsPromoteId } from '../core/feature-state-table';
 import { type FeatureStateRules, LayerFeatureState } from '../core/layer-feature-state';
 import { LayerHover } from '../core/layer-hover';
+import { LayerPointer, type PointerWants, hitWidthOf } from '../core/layer-pointer';
 import { FEATURE_STATE_COMMANDS, UPDATE_DATA, listenForUnmountedLayerUpdates, refuse, takePushes } from '../core/layer-pushes';
 import { PointTransitions, type TransitionOptions, positionOf } from '../core/point-transitions';
 import { type PublishedPoints, publishPoints } from '../core/point-positions';
@@ -154,6 +161,8 @@ interface GeoJSONLayerConfig {
   cursor?: string;
   /** Whether the feature under the pointer has the feature state `hover` (#171); only `true` when set. */
   hover?: boolean;
+  /** How many pixels around what the layer draws answer the pointer (#173); only when set. */
+  hitWidth?: number;
   /** How long a point takes to move to a new position, in milliseconds (#138). */
   transition?: number | null;
   /** The property holding a point's heading, which turns during a move (#138). */
@@ -189,6 +198,8 @@ interface GeoJSONLayerHookState {
   layer: ManagedLayer;
   /** Every click and hover listener of the layer, made once; those it asks for are on the map. */
   listeners: Record<string, LayerListener>;
+  /** Where the layer's pointer events come from: MapLibre's layer listeners, or its hit width (#173). */
+  pointer: LayerPointer;
   /** Stop taking the commands dispatched to the element. */
   stopCommands: () => void;
   /** Stop taking the pushes for the layer's id, for the check for unmounted layers. */
@@ -404,11 +415,15 @@ export const GeoJSONLayerHook: LiveViewHook = {
       });
       managed = source;
       const listeners = featureListeners(this, layerId);
+      const wants: PointerWants = { listeners: featureListenersFor(this, listeners), cursor: cursorFor(this, config.cursor) };
+      const kept = LayerPointer.layerOptions(hitWidthOf(config.hitWidth), wants);
       const layer = new ManagedLayer(mapId, layerId, desiredLayer(config, commanded), {
         label: `GeoJSON layer "${layerId}"`,
-        listeners: featureListenersFor(this, listeners),
-        cursor: cursorFor(this, config.cursor)
+        listeners: kept.listeners,
+        cursor: kept.cursor
       });
+      const pointer = new LayerPointer(mapId, layerId);
+      pointer.set(layer, hitWidthOf(config.hitWidth), wants);
       const state: GeoJSONLayerHookState = {
         config,
         configText,
@@ -421,6 +436,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
         stopPublishing,
         layer,
         listeners,
+        pointer,
         stopCommands: () => {},
         stopTaking: () => {},
         featureState: readData(this.el, FEATURE_STATE_ATTRIBUTE, undefined),
@@ -442,6 +458,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
           'or generate_id.',
         checks: state.featureStates
       });
+      state.hover.setHitWidth(hitWidthOf(config.hitWidth));
       state.hover.setEnabled(config.hover === true);
 
       const updateLayer = () => layer.update(desiredLayer(state.config, commanded));
@@ -550,8 +567,11 @@ export const GeoJSONLayerHook: LiveViewHook = {
       if (featureState !== previous.featureState || numbered(config) !== numbered(previous.config)) {
         state.featureStates.attribute(featureState.value);
       }
-      state.layer.setListeners(featureListenersFor(this, state.listeners));
-      state.layer.setCursor(cursorFor(this, config.cursor));
+      state.pointer.set(state.layer, hitWidthOf(config.hitWidth), {
+        listeners: featureListenersFor(this, state.listeners),
+        cursor: cursorFor(this, config.cursor)
+      });
+      state.hover?.setHitWidth(hitWidthOf(config.hitWidth));
       state.hover?.setEnabled(config.hover === true);
     } catch (error) {
       console.error('[MaplibreX] Error updating GeoJSON layer:', error);
@@ -573,6 +593,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       state.stopPublishing();
       state.published.unpublish();
       state.stopCommands();
+      state.pointer.destroy();
       state.transitions.destroy();
       // The layer first: its source cannot go while it uses it.
       state.layer.destroy();
