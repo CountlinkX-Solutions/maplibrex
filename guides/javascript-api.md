@@ -378,8 +378,10 @@ lit, as for feature state; a `geojson_layer` with `generate_id` lights
 its features too. MapLibre reports every GeoJSON id that is a string and
 not a number, such as `"Z-1"`, as 0 under the pointer: such ids need
 `promote_id`. A `geojson_layer` knows its data, and without `promote_id`
-it lights none of them, nor do the layers over its source; over a
-GeoJSON source of your own, give the source `promoteId`.
+it lights none of them, nor do the layers over its source: the whole
+source is left alone, so a feature of that data whose id is a number, 0
+included, is not lit either. Over a GeoJSON source of your own, give the
+source `promoteId`.
 
 Each time the feature under the pointer changes, the layer's element
 dispatches `maplibrex:feature_hovered`, which bubbles up to the document
@@ -387,8 +389,10 @@ and the window, with `layer_id` and `feature_id` in its `detail`:
 `feature_id` is the feature's id as MapLibre gives it, and `null` when
 the pointer is over none of the layer's features, also when a hover ends
 for any of the reasons above. Listen for it on the window, which hears
-every one, the last one of a layer LiveView removes included. In
-TypeScript, the detail is a `FeatureHoveredDetail`. Here the layer is
+every one. When the layer is removed, the window hears `null` at once;
+during a change of the map's style, the map may still draw the feature
+lit until the new style is in place. In TypeScript, the detail is a
+`FeatureHoveredDetail`. Here the layer is
 `<.geojson_layer id="zones" ... hover>`, and the table beside the map has
 a row `<tr id={"zone-#{zone.id}"}>` for each zone, which lights up while
 the pointer is over its zone on the map:

@@ -107,9 +107,11 @@ defmodule MaplibreX.Components.Hover do
     dispatches `maplibrex:feature_hovered`, a DOM event that bubbles up to
     the window, with `layer_id` and `feature_id` in its `detail`, `nil` in
     Elixir terms (`null`) when no feature is under the pointer. The window
-    hears every one, the last one of a layer LiveView removes included: your
-    JavaScript can light a row of a table with it, or send it to the
-    server from a hook (see "Hover" in the JavaScript API guide).
+    hears every one: your JavaScript can light a row of a table with it, or
+    send it to the server from a hook (see "Hover" in the JavaScript API
+    guide). When the layer is removed, the window hears `null` at once;
+    during a change of the map's style, the map may still draw the feature
+    lit until the new style is in place.
 
     From outside the map, `hover/2` lights one feature of the layer, and
     `unhover/1` takes it off, in the browser: a row of a table can light its
@@ -145,7 +147,9 @@ defmodule MaplibreX.Components.Hover do
     Features with ids that are strings and not numbers, such as `"Z-1"`,
     need `promote_id`: MapLibre reports every one of them as 0 under the
     pointer. Without it, the layer lights none of them, and warns once; so
-    do the layer components drawn over its source.
+    do the layer components drawn over its source. It then leaves the whole
+    source alone: a feature of that data whose id is a number, 0 included,
+    is not lit either.
     """)
   end
 
@@ -155,7 +159,8 @@ defmodule MaplibreX.Components.Hover do
     numbers, such as `"Z-1"`, need the source's `promoteId`: MapLibre
     reports every one of them as 0 under the pointer. Over a
     `MaplibreX.Components.GeoJSONLayer`'s source, the layer knows its data:
-    without `promote_id` it lights none of them, and warns once. Over a
+    without `promote_id` it lights none of them, nor a feature of that data
+    whose id is a number, 0 included, and warns once. Over a
     GeoJSON source of your own it cannot tell them apart, and lights the id
     0 for each of them.
     """)
