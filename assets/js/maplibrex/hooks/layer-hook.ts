@@ -220,7 +220,8 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
 
         this._maplibrex_layer_listeners = featureListeners(this, config.id) ?? {};
         const [hitWidth, wants] = pointer(this, config);
-        const kept = LayerPointer.layerOptions(hitWidth, wants);
+        const layerPointer = new LayerPointer(config.mapId, config.id);
+        const kept = layerPointer.layerOptions(hitWidth, wants);
         const layer = new ManagedLayer(config.mapId, config.id, desiredLayer(config), {
           label: `${definition.name} "${config.id}"`,
           onFirstAdd: () => push(this, 'layer:added', { layer_id: config.id, layerId: config.id }),
@@ -228,8 +229,8 @@ export function createLayerHook(definition: LayerHookDefinition): LiveViewHook {
           cursor: kept.cursor
         });
         this._maplibrex_layer = layer;
-        this._maplibrex_pointer = new LayerPointer(config.mapId, config.id);
-        this._maplibrex_pointer.set(layer, hitWidth, wants);
+        this._maplibrex_pointer = layerPointer;
+        layerPointer.set(layer, hitWidth, wants);
         if (definition.featureState) {
           this._maplibrex_feature_state = new NamedSourceFeatureState(
             this,

@@ -287,6 +287,9 @@ describe.each(KINDS)('%s with hit_width', (_name, kind) => {
     expect(['click', 'mouseenter', 'mouseleave'].map((type) => map.listenerCount(type, kind.layerId))).toEqual([0, 0, 0]);
 
     m.update(kind.config(ALL));
+    // The enter it told is settled at the next move: not exactly on the line, a leave.
+    move(map, 10);
+    expect(pushed(m).map(([event]: [string]) => event)).toEqual(['layer:feature_mouseenter', 'layer:feature_mouseleave']);
     expect(map.getCanvas().style.cursor).toBe('');
     expect(['click', 'mouseenter', 'mouseleave'].map((type) => map.listenerCount(type, kind.layerId))).toEqual(plain);
     expect(map.listenerCount('click')).toBe(0);
@@ -296,6 +299,77 @@ describe.each(KINDS)('%s with hit_width', (_name, kind) => {
     m.destroy();
     expect(map.listenerCount('click')).toBe(0);
     expect(map.listenerCount('mousemove')).toBe(0);
+  });
+
+  describe('a new hit_width while the pointer is within reach: enters and leaves pair', () => {
+    const events = (m: MountedHook) => pushed(m).map(([event]: [string]) => event.replace('layer:feature_', ''));
+    /** MapLibre's own layer events, which the mock does not fire by itself. */
+    const mapLibreEnter = (map: FakeMap, x: number) =>
+      map.emit('mouseenter', kind.layerId, { ...pointerEvent('mouseenter', x), features: [A] });
+    const mapLibreLeave = (map: FakeMap, x: number) => map.emit('mouseleave', kind.layerId, pointerEvent('mouseleave', x));
+
+    it('12, 20, none, 12, 4, the pointer 6 px from a thin line: one leave for each enter', () => {
+      const { map, m } = setUp({ ...ALL, hitWidth: 12 });
+
+      move(map, 6);
+      m.update(kind.config({ ...ALL, hitWidth: 20 }));
+      move(map, 7);
+      m.update(kind.config(ALL));
+      move(map, 6);
+      m.update(kind.config({ ...ALL, hitWidth: 12 }));
+      move(map, 7);
+      m.update(kind.config({ ...ALL, hitWidth: 4 }));
+      move(map, 6);
+
+      expect(events(m)).toEqual(['mouseenter', 'mouseleave', 'mouseenter', 'mouseleave']);
+      expect(map.getCanvas().style.cursor).toBe('');
+    });
+
+    it('taken off with the pointer on the feature: no leave, and MapLibre’s next enter is not told again', () => {
+      const { map, m } = setUp({ ...ALL, hitWidth: 12 });
+      move(map, 1);
+
+      m.update(kind.config(ALL));
+      // MapLibre's layer listener fires its enter from the same move, after the library's own listener.
+      const settling = pointerEvent('mousemove', 0);
+      map.emit('mousemove', settling);
+      map.emit('mouseenter', kind.layerId, { ...settling, type: 'mouseenter', features: [A] });
+      mapLibreLeave(map, 40);
+      // From another move, MapLibre's enter is told.
+      mapLibreEnter(map, 0);
+
+      expect(events(m)).toEqual(['mouseenter', 'mouseleave', 'mouseenter']);
+    });
+
+    it('taken off, then the pointer leaves the map: one leave', () => {
+      const { map, m } = setUp({ ...ALL, hitWidth: 12 });
+      move(map, 6);
+
+      m.update(kind.config(ALL));
+      mouseout(map, null);
+
+      expect(events(m)).toEqual(['mouseenter', 'mouseleave']);
+    });
+
+    it('given while MapLibre told an enter: no second enter, and a leave once out of reach', () => {
+      const { map, m } = setUp(ALL);
+      mapLibreEnter(map, 0);
+
+      m.update(kind.config({ ...ALL, hitWidth: 12 }));
+      move(map, 8);
+      move(map, 60);
+
+      expect(events(m)).toEqual(['mouseenter', 'mouseleave']);
+    });
+
+    it('given with nothing told: an enter once within reach', () => {
+      const { map, m } = setUp(ALL);
+
+      m.update(kind.config({ ...ALL, hitWidth: 12 }));
+      move(map, 8);
+
+      expect(events(m)).toEqual(['mouseenter']);
+    });
   });
 
   it('asks nothing while the map hook changes the style, but answers a click', () => {

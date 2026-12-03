@@ -77,7 +77,6 @@
 import type { Map, MapGeoJSONFeature, PointLike } from 'maplibre-gl';
 import { claimCursor, releaseCursor } from './canvas-cursor';
 import type { LayerListener, ManagedLayer } from './managed-layer';
-import { sameListeners } from './managed-item';
 import { type MapDetach, followMap } from './map-manager';
 import { isStyleChanging } from './style-change';
 
@@ -143,36 +142,46 @@ function layerEvent(type: string, map: Map, event: any, features?: MapGeoJSONFea
   return layered;
 }
 
-/** The pointer events of one layer, within `hitWidth` pixels of what it draws (see the module comment). */
+/**
+ * The pointer events of one layer, within `hitWidth` pixels of what it
+ * draws (see the module comment). With no width it only settles, at the
+ * next pointer event, an enter it told, for a layer that goes back to
+ * MapLibre's own listeners (see `LayerPointer`).
+ */
 export class PointerTarget {
   private map?: Map;
   /** Takes the listeners off the map, while they are on it. */
   private detach?: () => void;
-  /** Whether features of the layer are within reach of the pointer: MapLibre's `mousein`. */
-  private within = false;
   private readonly stopFollowing: () => void;
 
+  /**
+   * @param within whether the application was told that the pointer reaches the layer's features: an enter, with no leave since
+   * @param settled with no width, called once the next pointer event has settled it: whether the pointer reaches a feature exactly, and that event
+   */
   constructor(
     mapId: string,
     private readonly layerId: string,
-    private hitWidth: number,
-    private wants: PointerWants
+    private hitWidth: number | undefined,
+    private wants: PointerWants,
+    private within: boolean,
+    private readonly settled?: (reaching: boolean, originalEvent: unknown) => void
   ) {
     this.stopFollowing = followMap(mapId, (map) => this.follow(map));
   }
 
-  /** New wants or a new width: the listeners go on again, starting with nothing reached. */
-  update(hitWidth: number, wants: PointerWants): void {
-    if (
-      hitWidth === this.hitWidth &&
-      wants.cursor === this.wants.cursor &&
-      sameListeners(wants.listeners, this.wants.listeners)
-    ) {
-      return;
-    }
+  /** Whether the application was told the pointer reaches the layer's features. */
+  get reaching(): boolean {
+    return this.within;
+  }
+
+  /** A new width, none to settle, or new wants: what was reached stays reached, and the next move settles it. */
+  update(hitWidth: number | undefined, wants: PointerWants): void {
+    const cursor = this.wants.cursor;
     this.hitWidth = hitWidth;
     this.wants = { ...wants, listeners: { ...wants.listeners } };
-    this.takeOff();
+    if (this.within && wants.cursor !== cursor) this.showCursor();
+    this.detach?.();
+    this.detach = undefined;
     this.putOn();
   }
 
@@ -196,9 +205,10 @@ export class PointerTarget {
     const map = this.map;
     if (!map || this.detach) return;
     const { listeners, cursor } = this.wants;
+    const settling = this.hitWidth === undefined;
     const entries: [string, (event: any) => void][] = [];
-    if (listeners.click) entries.push(['click', (event) => this.clicked(map, event)]);
-    if (cursor !== undefined || listeners.mouseenter || listeners.mouseleave) {
+    if (listeners.click && !settling) entries.push(['click', (event) => this.clicked(map, event)]);
+    if (settling || cursor !== undefined || listeners.mouseenter || listeners.mouseleave) {
       entries.push(['mousemove', (event) => this.moved(map, event)], ['mouseout', (event) => this.out(map, event)]);
     }
     for (const [type, listener] of entries) map.on(type as never, listener);
@@ -207,12 +217,26 @@ export class PointerTarget {
     };
   }
 
-  /** Take the listeners off the map, and the cursor off the canvas: nothing is reached. */
+  /**
+   * Take the listeners off the map, and the cursor off the canvas: nothing
+   * is reached. On the map rendered again under the same id, the target
+   * starts with nothing reached, as MapLibre's layer listeners do.
+   */
   private takeOff(): void {
     this.detach?.();
     this.detach = undefined;
     this.within = false;
     releaseCursor(this);
+  }
+
+  /** Show the cursor of the wants, or none, over what is reached. */
+  private showCursor(): void {
+    const { cursor } = this.wants;
+    if (cursor === undefined || !this.map) {
+      releaseCursor(this);
+    } else {
+      claimCursor(this.map.getCanvas(), this, cursor);
+    }
   }
 
   private clicked(map: Map, event: any): void {
@@ -224,22 +248,36 @@ export class PointerTarget {
     // The layer may be off the map while the style changes: the next move after it asks.
     if (isStyleChanging(map)) return;
     const features = featuresUnderPointer(map, this.layerId, event.point, this.hitWidth);
-    if (features.length === 0) {
+    if (this.hitWidth === undefined) {
+      this.settle(map, event, features.length > 0);
+    } else if (features.length === 0) {
       this.leave(map, event);
-      return;
+    } else if (!this.within) {
+      this.within = true;
+      this.showCursor();
+      this.wants.listeners.mouseenter?.(layerEvent('mouseenter', map, event, features), map);
     }
-    if (this.within) return;
-    this.within = true;
-    const { cursor, listeners } = this.wants;
-    if (cursor !== undefined) claimCursor(map.getCanvas(), this, cursor);
-    listeners.mouseenter?.(layerEvent('mouseenter', map, event, features), map);
   }
 
   private out(map: Map, event: any): void {
     // Onto a marker, or from one of its elements to another: the map still gets the pointer's moves.
     const to = event?.originalEvent?.relatedTarget;
     if (to instanceof Node && map.getCanvasContainer().contains(to)) return;
-    this.leave(map, event);
+    if (this.hitWidth === undefined) {
+      this.settle(map, event, false);
+    } else {
+      this.leave(map, event);
+    }
+  }
+
+  /** With no width: the pointer reaches a feature exactly, and MapLibre's listeners take over, or it leaves. */
+  private settle(map: Map, event: any, reaching: boolean): void {
+    if (reaching) {
+      releaseCursor(this);
+    } else {
+      this.leave(map, event);
+    }
+    this.settled?.(reaching, event?.originalEvent);
   }
 
   private leave(map: Map, event: any): void {
@@ -254,9 +292,27 @@ export class PointerTarget {
  * Where a layer's pointer events come from: MapLibre's own layer
  * listeners, on its ManagedLayer, as before 0.7.0; or, with a hit width, a
  * `PointerTarget`, the ManagedLayer then keeping none.
+ *
+ * Enters and leaves pair as the application sees them across a change of
+ * the width. The listeners of `mouseenter` and `mouseleave` it gives
+ * either side are its own wrappers, made once, that note what the
+ * application was told last (`told`) and change nothing else. A new width
+ * keeps what the target reached, and the next move settles it. Given a
+ * width, the target starts with the enter MapLibre's listeners told, when
+ * the application hears both events and so the enter is known. Taken off,
+ * a target that told an enter stays until the next pointer event, with no
+ * width: a feature exactly under the pointer keeps it, and MapLibre's
+ * listener's enter for that same event, which the application has had, is
+ * not told again; otherwise it tells the leave.
  */
 export class LayerPointer {
   private target?: PointerTarget;
+  /** Whether the application was told an enter, with no leave since. */
+  private told = false;
+  /** The DOM event of the move whose enter, from MapLibre's listener, the application has had already. */
+  private enteredBy?: unknown;
+  /** The wrapper of each listener of `mouseenter` and `mouseleave`, made once. */
+  private readonly wrappers = new globalThis.Map<LayerListener, LayerListener>();
 
   constructor(
     private readonly mapId: string,
@@ -264,21 +320,30 @@ export class LayerPointer {
   ) {}
 
   /** What the layer's ManagedLayer keeps for `wants`, with `hitWidth` or without. */
-  static layerOptions(hitWidth: number | undefined, wants: PointerWants): PointerWants {
-    return hitWidth === undefined ? wants : { listeners: {}, cursor: undefined };
+  layerOptions(hitWidth: number | undefined, wants: PointerWants): PointerWants {
+    return hitWidth === undefined ? this.wrap(wants) : { listeners: {}, cursor: undefined };
   }
 
   /** Give the layer's pointer events, on `layer`, `wants`, within `hitWidth` pixels of what it draws, or exactly. */
   set(layer: ManagedLayer, hitWidth: number | undefined, wants: PointerWants): void {
-    const kept = LayerPointer.layerOptions(hitWidth, wants);
+    const wrapped = this.wrap(wants);
+    const kept = this.layerOptions(hitWidth, wants);
     layer.setListeners(kept.listeners);
     layer.setCursor(kept.cursor);
-    if (hitWidth === undefined) {
-      this.destroy();
-    } else if (this.target) {
-      this.target.update(hitWidth, wants);
+    const { mouseenter, mouseleave } = wrapped.listeners;
+    if (hitWidth !== undefined) {
+      if (this.target) {
+        this.target.update(hitWidth, wrapped);
+      } else {
+        const known = mouseenter !== undefined && mouseleave !== undefined;
+        this.target = new PointerTarget(this.mapId, this.layerId, hitWidth, wrapped, known && this.told, (reaching, by) =>
+          this.settled(reaching, by)
+        );
+      }
+    } else if (this.target?.reaching && (mouseenter !== undefined || mouseleave !== undefined)) {
+      this.target.update(undefined, wrapped);
     } else {
-      this.target = new PointerTarget(this.mapId, this.layerId, hitWidth, { ...wants, listeners: { ...wants.listeners } });
+      this.destroy();
     }
   }
 
@@ -286,5 +351,44 @@ export class LayerPointer {
     this.target?.destroy();
     this.target = undefined;
   }
-}
 
+  /** A target with no width has settled: MapLibre's listeners have it all. */
+  private settled(reaching: boolean, by: unknown): void {
+    if (reaching) this.enteredBy = by;
+    this.destroy();
+  }
+
+  /** `wants`, its listeners of `mouseenter` and `mouseleave` in wrappers that note what the application was told. */
+  private wrap(wants: PointerWants): PointerWants {
+    const listeners = { ...wants.listeners };
+    const { mouseenter, mouseleave } = listeners;
+    if (mouseenter) {
+      listeners.mouseenter = this.wrapper(mouseenter, (event, map) => {
+        if (this.enteredBy !== undefined && event?.originalEvent === this.enteredBy) {
+          this.enteredBy = undefined;
+          return;
+        }
+        this.told = true;
+        mouseenter(event, map);
+      });
+    }
+    if (mouseleave) {
+      listeners.mouseleave = this.wrapper(mouseleave, (event, map) => {
+        this.enteredBy = undefined;
+        this.told = false;
+        mouseleave(event, map);
+      });
+    }
+    return { ...wants, listeners };
+  }
+
+  /** The wrapper of `listener`, `made` the first time. */
+  private wrapper(listener: LayerListener, made: LayerListener): LayerListener {
+    let wrapper = this.wrappers.get(listener);
+    if (!wrapper) {
+      wrapper = made;
+      this.wrappers.set(listener, wrapper);
+    }
+    return wrapper;
+  }
+}
