@@ -265,6 +265,85 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
     end
   end
 
+  describe "feature_state (#170)" do
+    # The element as the component renders it with `attrs`.
+    defp rendered(attrs) do
+      %{id: "fleet", map_id: "map", data: @sample_geojson, type: "circle"}
+      |> Map.merge(Map.new(attrs))
+      |> Map.put(:__changed__, nil)
+      |> geojson_layer()
+      |> rendered_to_string()
+    end
+
+    defp feature_state_attribute(html) do
+      case Regex.run(~r/\sdata-feature-state="([^"]*)"/, html) do
+        [_, value] ->
+          value
+          |> String.replace("&quot;", "\"")
+          |> String.replace("&amp;", "&")
+          |> Jason.decode!()
+
+        nil ->
+          nil
+      end
+    end
+
+    test "is rendered in data-feature-state, apart from data-config, ids as strings" do
+      html =
+        rendered(
+          promote_id: "vehicle_id",
+          feature_state: %{"V-21" => %{selected: true, alert: true}, 7 => %{"zone" => "a"}}
+        )
+
+      assert feature_state_attribute(html) == %{
+               "V-21" => %{"selected" => true, "alert" => true},
+               "7" => %{"zone" => "a"}
+             }
+
+      [_, config] = Regex.run(~r/data-config="([^"]*)"/, html)
+      refute config =~ "V-21"
+    end
+
+    test "is not rendered without one" do
+      assert feature_state_attribute(rendered(%{})) == nil
+      assert feature_state_attribute(rendered(feature_state: nil)) == nil
+    end
+
+    test "cannot be given on a layer with generate_id, whose ids follow the order of the data" do
+      for value <- [%{1 => %{selected: true}}, %{}] do
+        message =
+          assert_raise(ArgumentError, fn ->
+            rendered(generate_id: true, feature_state: value)
+          end).message
+
+        assert message =~
+                 ~s(<.geojson_layer id="fleet">: feature_state needs ids that stay with their features)
+
+        assert message =~ "generate_id"
+      end
+    end
+
+    test "must be a map of feature id, a string or an integer, to a map of state" do
+      for value <- [
+            [],
+            "V-21",
+            %{"V-21" => true},
+            %{"V-21" => [selected: true]},
+            %{v21: %{selected: true}},
+            %{1.5 => %{selected: true}},
+            %{"V-21" => %{1 => true}}
+          ] do
+        message = assert_raise(ArgumentError, fn -> rendered(feature_state: value) end).message
+
+        assert message =~
+                 ~s(<.geojson_layer id="fleet">: feature_state must be a map of feature id, a string or an integer, to a map of state),
+               "#{inspect(value)} did not raise"
+
+        assert message =~ inspect(value)
+      end
+    end
+  end
+
   describe "JS commands act in the browser (#22)" do
     # Each one dispatches a DOM event to the layer's element, which its hook
     # handles, with the payload of the server event of the same name as its
@@ -301,6 +380,47 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
 
       assert {"maplibrex:layer_set_data", "#layer-id", %{layer_id: "layer-id", data: ^data}} =
                dispatched(GeoJSONLayer.set_data("layer-id", data))
+    end
+
+    test "set_feature_state/3 (#170)" do
+      assert {"maplibrex:layer_set_feature_state", "#fleet",
+              %{layer_id: "fleet", states: %{"V-21" => %{selected: true}}}} =
+               dispatched(GeoJSONLayer.set_feature_state("fleet", "V-21", %{selected: true}))
+
+      assert {"maplibrex:layer_set_feature_state", "#fleet",
+              %{layer_id: "fleet", states: %{21 => %{alert: nil}}}} =
+               dispatched(GeoJSONLayer.set_feature_state("fleet", 21, %{alert: nil}))
+    end
+
+    test "remove_feature_state/1,2 (#170)" do
+      assert {"maplibrex:layer_remove_feature_state", "#fleet", detail} =
+               dispatched(GeoJSONLayer.remove_feature_state("fleet"))
+
+      assert detail == %{layer_id: "fleet"}
+
+      assert {"maplibrex:layer_remove_feature_state", "#fleet", detail} =
+               dispatched(
+                 GeoJSONLayer.remove_feature_state("fleet", ids: ["V-21", 7], key: "alert")
+               )
+
+      assert detail == %{layer_id: "fleet", ids: ["V-21", 7], key: "alert"}
+
+      assert {"maplibrex:layer_remove_feature_state", "#fleet",
+              %{layer_id: "fleet", key: "selected"}} =
+               dispatched(GeoJSONLayer.remove_feature_state("fleet", key: :selected))
+    end
+
+    test "remove_feature_state/2 raises for an option it does not take" do
+      for options <- [
+            [id: "V-21"],
+            [ids: "V-21"],
+            [ids: nil],
+            [ids: [nil]],
+            [key: nil],
+            [key: ""]
+          ] do
+        assert_raise ArgumentError, fn -> GeoJSONLayer.remove_feature_state("fleet", options) end
+      end
     end
 
     test "show/1 and hide/1 set the visibility" do
@@ -421,6 +541,23 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
         Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
 
       assert moduledoc =~ "## Moving points over a time"
+    end
+  end
+
+  test "the docs describe feature state, and that only paint properties read it (#170)" do
+    {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
+      Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
+
+    assert moduledoc =~ "## Feature state"
+    assert moduledoc =~ "layer:set_feature_state"
+    assert moduledoc =~ "layer:remove_feature_state"
+    assert moduledoc =~ "Layout properties cannot read feature state"
+
+    [doc] = for {{:function, :geojson_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
+    assert doc =~ "`feature_state`"
+
+    for name <- [:set_feature_state, :remove_feature_state] do
+      assert [_ | _] = for({{:function, ^name, _}, _, _, %{"en" => _}, _} <- docs, do: name)
     end
   end
 end

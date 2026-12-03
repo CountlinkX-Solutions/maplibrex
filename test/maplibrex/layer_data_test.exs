@@ -32,6 +32,25 @@ defmodule MaplibreX.LayerDataTest do
     end
   end
 
+  # A layer with feature state (#170), in an attribute of its own too.
+  defmodule FleetLive do
+    use Phoenix.LiveView
+    import MaplibreX.Components
+
+    def render(assigns) do
+      ~H"""
+      <.geojson_layer
+        id="fleet"
+        map_id="map"
+        type="circle"
+        data={@data}
+        feature_state={@states}
+        paint={%{"circle-radius" => @radius}}
+      />
+      """
+    end
+  end
+
   defmodule ScatterLive do
     use Phoenix.LiveView
     import MaplibreX.Components
@@ -231,6 +250,32 @@ defmodule MaplibreX.LayerDataTest do
 
       assert data =~ "sample 1"
       refute data =~ "sample 2"
+      refute paint =~ "sample"
+    end
+  end
+
+  describe "geojson_layer's feature_state (#170)" do
+    # Any change to the component sends data-config again, as new data does.
+    test "is sent, with data-config, when it changes, without the data; and not with new data or paint" do
+      selected = %{"1" => %{"selected" => true}}
+
+      [first, state, data, paint] =
+        FleetLive
+        |> diffs(%{data: @geojson, states: %{}, radius: 5}, [
+          %{states: selected},
+          %{data: %{@geojson | "features" => Enum.take(@features, 1)}},
+          %{radius: 6}
+        ])
+        |> Enum.map(&wire/1)
+
+      assert first =~ "sample 500"
+      assert first =~ "data-feature-state"
+      assert state =~ "selected"
+      refute state =~ "sample"
+      assert byte_size(state) < 1_000, "a state change sent #{byte_size(state)} bytes"
+      assert data =~ "sample 1"
+      refute data =~ "selected"
+      refute paint =~ "selected"
       refute paint =~ "sample"
     end
   end

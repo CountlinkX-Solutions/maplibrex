@@ -394,7 +394,9 @@ marker at its centre as it moves, until the user drags the map. A `geojson_layer
 only the features that changed in new `data`, and takes the changed features
 alone from the server with `layer:update_data`; given `transition`, its point
 features move to their new positions over that time too, a heading property
-turning with them. A `trail` keeps, in the browser, the last positions of a
+turning with them. A `geojson_layer` also sets the feature state its
+`feature_state` attribute and its pushes give, such as a selected or alerted
+feature, and sets it again after a map style change. A `trail` keeps, in the browser, the last positions of a
 marker, or of each point of a `geojson_layer`, and draws them as a line that
 grows behind it as it moves, bounded by a number of positions or an age and
 broken where it jumps. All of these
@@ -512,6 +514,20 @@ push_event(socket, "layer:update_data", %{layer_id: "fleet", update: [vehicle_fe
 ```
 
 See "Updating part of the data" in `MaplibreX.Components.GeoJSONLayer`.
+
+A `<.geojson_layer>` also sets feature state, which its paint properties
+read with `["feature-state", "<key>"]`, without sending any data: give it
+a map of feature id => state in `feature_state`, and it sets in the
+browser only what changed; or push only what changed with
+`layer:set_feature_state`, and remove it with `layer:remove_feature_state`
+([#170](https://github.com/CountlinkX-Solutions/maplibrex/issues/170)):
+
+```elixir
+push_event(socket, "layer:set_feature_state", %{layer_id: "fleet", states: %{"V-21" => %{alert: false}}})
+```
+
+The state the layer sets comes back after a map style change. See "Feature
+state" in `MaplibreX.Components.GeoJSONLayer`.
 
 ## Tracking a fleet
 

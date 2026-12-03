@@ -90,6 +90,26 @@ defmodule MaplibreX do
   The animated ones, `map:fly_to` and `map:fit_bounds`, respect the visitor's
   `prefers-reduced-motion` setting, as `fly_to/4` and `fit_bounds/3` do,
   unless the payload carries `essential: true`.
+
+  ## Controlling a layer
+
+  A `<.geojson_layer>` takes commands of its own, as `Phoenix.LiveView.JS`
+  structs from `MaplibreX.Components.GeoJSONLayer` and pushed from the
+  server with the layer's id as `layer_id`:
+
+    * paint, layout, filter and data: `set_paint_property/3`,
+      `set_layout_property/3`, `set_filter/2`, `set_data/2`, `show/1` and
+      `hide/1` (`layer:set_paint_property`, `layer:set_layout_property`,
+      `layer:set_filter`, `layer:set_data`), and, from the server only,
+      `layer:update_data`, for the features that changed;
+    * feature state, which paint properties read with
+      `["feature-state", "<key>"]`: `set_feature_state/3` and
+      `remove_feature_state/2` (`layer:set_feature_state`,
+      `layer:remove_feature_state`), and the layer's `feature_state`
+      attribute.
+
+  See "JavaScript Commands" and "Feature state" in
+  `MaplibreX.Components.GeoJSONLayer`.
   """
 
   @default_style "https://demotiles.maplibre.org/style.json"
