@@ -404,12 +404,24 @@ gives MapLibre each change right after MapLibre has drawn the map with the
 last one done, so that the map loads, and fires `idle`, while the points
 move ([#181](https://github.com/CountlinkX-Solutions/maplibrex/issues/181)).
 That costs large layers some of their rate. Measured again with that
-change, one run of each with all the points of the layer moving (see
+change, with all the points of the layer moving (see
 [What was measured, and how](#what-was-measured-and-how)): 100 points
-still advanced about 60 times a second, on maplibre-gl 6.20.0 and 5.24.1;
-1,000 points 47 times a second on 6.20.0 and 41 on 5.24.1, against 59 and
-55 without the change, measured the same way; 10,000 points 7.1 times a
-second on 6.20.0, against 8.2.
+still advanced about 60 times a second on maplibre-gl 6.20.0 and 5.24.1
+(59.4 to 59.9, 3 runs on each); 1,000 points 41 to 48 times a second on
+6.20.0 (a mean of 44, over 6 runs) and 35 to 41 on 5.24.1 (a mean of 38,
+over 6 runs); 10,000 points 6 to 7 times a second on 6.20.0 (5.9 to 6.9).
+Run back to back with 0.6.2, 1,000 points advanced about 0.78 times as
+often as with 0.6.2 on 6.20.0, and 0.74 times as often on 5.24.1.
+
+The moving sources of one map advance together: the layers with
+`transition` whose points move, and the trails of moving markers and
+points ([#185](https://github.com/CountlinkX-Solutions/maplibrex/issues/185)).
+Their changes go to MapLibre right after it has drawn the map with every
+one of them done, so a small layer on a map with a large moving layer
+moves at the large layer's pace. Measured: a layer of 20 points beside a
+layer of 1,000, both moving, advanced 40 to 46 times a second on
+maplibre-gl 6.20.0 and 37 to 38 on 5.24.1, both layers alike, where the
+20-point layer alone advances about 60 times a second.
 
 ## Following a vehicle
 
@@ -445,6 +457,11 @@ as it does without a trail, and never the history.
 * With `transition`, the line grows under the vehicle on every frame. A
   straight move is one segment, so `max_points` counts the places where a
   vehicle turned, stopped or jumped, not frames.
+* While the vehicle moves, the line goes to MapLibre right after MapLibre
+  has drawn the map with the last change done, with the other moving
+  sources of the map (see [Moving between reports](#moving-between-reports)),
+  so the map still loads and goes idle while vehicles move. It ends where
+  the vehicle stops.
 * `max_age`, in seconds, shows only the last part of the path. Without it,
   a trail keeps `max_points` positions, 100 unless given, so its memory
   stays bounded however long the page is open.
@@ -455,10 +472,11 @@ as it does without a trail, and never the history.
   mounts again after a reconnect.
 
 For a layer, each frame of a move gives the trail's source only the lines
-that changed, or all of them when more than half did. With 300 points of a
-layer moving at once, each with a short trail, the trails' source was
-written 60 times in about one second, with the page at 62 frames in that
-second.
+that changed, or all of them when more than half did, together with the
+layer's points. With 300 points of a layer moving at once, each with a
+short trail, the trails' source was written 60 times in about one second,
+with the page at 62 frames in that second, measured for 0.6.0, before the
+trails went with the layer's pace.
 Longer trails cost MapLibre more for each of those writes: keep
 `max_points` low for a large fleet. No larger fleet with trails was
 measured.
@@ -525,11 +543,13 @@ maplibre-gl 6.20.0:
 * the trails: the demo application, 300 points moving at once.
 
 The rates measured again for 0.6.3 (source updates a second) were taken
-on the same machine, busy with other work (a load average of 7 to 17), in
-headless Chromium with SwiftShader, with maplibre-gl 6.20.0 and 5.24.1: the
-demo application, a circle layer on a map of 1280 by 800 pixels with every
-point in view, each point moving about 1 km every 2 seconds, one run of 30
-seconds for each case and each version, with and without the change.
+on the same machine, busy with other work, in headless Chromium with
+SwiftShader, with maplibre-gl 6.20.0 and 5.24.1: the demo application, a
+circle layer on a map of 1280 by 800 pixels with every point in view, each
+point moving about 1 km every 2 seconds, several runs for each case and
+each version, the ranges covering all of them. The comparison with 0.6.2
+ran the two versions back to back, and the two layers that share a pace
+moved on one map.
 
 Not measured: a GPU, other browsers, phones, a page over a real network,
 many pages open at once, many markers moving at once, and trails on more

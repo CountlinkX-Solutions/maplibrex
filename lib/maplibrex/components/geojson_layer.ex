@@ -292,6 +292,11 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     is worked out; the next one puts each point where the time has it.
     Nothing runs while no point moves, and a tab shown again after being
     hidden shows each point where the time elapsed puts it.
+  * The moving layers of one map, and the trails of moving markers and
+    points (`MaplibreX.Components.Trail`), advance together: their changes
+    go right after MapLibre has drawn the map with every one of them done.
+    So a small layer on a map with a large moving layer moves at the large
+    layer's pace (see below).
 
   How many points can move. MapLibre indexes the source again in its
   worker for each change, and takes the next change only after that, so
@@ -305,15 +310,19 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   moving, so its points moved in visible steps either way; with all 10,000
   moving, each step also held the page up for 25 to 50 ms. Since 0.6.3 the
   changes go right after MapLibre draws the map (see above), which costs
-  large layers some of that rate. Measured again for 0.6.3, in one run of
-  30 seconds each, headless Chromium with SwiftShader, every point moving
-  about 1 km every 2 seconds: 100 points still advanced about 60 times a
-  second on maplibre-gl 6.20.0 and 5.24.1; 1,000 points 47 times a second
-  on 6.20.0 and 41 on 5.24.1, against 59 and 55 before the change in the
-  same conditions; 10,000 points 7.1 times a second on 6.20.0, against
-  8.2. Use `transition` on layers of up to about a thousand points. A
-  larger layer still ends its moves on time, in steps. A GPU makes the
-  drawing cheaper, not the worker's indexing.
+  large layers some of that rate. Measured again for 0.6.3, in several
+  runs, headless Chromium with SwiftShader, every point moving about 1 km
+  every 2 seconds: 100 points still advanced about 60 times a second on
+  maplibre-gl 6.20.0 and 5.24.1 (59.4 to 59.9, 3 runs on each); 1,000
+  points 41 to 48 times a second on 6.20.0 (a mean of 44, over 6 runs) and
+  35 to 41 on 5.24.1 (a mean of 38, over 6 runs), about 0.78 and 0.74
+  times the rate of 0.6.2 run back to back; 10,000 points 6 to 7 times a
+  second on 6.20.0 (5.9 to 6.9). A layer of 20 points beside a moving
+  layer of 1,000 advanced with it, 40 to 46 times a second on 6.20.0 and
+  37 to 38 on 5.24.1, where alone it advances about 60 times. Use
+  `transition` on layers of up to about a thousand points. A larger layer
+  still ends its moves on time, in steps. A GPU makes the drawing cheaper,
+  not the worker's indexing.
   """
 
   use Phoenix.Component

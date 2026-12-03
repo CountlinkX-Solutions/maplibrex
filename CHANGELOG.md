@@ -23,12 +23,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the map loads, and goes idle, as without `transition`. Points still move
   without jumps, and data or pushes that arrive in between go with the
   next change. A layer of 1,000 moving points advances less often than
-  before, 47 times a second instead of 59 on maplibre-gl 6.20.0 and 41
-  instead of 55 on 5.24.1 (one run each, with software WebGL); 100 points
-  still advance about 60 times a second. A layer without `transition`, and
-  markers, work as before. Beginning the updates of such a layer at
-  `map:loaded`, as the guide Tracking a fleet did in 0.6.2, is no longer
-  needed, and stays harmless.
+  before, 41 to 48 times a second on maplibre-gl 6.20.0 and 35 to 41 on
+  5.24.1 (with software WebGL), about 0.78 and 0.74 times as often as with
+  0.6.2; 100 points still advance about 60 times a second. The moving
+  layers of one map advance together, at the pace of the slowest. A layer
+  without `transition`, and markers, work as before. Beginning the updates
+  of such a layer at `map:loaded`, as the guide Tracking a fleet did in
+  0.6.2, is no longer needed, and stays harmless.
+- A `<.trail>` no longer keeps the map from loading while the marker or
+  the points it follows move ([#185]). The trail gave MapLibre its line on
+  every frame of a move, before MapLibre drew the map in the same frame,
+  as a layer with `transition` did before [#181]. With markers that move
+  with `transition`, each with a trail, moving from the moment the page
+  connects, `map:loaded` never came on maplibre-gl 5 and 6, a map's
+  `curtain` lifted only at its timeout, and the opening flight (`fly`)
+  never started; with trails on a layer, MapLibre's `idle` did not fire
+  again after the map loaded while the points moved. While what it
+  follows moves, a trail now gives MapLibre its line right after MapLibre
+  has drawn the map with the last change done, together with the moving
+  layers and other trails of the map, so it moves at their pace. Positions
+  that arrive in between go with the next change, and the line still ends
+  where the marker or the point stops. A trail of a marker or a layer
+  without `transition` works as before.
 
 ### Documentation
 
@@ -36,7 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `map:loaded` before it pushes the vehicles that moved ([#181]): it pushes
   them from its mount, as before 0.6.2, and the notes that said why it
   waited are gone. The guide's rates of moving points add those measured
-  again for 0.6.3, and say how they were measured.
+  again for 0.6.3, as ranges over several runs, and say how they were
+  measured, and that the moving layers and trails of one map advance
+  together, a small layer beside a large one at the large one's pace
+  ([#185]).
 
 ## [0.6.2] - 2026-12-02
 
@@ -2257,6 +2276,7 @@ First public release.
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
+[#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.2...HEAD
 [0.6.2]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...v0.6.1

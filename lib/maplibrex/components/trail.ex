@@ -83,6 +83,14 @@ defmodule MaplibreX.Components.Trail do
     stopped and started again, or jumped, and `max_points` counts those
     positions, not frames. Two reports exactly in line with the one before
     them extend the same segment.
+  * While the marker moves with `transition`, the line goes to MapLibre
+    right after MapLibre has drawn the map with the last change done, with
+    the moving layers and other trails of the map, so the map still loads
+    and goes idle while the marker moves, which `map:loaded`, and the map's
+    `curtain` and opening flight (`fly`), wait for. Positions that come in
+    between go with the next change, and the last of a move goes at once:
+    the line ends where the marker stops. The trail of a marker without
+    `transition` is given to MapLibre at each jump.
   * The trail starts empty when the page loads, or when the LiveView is
     mounted again after a reconnect, from where the marker is then. It
     starts when the marker comes on the map, whichever of the two is
@@ -97,7 +105,10 @@ defmodule MaplibreX.Components.Trail do
 
   * It follows the points where the layer draws them: on each frame of a
     move with the layer's `transition`, for new `data` and for
-    `layer:update_data` pushes alike, and at once without it.
+    `layer:update_data` pushes alike, and at once without it. While points
+    move, the trails go to MapLibre with the layer's points, after the same
+    frames (see "Moving points over a time" in
+    `MaplibreX.Components.GeoJSONLayer`).
   * A point that comes gets a trail; the trail of a point that goes, or
     stops being a Point, goes with it.
   * Features without an id of their own (see "Updating part of the data"
@@ -158,12 +169,14 @@ defmodule MaplibreX.Components.Trail do
   with MapLibre's `updateData`, while they are fewer than half of the
   trails, and all of them otherwise, as `<.geojson_layer>` does with its
   data. A layer whose points all move at once gives its trail source all of
-  its lines on every frame MapLibre can take. Measured in Chromium 159 with
-  software WebGL (SwiftShader), maplibre-gl 6.20.0: 300 points moving at
-  once, each with a short trail, had their trails drawn again about 60
-  times a second, with the page at 60 frames a second. Longer trails cost
-  MapLibre more for each of those writes, so keep `max_points` low for a
-  large fleet.
+  its lines on every frame MapLibre can take. Measured for 0.6.0 in
+  Chromium 159 with software WebGL (SwiftShader), maplibre-gl 6.20.0: 300
+  points moving at once, each with a short trail, had their trails drawn
+  again about 60 times a second, with the page at 60 frames a second. Since
+  0.6.3 a trail's source moves at the pace of the moving sources of its
+  map, which advance together (see "Moving points over a time" in
+  `MaplibreX.Components.GeoJSONLayer`). Longer trails cost MapLibre more for
+  each of those writes, so keep `max_points` low for a large fleet.
   """
 
   use Phoenix.Component
