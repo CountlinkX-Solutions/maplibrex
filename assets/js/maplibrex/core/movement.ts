@@ -279,7 +279,9 @@ export type MoveOf<K> = [key: K, from: Pose, to: Pose];
  * working out where every point is would be work thrown away. The moves go
  * on by the clock meanwhile, as in a hidden tab, and those whose time is up
  * end, drawn at their destinations, so that they stop whether or not a
- * frame can be drawn again.
+ * frame can be drawn again. `drawNow` draws a frame apart from the loop, as
+ * soon as the caller knows one can be (#181): a GeoJSON layer's, right
+ * after MapLibre rendered its source settled.
  */
 export class Movers<K> {
   private readonly moves = new Map<K, Move>();
@@ -351,6 +353,15 @@ export class Movers<K> {
       this.moves.clear();
     }
     this.follow();
+  }
+
+  /**
+   * Draw a frame now, apart from the frame loop, as a frame would: the
+   * moves where the clock has them at `now` while `ready` says so, and those
+   * whose time is up at their destinations. Nothing while nothing moves.
+   */
+  drawNow(now = performance.now()): void {
+    if (this.moves.size > 0) this.step(now);
   }
 
   private step(now: number): void {

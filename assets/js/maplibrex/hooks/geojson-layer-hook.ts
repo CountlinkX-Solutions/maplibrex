@@ -45,7 +45,10 @@
  * short way with them (core/point-transitions.ts), for new data and pushes
  * alike; `transitionMaxDistance` and reduced motion make a move a jump, as
  * for a marker (#136). The source put on the map again ends the moves in
- * progress, and so does the layer's removal.
+ * progress, and so does the layer's removal. While points move, the source
+ * is written right after a render of the map that saw it settled, not on
+ * the frame loop before MapLibre renders, so that the map can load and go
+ * idle meanwhile (#181).
  *
  * Positions (#140). While it is mounted, the layer publishes where its
  * point features with ids are drawn (core/point-positions.ts), for a trail
@@ -326,7 +329,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
 
       let managed: ManagedSource | undefined;
       const writer = new FeatureWriter(() => managed?.ownSource());
-      const transitions = new PointTransitions(writer);
+      const transitions = new PointTransitions(writer, sourceId);
       transitions.configure(transitionOptionsOf(config));
       // Before the source: its first add tells where the points are.
       const published = publishPoints(mapId, layerId, {
@@ -337,7 +340,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       const source = new ManagedSource(mapId, sourceId, desiredSource(config, data, commanded), {
         label: `GeoJSON source "${sourceId}"`,
         inPlace: inPlaceUpdates(writer),
-        onAdd: (added, spec) => transitions.sourceAdded(() => writer.added(added, spec)),
+        onAdd: (added, spec, map) => transitions.sourceAdded(() => writer.added(added, spec), map),
         listeners: {
           sourcedata: (e, map) => {
             // Data that waited for MapLibre to be done with the last goes now.
