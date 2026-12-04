@@ -468,10 +468,10 @@ defmodule MaplibreX.Components.Draw do
   """
 
   use Phoenix.Component
-  alias MaplibreX.Components.{DrawFeatures, DrawStyles, Events}
+  alias MaplibreX.Components.{DrawFeatures, DrawStyles, DrawToolbar, Events}
 
   # The events this component can push; `events` takes these names (#45).
-  @events ~w(draw:created draw:updated draw:deleted draw:started draw:cancelled)
+  @events ~w(draw:created draw:updated draw:deleted draw:started draw:cancelled draw:mode_changed)
 
   # The modes, in the order the component sets them up by default
   # (assets/js/maplibrex/draw/modes.ts).
@@ -493,7 +493,9 @@ defmodule MaplibreX.Components.Draw do
   * `mode` - The mode to draw in: one of `modes`, as an atom or a string,
     or `nil` (the default) for none, in which the shapes are shown and
     nothing can be drawn. A new value applies at once, to the drawing as it
-    is. Anything else raises an `ArgumentError`
+    is. Anything else raises an `ArgumentError`. With a `toolbar`, leaving
+    `mode` out lets the toolbar set the mode in the browser; given, even
+    `nil`, the mode is the LiveView's (see A toolbar in the module docs)
   * `modes` - The modes the user can draw and edit in, as atoms or strings:
     a non-empty list of `:polygon`, `:rectangle`, `:circle`, `:line`,
     `:point` and `:select`. Defaults to all of them. A shape of another mode
@@ -519,8 +521,21 @@ defmodule MaplibreX.Components.Draw do
     as it is, and raises an `ArgumentError` for a value that is not a
     non-empty string (colours), a number from 0 to 1 (`fill_opacity`) or a
     number of 0 or more (widths and radii). See Styles in the module docs
-  * `events` - #{Events.doc(@events)}. `:all` leaves out `draw:started`
-    and `draw:cancelled`, which a LiveView asks for by name
+  * `toolbar` - A toolbar on the map, in the corner given: `"top-left"`,
+    `"top-right"`, `"bottom-left"` or `"bottom-right"`. A button for each
+    mode of `modes`, in their order, and one that cancels the shape being
+    drawn. Defaults to `nil`, none. A new corner moves it, `nil` removes
+    it. Anything else raises an `ArgumentError`. With `mode` given, `events`
+    must name `draw:mode_changed`, or it raises (see A toolbar in the module
+    docs)
+  * `toolbar_labels` - The labels of the toolbar's buttons, their
+    accessible names and tooltips, to translate them: a map of mode, or
+    `:cancel`, to a non-empty string, such as
+    `%{polygon: "Dibujar un polígono", cancel: "Cancelar"}`. A button not
+    in it keeps its English label. Anything else raises an `ArgumentError`
+  * `events` - #{Events.doc(@events)}. `:all` leaves out `draw:started`,
+    `draw:cancelled` and `draw:mode_changed`, which a LiveView asks for by
+    name
 
   ## Events
 
@@ -529,13 +544,16 @@ defmodule MaplibreX.Components.Draw do
   * `draw:deleted` - The user deleted a shape
   * `draw:started` - The user placed the first point of a new shape
   * `draw:cancelled` - A shape under way was given up, and is no shape
+  * `draw:mode_changed` - A button of the toolbar set the mode, or asks the
+    LiveView for it
 
-  The first three with `%{"draw_id" => id, "feature" => feature}`, the last
-  two with `%{"draw_id" => id, "mode" => mode}`; see the module docs.
+  The first three with `%{"draw_id" => id, "feature" => feature}`, the
+  others with `%{"draw_id" => id, "mode" => mode}`; see the module docs.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
-  attr :mode, :any, default: nil, doc: "a mode of `modes`, or `nil` for none"
+  # No default: with a toolbar, a `mode` left out is the toolbar's to set.
+  attr :mode, :any, doc: "a mode of `modes`, or `nil` (the default) for none"
 
   attr :modes, :list,
     default: [:polygon, :rectangle, :circle, :line, :point, :select],
@@ -561,6 +579,14 @@ defmodule MaplibreX.Components.Draw do
   attr :selected_color, :string, default: nil, doc: "the colour of the selected shape"
   attr :handle_color, :string, default: nil, doc: "the colour of the handles the user drags"
 
+  attr :toolbar, :any,
+    default: nil,
+    doc: ~s(the corner of the map for a toolbar: "top-left", "top-right", ...)
+
+  attr :toolbar_labels, :map,
+    default: %{},
+    doc: "the labels of the toolbar's buttons, by mode or `:cancel`"
+
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
 
   def draw(assigns) do
@@ -570,6 +596,7 @@ defmodule MaplibreX.Components.Draw do
     config =
       %{id: assigns.id, mapId: assigns.map_id, mode: mode!(assigns, modes), modes: modes}
       |> DrawStyles.put(assigns)
+      |> DrawToolbar.put(assigns, modes)
       |> Events.put(assigns, @events)
       |> Jason.encode!()
 
@@ -607,7 +634,8 @@ defmodule MaplibreX.Components.Draw do
             "(atoms or strings), got: #{inspect(assigns.modes)}"
   end
 
-  # The mode to draw in, as a string, or nil.
+  # The mode to draw in, as a string, or nil: also without `mode`.
+  defp mode!(assigns, _modes) when not is_map_key(assigns, :mode), do: nil
   defp mode!(%{mode: nil}, _modes), do: nil
 
   defp mode!(%{mode: mode} = assigns, modes) do

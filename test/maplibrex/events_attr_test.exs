@@ -38,7 +38,7 @@ defmodule MaplibreX.EventsAttrTest do
      %{id: "arcs", map_id: "map", layer_type: "ScatterplotLayer", data: []},
      ~w(deckgl:layer_loaded deckgl:click deckgl:hover deckgl:drag_start deckgl:drag deckgl:drag_end deckgl:error)},
     {C.Draw, :draw, %{id: "geofences", map_id: "map"},
-     ~w(draw:created draw:updated draw:deleted draw:started draw:cancelled)},
+     ~w(draw:created draw:updated draw:deleted draw:started draw:cancelled draw:mode_changed)},
     {C.CircleLayer, :circle_layer, %{id: "l", map_id: "map", source_id: "s"}, @feature_layer},
     {C.LineLayer, :line_layer, %{id: "l", map_id: "map", source_id: "s"}, @feature_layer},
     {C.FillLayer, :fill_layer, %{id: "l", map_id: "map", source_id: "s"}, @feature_layer},
