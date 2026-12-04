@@ -42,8 +42,11 @@
  * Both have `display: contents`, as does the slot element, so what MapLibre
  * shows lays out the slot's children as its own.
  *
- * A focused element in the slot keeps its focus and text selection through
- * the round trip of a patch.
+ * A focused element in the slot keeps its focus through the round trip of
+ * a patch, and a focused text field the text selected in it: kept by
+ * `moveBefore`, given back after the patch where the browser has none. A
+ * selection of the page's text inside the slot (not in a field) is not
+ * kept: Chromium and Firefox drop it, `moveBefore` too.
  */
 
 /** The names of the two custom elements of a component's slot (see above). */
@@ -80,8 +83,9 @@ function defineElements({ body, placeholder }: SlotElements): void {
 
 /**
  * Move `node` into `parent`, before `before`, keeping its state where the
- * browser can (`moveBefore`: focus, selection, a playing video, an iframe's
- * page). `insertBefore` otherwise.
+ * browser can (`moveBefore`: the focus, a playing video, an iframe's page;
+ * not a selection of the page's text, which Chromium and Firefox drop even
+ * then). `insertBefore` otherwise.
  */
 export function move(parent: Node, node: Node, before: Node | null): void {
   const moveBefore = (parent as Node & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore;
@@ -96,7 +100,7 @@ export function move(parent: Node, node: Node, before: Node | null): void {
   parent.insertBefore(node, before);
 }
 
-/** A focused element, with its text selection where it has one. */
+/** A focused element, with the text selected in it when it is a text field. */
 export interface Focus {
   el: HTMLElement;
   start?: number | null;
@@ -104,7 +108,7 @@ export interface Focus {
   direction?: 'forward' | 'backward' | 'none' | null;
 }
 
-/** `el`, focused, with its text selection where it has one. */
+/** `el`, focused, with the text selected in it when it is a text field. */
 export function focusOf(el: HTMLElement): Focus {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     try {

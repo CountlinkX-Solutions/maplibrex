@@ -163,7 +163,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hook now brings it home itself before the patch, keeping the focus where
   the browser can, and gives the focus back, with the text selected in a
   field, once the element is on the map again. The elements on the map
-  stay as they were, the control's container holding them.
+  stay as they were, the control's container holding them. Chromium and
+  Firefox keep the focus throughout (`Node.moveBefore`); in a browser
+  without it, each patch fires `focus` and `focusin` again (and `blur` and
+  `focusout` before them, in Chromium), so a `phx-focus` or `phx-blur`
+  binding on the element pushes again. A selection of the page's text
+  inside a control (not in a field) is not kept: the browsers drop it.
 
 ### Documentation
 
