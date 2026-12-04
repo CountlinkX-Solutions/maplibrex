@@ -14,7 +14,8 @@
  *
  * - The panel. The button opens and closes it; Escape inside the switcher
  *   closes it and gives the focus back to the button; a press anywhere
- *   outside the switcher closes it. `open` is the state it starts in, and
+ *   outside the switcher closes it, once the press is done (its click), so
+ *   that the press still does what it was aimed at. `open` is the state it starts in, and
  *   a new `open` from the LiveView opens or closes it.
  * - The bases. The one checked is the base the user chose, while that
  *   choice stands, or else the one whose `style` equals the style the map
@@ -179,7 +180,8 @@ class Switcher {
     body.addEventListener('change', (event) => this.changed(event));
     body.addEventListener('keydown', (event) => this.keyed(event as KeyboardEvent));
     body.addEventListener('focusin', (event) => this.focused(event));
-    document.addEventListener('pointerdown', this.onPress, true);
+    // On the click that ends a press, not as it starts: see `pressed`.
+    document.addEventListener('click', this.onPress, true);
     if (config.remember) this.restore();
     this.stopFollowing = followMap(config.mapId, (map) => this.attach(map));
   }
@@ -269,7 +271,7 @@ class Switcher {
   }
 
   dispose(): void {
-    document.removeEventListener('pointerdown', this.onPress, true);
+    document.removeEventListener('click', this.onPress, true);
     this.stopFollowing();
     this.visibility.release();
     this.content.dispose();
@@ -403,7 +405,16 @@ class Switcher {
     this.content.slot.querySelector<HTMLElement>(BUTTON)?.focus();
   }
 
-  /** A press anywhere: one outside the switcher closes the panel. */
+  /**
+   * A press anywhere: one outside the switcher closes the panel, on the
+   * click that ends it, heard first (capture), once the browser has chosen
+   * what the click is for: the press does what it was aimed at, and then
+   * the panel closes. Closed as the press starts, the panel would give its
+   * room to the controls of its side (core/control-room.ts) under the
+   * pointer, a legend would grow there, and the press would end on
+   * something else: no click, or a click on another element. A drag of the
+   * map ends in a click on the map too, and closes it then.
+   */
   private pressed(event: Event): void {
     if (!this.open) return;
     const target = event.target;

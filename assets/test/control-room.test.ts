@@ -316,3 +316,61 @@ describe('a focused entry is scrolled into view', () => {
     expect(panel().scrollTop).toBe(10);
   });
 });
+
+describe('a press outside the open panel does what it was aimed at (#206)', () => {
+  /**
+   * A press as a browser makes it: `pointerdown` on `target`; if the layout
+   * changed under the pointer before the press ended (the panel closed, a
+   * part given another height), the press ends on `under`, which is then
+   * under the pointer, and the click goes there; otherwise to `target`.
+   */
+  function press(target: HTMLElement, under: HTMLElement): void {
+    const layout = () => JSON.stringify([panel().hidden, list().style.maxHeight, panel().style.maxHeight]);
+    const before = layout();
+    target.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    const end = layout() === before ? target : under;
+    end.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    end.click();
+  }
+
+  /** The legend bottom-left and the switcher top-left, its panel open: they share the left side. */
+  function crowded(): void {
+    renderLiveView(MAP + legend('bottom-left') + switcher('top-left'));
+    mapAt();
+    listAt(-10, 560);
+    panelAt(49, 300);
+    at(corner('top-left'), 0, () => 49 + shownPanel());
+    at(corner('bottom-left'), () => 600 - 90 - shownList(), 600);
+    byId('layers-button').click();
+    expect(panel().hidden).toBe(false);
+    expect(list().style.maxHeight).toBe('225px');
+  }
+
+  it('toggles the legend entry pressed, and closes the panel', () => {
+    crowded();
+
+    press(byId('entry-0'), list());
+
+    expect(byId('entry-0').getAttribute('aria-pressed')).toBe('false');
+    expect(panel().hidden).toBe(true);
+  });
+
+  it("collapses the legend whose title is pressed, and closes the panel", () => {
+    crowded();
+    const toggle = document.querySelector<HTMLButtonElement>('[data-legend-toggle]')!;
+
+    press(toggle, byId('legend-content'));
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(panel().hidden).toBe(true);
+  });
+
+  it('keeps the panel open on a press inside it', () => {
+    crowded();
+
+    press(byId('overlay-3'), panel());
+
+    expect(panel().hidden).toBe(false);
+    expect((byId('overlay-3') as HTMLInputElement).checked).toBe(false);
+  });
+});

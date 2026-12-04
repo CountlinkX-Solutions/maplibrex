@@ -201,13 +201,20 @@ describe('<.layer_switcher> on the map (#206)', () => {
     expect(document.activeElement).toBe(button());
   });
 
-  it('closes on a press outside it, and not on one inside', () => {
+  it('closes on a press outside it, once the press is done, and not on one inside', () => {
     render(mapElement() + switcher(BASES, OVERLAYS, { open: true }));
+    const press = (target: Element) => {
+      target.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      target.dispatchEvent(new Event('pointerup', { bubbles: true }));
+      (target as HTMLElement).click();
+    };
 
-    panel().dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    press(panel());
     expect(panel().hidden).toBe(false);
 
     map().getCanvas().dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(panel().hidden).toBe(false);
+    press(map().getCanvas());
     expect(panel().hidden).toBe(true);
   });
 
