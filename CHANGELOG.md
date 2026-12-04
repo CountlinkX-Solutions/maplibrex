@@ -21,6 +21,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `draw:started`, and editing a shape in the select mode pushes neither.
   The two are pushed only when `events` names them: `events={:all}` leaves
   them out, so an application written for 0.7.0 sees no change.
+- `<.draw>` has a toolbar of its own, as an option ([#175]):
+  `toolbar="top-left"` (or another corner) puts a map control with a
+  button for each of its `modes`, in their order, and one that cancels the
+  shape being drawn, as Escape does. It looks like MapLibre's own controls
+  with `maplibrex.css`, which applications import already. Without `mode`,
+  the toolbar sets the mode in the browser, starting with none, and pushes
+  `draw:mode_changed` to say so; with `mode`, the mode stays the
+  LiveView's, and a button asks for it with `draw:mode_changed`, which
+  `events` must name then (the component raises otherwise). The buttons
+  are `<button>`s with an icon, an accessible name and a tooltip, in
+  English unless `toolbar_labels` gives others, and are reached and
+  pressed from the keyboard. A press while the user drags a shape in the
+  select mode does nothing, so as not to cut the drag short.
+  `draw:mode_changed` carries `%{"draw_id" => id, "mode" => mode}`, and
+  `events={:all}` leaves it out. Without `toolbar`, nothing changes.
 
 ### Fixed
 
@@ -2518,6 +2533,7 @@ First public release.
 [#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171
 [#172]: https://github.com/CountlinkX-Solutions/maplibrex/issues/172
 [#173]: https://github.com/CountlinkX-Solutions/maplibrex/issues/173
+[#175]: https://github.com/CountlinkX-Solutions/maplibrex/issues/175
 [#176]: https://github.com/CountlinkX-Solutions/maplibrex/issues/176
 [#178]: https://github.com/CountlinkX-Solutions/maplibrex/issues/178
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180

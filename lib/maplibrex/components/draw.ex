@@ -6,15 +6,15 @@ defmodule MaplibreX.Components.Draw do
   has stored.
 
   The drawing is done by [Terra Draw](https://terradraw.io), which MapLibre
-  uses in its own examples. The component has no toolbar of its own: the
-  LiveView sets `mode` from its own buttons, such as `<.control_button>`s
-  in a `<.control_group>` on the map (see A toolbar, below).
+  uses in its own examples. With `toolbar`, the component puts its own
+  buttons on the map, one for each mode; otherwise the LiveView sets `mode`
+  from buttons of its own (see A toolbar, below).
 
       <.draw
         id="geofences"
         map_id="map"
-        mode={@mode}
         modes={[:polygon, :rectangle, :circle, :select]}
+        toolbar="top-left"
         features={@geofences}
         events={["draw:created", "draw:updated", "draw:deleted"]}
       />
@@ -113,8 +113,11 @@ defmodule MaplibreX.Components.Draw do
     line, rectangle or circle. A point, finished by the click that places
     it, has none
   * `draw:cancelled` - A shape under way was given up, and is no shape:
-    Escape, a new `mode`, or the drawing set up again (a new `modes`, a map
-    style change) or removed before the shape was finished
+    Escape, the toolbar's cancel button, a new `mode`, or the drawing set
+    up again (a new `modes`, a map style change) or removed before the
+    shape was finished
+  * `draw:mode_changed` - A button of the toolbar set the mode, or, with
+    `mode` given, asks the LiveView for it (see A toolbar)
 
   The payload of the first three is
   `%{"draw_id" => id, "feature" => feature}`: the component's id, and the
@@ -173,6 +176,11 @@ defmodule MaplibreX.Components.Draw do
       def handle_event("draw:created", %{"feature" => feature}, socket) do
         {:noreply, socket |> assign(:form, nil) |> update(:geofences, &[feature | &1])}
       end
+
+  `draw:mode_changed` carries `%{"draw_id" => id, "mode" => mode}`, the mode
+  a button of the toolbar set or asks for, a mode name or `nil` for none.
+  Like the two above, it is pushed only when `events` names it (see A
+  toolbar).
 
   ## Features
 
@@ -257,10 +265,84 @@ defmodule MaplibreX.Components.Draw do
 
   ## A toolbar
 
-  The application draws the buttons that set the mode, anywhere on its page.
-  On the map, `<.control_button>`s in a `<.control_group>` make a toolbar
-  like MapLibre's own controls. Here a second click on the active button
-  stops drawing:
+  `toolbar` puts a toolbar on the map, in the corner it names: a button for
+  each mode of `modes`, in their order, and one that cancels the shape
+  being drawn, as Escape does (`draw:cancelled` follows), disabled while
+  none is. The button of the mode drawn in is pressed, and a second press
+  of it sets no mode. The toolbar is a map control built as MapLibre's own
+  are, which `maplibrex.css`, already imported (see the README), makes look
+  like them: nothing else to add. A new `toolbar` moves it, `nil` takes it
+  away; it follows `modes` and `toolbar_labels`, and stays through a map
+  style change and on a map rendered again.
+
+  Without `mode`, the toolbar sets the mode, in the browser, at once: no
+  round trip. It starts with none, as a `<.draw>` without `mode` does, and
+  `draw:mode_changed` tells the LiveView of each change, when `events`
+  names it, also when a new `modes` without the mode set leaves none:
+
+      <.draw
+        id="geofences"
+        map_id="map"
+        modes={[:polygon, :circle, :select]}
+        toolbar="top-left"
+        events={["draw:created", "draw:mode_changed"]}
+      />
+
+  With `mode`, even `nil`, the mode is the LiveView's, as without a
+  toolbar: a button changes nothing by itself, but asks for its mode with
+  `draw:mode_changed`, and the toolbar shows the `mode` the LiveView
+  assigns, so the two never disagree. `events` must name
+  `draw:mode_changed` then, or the component raises an `ArgumentError`,
+  as the buttons would do nothing:
+
+      <.draw
+        id="geofences"
+        map_id="map"
+        mode={@mode}
+        modes={[:polygon, :circle, :select]}
+        toolbar="top-left"
+        events={["draw:created", "draw:mode_changed"]}
+      />
+
+  ```elixir
+  @draw_modes ~w(polygon circle select)
+
+  def handle_event("draw:mode_changed", %{"mode" => mode}, socket)
+      when mode in @draw_modes or is_nil(mode) do
+    {:noreply, assign(socket, :mode, mode)}
+  end
+  ```
+
+  `events={:all}` leaves `draw:mode_changed` out, as it does `draw:started`
+  and `draw:cancelled`. A toolbar taken away, or a `mode` given, leaves the
+  mode to `mode` again.
+
+  A button pressed while the user drags a shape, or a corner of one, in
+  the select mode does nothing: a change of mode in the middle of a drag
+  would cut it short. The drag ends as the user lets go, and a press works
+  again.
+
+  The buttons are `<button>` elements with MapLibre's focus ring: Tab
+  reaches them, and Enter and Space press them. Each has an icon and a
+  label, its accessible name and its tooltip, in English unless
+  `toolbar_labels` gives another, by mode or `:cancel`:
+
+      <.draw
+        id="geofences"
+        map_id="map"
+        toolbar="top-left"
+        toolbar_labels={%{polygon: "Dibujar un polígono", select: "Seleccionar", cancel: "Cancelar"}}
+      />
+
+  The icons are drawn in MapLibre's icon grey, which the custom property
+  `--maplibrex-control-icon-color`, set on the map element or above,
+  changes.
+
+  For buttons of its own, the application leaves `toolbar` out, and draws
+  the buttons that set `mode` anywhere on its page. On the map,
+  `<.control_button>`s in a `<.control_group>` make a toolbar like
+  MapLibre's own controls. Here a second click on the active button stops
+  drawing:
 
       <.control_group id="draw-tools" map_id="map" position="top-left">
         <.control_button
@@ -312,8 +394,8 @@ defmodule MaplibreX.Components.Draw do
   end
   ```
 
-  The guard keeps a mode the component does not have, sent by a crafted
-  click, from reaching it: it raises on one when it renders.
+  The guards keep a mode the component does not have, sent by a crafted
+  click or push, from reaching it: it raises on one when it renders.
 
   ## Styles
 
