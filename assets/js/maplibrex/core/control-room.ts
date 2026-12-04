@@ -1,49 +1,117 @@
 /**
- * Control room - how much of its map a tall control can take (#177, #206)
+ * Control room - the controls of a map share its height (#177, #206)
  *
  * A control in a corner of the map grows away from it: down from a top
  * corner, up from a bottom one. MapLibre's corners do not stop it at the
- * edge of the map, whose element clips what passes it (`overflow: hidden`):
- * a long legend, or the open panel of a layer switcher under other controls
- * in a crowded corner, ran past the bottom of the map, and what was there
- * could be neither pointed at nor scrolled to. So those controls take no
- * more height than the room left in the map, measured on the screen, and
- * scroll inside: `roomIn` is the height from the control's top to the
- * bottom of the map's element (a top corner), or from the top of the map's
- * element to the control's bottom (a bottom corner), less the 10px MapLibre
- * leaves between a control and the edge.
+ * edge of the map, whose element clips what passes it (`overflow: hidden`),
+ * nor at the controls of the other corner of the same side: a long legend
+ * pushed the layer switcher's button under it out of the map, and a tall
+ * legend in a bottom corner covered the controls of the top corner above it.
  *
- * CSS alone cannot know that room: the height of the map, and of the
- * controls above in the corner, are not known from inside a control. It
- * changes when the map resizes and when a control of the same corner
- * changes size (another one added, a legend collapsed, a panel opened):
- * `followRoom` calls back for both, the second through a `ResizeObserver`
- * on the corner, where the browser has one, on the next frame, so that the
- * measure that follows does not change sizes inside the observer's own
- * notification.
+ * The rule. The controls of the two corners of one side of the map
+ * (top-left and bottom-left; top-right and bottom-right) share its height,
+ * and nothing in them is pushed out of it. The controls of fixed size
+ * (MapLibre's own, buttons, the switcher's button, a legend's title) keep
+ * their size. The parts that can scroll, a legend's list and a switcher's
+ * open panel (`RoomPart`), take what is left, less MapLibre's 10px between
+ * the two corners' controls (or the edge), each down to its minimum, and
+ * scroll inside.
  *
- * `reveal` scrolls a control's scrolling part the least that shows an
- * element of it, as the browser does for a focused element inside a
- * scroller, here done for the row of an entry focused from the keyboard.
+ * How the room is shared. On each side, what the two corners hold is
+ * measured on the screen: from the top of the map's element to the bottom
+ * of the top corner, and from the top of the bottom corner to the map's
+ * bottom (a corner's box holds its controls with their margins, MapLibre's
+ * 10px included). Less what the scrolling parts take now, that is the fixed
+ * height; the rest is shared between the scrolling parts of that side,
+ * evenly: a part whose content needs less than its share takes what it
+ * needs, and gives the rest to the others, in turn, the smallest first.
+ * Room to spare once every part has what it needs is shared evenly too, so
+ * that content that grows before the next measure has it. A part never
+ * gets less than its minimum, even when the fixed controls leave less.
+ *
+ * When. The parts are measured, all of them on a map at once, when one of
+ * them asks (after a LiveView patch, as the switcher's panel opens or a
+ * legend collapses), when the map resizes, and on the next frame after a
+ * corner of the map changes size (a `ResizeObserver` on the four corners,
+ * where the browser has one: on the next frame, so that a measure does not
+ * change sizes inside the observer's own notification). Nothing is bounded
+ * while the map's element has no height (not laid out, as in a tab not
+ * shown).
+ *
+ * `reveal` scrolls a part the least that shows an element of it, as the
+ * browser does for a focused element inside a scroller, here done for the
+ * row of an entry focused from the keyboard.
  */
 
 import type { Map } from 'maplibre-gl';
 
-/** The space MapLibre leaves between a control and the edge of the map, in pixels. */
+/** The space MapLibre leaves between a control and the edge of the map, or the next control, in pixels. */
 export const MAP_MARGIN = 10;
 
+/** A part of a control that can scroll, whose height the room bounds. */
+export interface RoomPart {
+  /** The control's element on the map, in its corner. */
+  readonly control: HTMLElement;
+  /** The element that scrolls, given a `max-height`; none while it is not shown (collapsed, closed). */
+  scroller(): HTMLElement | undefined;
+  /** The least height it is given, in pixels. */
+  readonly min: number;
+}
+
+/** What a part does with the room of its map. */
+export interface RoomShare {
+  /** Measure every part of the map now. */
+  measure(): void;
+  /** Leave the room. */
+  stop(): void;
+}
+
+const SIDES = ['left', 'right'] as const;
+const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
+
+/** The room of each map, while a part shares it. */
+const rooms = new WeakMap<Map, MapRoom>();
+
+/** Share the height of `map` with the other parts of its controls; see the module comment. */
+export function shareRoom(map: Map, part: RoomPart): RoomShare {
+  let room = rooms.get(map);
+  if (!room) {
+    room = new MapRoom(map);
+    rooms.set(map, room);
+  }
+  const shared = room;
+  shared.add(part);
+  return {
+    measure: () => shared.measure(),
+    stop: () => {
+      if (shared.remove(part)) rooms.delete(map);
+    }
+  };
+}
+
 /**
- * The height `element`, a control or a part of one, can take inside
- * `container`, the map's element, growing up from a bottom corner
- * (`fromBottom`) or down from a top one; undefined while the map's element
- * is not laid out (no height), as in a tab not shown.
+ * What each of the parts gets from `budget`: an even share, a part that
+ * needs less (`natural`) taking that and leaving the rest to the others,
+ * the smallest first; then the room to spare, evenly. Not rounded.
  */
-export function roomIn(container: HTMLElement, element: HTMLElement, fromBottom: boolean): number | undefined {
-  const map = container.getBoundingClientRect();
-  if (map.height <= 0) return undefined;
-  const box = element.getBoundingClientRect();
-  const room = fromBottom ? box.bottom - map.top : map.bottom - box.top;
-  return Math.floor(room - MAP_MARGIN);
+export function share(natural: readonly number[], budget: number): number[] {
+  const given = natural.map(() => 0);
+  let left = budget;
+  const open = natural.map((_, index) => index).sort((a, b) => natural[a] - natural[b]);
+  while (open.length > 0) {
+    const even = left / open.length;
+    const smallest = open[0];
+    if (natural[smallest] > even) {
+      for (const index of open) given[index] = even;
+      return given;
+    }
+    given[smallest] = natural[smallest];
+    left -= natural[smallest];
+    open.shift();
+  }
+  // Everyone has what it needs: the rest, evenly.
+  const spare = natural.length > 0 ? left / natural.length : 0;
+  return given.map((value) => value + spare);
 }
 
 /** Scroll `scroller` the least that brings `element`, inside it, into view. */
@@ -57,33 +125,86 @@ export function reveal(scroller: HTMLElement, element: Element): void {
   }
 }
 
-/**
- * Call `measure` when the room of `control`, the element of a control on
- * `map`, may have changed: when the map resizes, and on the next frame after
- * the control's corner changes size, or after this starts. Returns a
- * function that stops.
- */
-export function followRoom(map: Map, control: HTMLElement, measure: () => void): () => void {
-  let frame: number | undefined;
-  const schedule = () => {
-    if (frame !== undefined || typeof requestAnimationFrame === 'undefined') return;
-    frame = requestAnimationFrame(() => {
-      frame = undefined;
-      measure();
+/** The parts of one map, and what makes them measure again. */
+class MapRoom {
+  private readonly parts = new Set<RoomPart>();
+  private readonly container: HTMLElement;
+  private readonly observer?: ResizeObserver;
+  private frame?: number;
+  private readonly onResize = () => this.measure();
+
+  constructor(private readonly map: Map) {
+    this.container = map.getContainer();
+    map.on('resize', this.onResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer = new ResizeObserver(() => this.schedule());
+      for (const name of CORNERS) {
+        const corner = this.corner(name);
+        if (corner) this.observer.observe(corner);
+      }
+    }
+  }
+
+  add(part: RoomPart): void {
+    this.parts.add(part);
+    // Once the controls added with it are in their corners.
+    this.schedule();
+  }
+
+  /** Remove `part`; whether the room is empty, and gone. */
+  remove(part: RoomPart): boolean {
+    this.parts.delete(part);
+    if (this.parts.size > 0) return false;
+    this.map.off('resize', this.onResize);
+    this.observer?.disconnect();
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.frame = undefined;
+    return true;
+  }
+
+  /** Bound every scrolling part shown on the map by its share of the room of its side. */
+  measure(): void {
+    const box = this.container.getBoundingClientRect();
+    const shown = [...this.parts].flatMap((part) => {
+      const scroller = part.scroller();
+      return scroller && part.control.contains(scroller) && part.control.isConnected ? [{ part, scroller }] : [];
     });
-  };
-  const onResize = () => measure();
-  map.on('resize', onResize);
+    if (box.height <= 0) {
+      for (const { scroller } of shown) scroller.style.maxHeight = '';
+      return;
+    }
+    for (const side of SIDES) {
+      const top = this.corner(`top-${side}`);
+      const bottom = this.corner(`bottom-${side}`);
+      const parts = shown.filter(({ part }) => {
+        const corner = part.control.parentElement;
+        return corner !== null && (corner === top || corner === bottom);
+      });
+      if (parts.length === 0) continue;
 
-  const corner = control.parentElement;
-  const observer = corner && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : undefined;
-  if (corner) observer?.observe(corner);
-  schedule();
+      const held = (top ? top.getBoundingClientRect().bottom - box.top : 0) + (bottom ? box.bottom - bottom.getBoundingClientRect().top : 0);
+      const scrolling = parts.reduce((sum, { scroller }) => sum + scroller.getBoundingClientRect().height, 0);
+      const budget = box.height - MAP_MARGIN - (held - scrolling);
+      const given = share(
+        parts.map(({ scroller }) => scroller.scrollHeight),
+        budget
+      );
+      parts.forEach(({ part, scroller }, index) => {
+        scroller.style.maxHeight = `${Math.max(part.min, Math.floor(given[index]))}px`;
+      });
+    }
+  }
 
-  return () => {
-    map.off('resize', onResize);
-    observer?.disconnect();
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    frame = undefined;
-  };
+  /** The corner `name` of this map, not of a map inside one of its controls. */
+  private corner(name: string): HTMLElement | null {
+    return this.container.querySelector<HTMLElement>(`:scope > .maplibregl-control-container > .maplibregl-ctrl-${name}`);
+  }
+
+  private schedule(): void {
+    if (this.frame !== undefined || typeof requestAnimationFrame === 'undefined') return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = undefined;
+      this.measure();
+    });
+  }
 }

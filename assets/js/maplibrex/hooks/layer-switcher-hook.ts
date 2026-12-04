@@ -47,19 +47,20 @@
  *   the LiveView forgets the base kept. Storage that throws (private mode,
  *   blocked) is left alone, silently.
  *
- * The open panel takes no more height than the room left in the map, below
- * the button in a top corner and above it in a bottom one
- * (core/control-room.ts), at least `MIN_PANEL_HEIGHT`, and scrolls
- * inside: measured as it opens, after every patch, when the map resizes and
- * when a control of the same corner changes size. An entry focused from
- * the keyboard is scrolled into view.
+ * The open panel shares the height of the map with the other controls of
+ * its side (core/control-room.ts): it takes what the controls of fixed size
+ * leave, the switcher's button among them, at least `MIN_PANEL_HEIGHT`,
+ * and scrolls inside; measured as it opens and closes (which a legend of
+ * the same side needs too), after every patch, when the map resizes and
+ * when a corner of the map changes size. An entry focused from the
+ * keyboard is scrolled into view.
  */
 
 import type { Map, StyleSpecification } from 'maplibre-gl';
 
 import type { HookContext } from '../types';
 import { renderedChild } from '../core/content-control';
-import { followRoom, reveal, roomIn } from '../core/control-room';
+import { type RoomShare, reveal, shareRoom } from '../core/control-room';
 import { type VisibilityHolder, holdVisibility } from '../core/layer-visibility';
 import type { ManagedControlConfig } from '../core/managed-control';
 import { isEqual } from '../core/managed-item';
@@ -157,8 +158,8 @@ class Switcher {
   private chosenBase?: string;
   /** The map, while one is registered under the map id. */
   private map?: Map;
-  /** The map's element, while the switcher is on a map: what bounds its panel. */
-  private container?: HTMLElement;
+  /** The panel's share of the height of the map, while the switcher is on one. */
+  private room?: RoomShare;
   /** Set while the switcher changes the map's style itself. */
   private changing = false;
   private readonly stopFollowing: () => void;
@@ -239,24 +240,24 @@ class Switcher {
     }
   }
 
-  /** The switcher is on `map`, as `element`: bound its panel's height by the room left there. */
+  /** The switcher is on `map`, as `element`: its open panel shares the height of the map. */
   follow(map: Map, element: HTMLElement): (mapRemoved: boolean) => void {
-    this.container = map.getContainer();
-    const stop = followRoom(map, element, () => this.measure());
-    this.measure();
+    const room = shareRoom(map, {
+      control: element,
+      min: MIN_PANEL_HEIGHT,
+      scroller: () => (this.open ? (this.panel() ?? undefined) : undefined)
+    });
+    this.room = room;
+    room.measure();
     return () => {
-      stop();
-      this.container = undefined;
+      room.stop();
+      if (this.room === room) this.room = undefined;
     };
   }
 
-  /** Bound the open panel's height by the room left in the map. */
+  /** Measure the room of the map again: opened or closed, the panel changes every share of its side. */
   private measure(): void {
-    const container = this.container;
-    const panel = this.panel();
-    if (!container || !panel || !this.open || !panel.isConnected) return;
-    const room = roomIn(container, panel, (this.config.position ?? '').startsWith('bottom'));
-    panel.style.maxHeight = room === undefined ? '' : `${Math.max(MIN_PANEL_HEIGHT, room)}px`;
+    this.room?.measure();
   }
 
   /** An entry focused, from the keyboard say: scroll the panel to show its row. */

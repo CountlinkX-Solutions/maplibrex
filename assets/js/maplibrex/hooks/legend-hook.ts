@@ -37,19 +37,19 @@
  * from the LiveView) gives it to all of its layers. Items are known by
  * their layers.
  *
- * A long legend (#177, browser check). Its list takes no more height than
- * the room left in the map, below the legend in a top corner and above it
- * in a bottom one (core/control-room.ts), and scrolls inside, its title
- * above it: measured after every patch, when the map resizes and when a
- * control of the same corner changes size. An entry focused from the
- * keyboard is scrolled into view.
+ * A long legend (#177, browser checks). Its list shares the height of the
+ * map with the other controls of its side (core/control-room.ts): it takes
+ * what the controls of fixed size leave, its title among them, and
+ * scrolls inside; measured after every patch, when the map resizes and when
+ * a corner of the map changes size. An entry focused from the keyboard is
+ * scrolled into view.
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
 
 import type { HookContext } from '../types';
 import { renderedChild } from '../core/content-control';
-import { followRoom, reveal, roomIn } from '../core/control-room';
+import { type RoomShare, reveal, shareRoom } from '../core/control-room';
 import { type VisibilityHolder, holdVisibility } from '../core/layer-visibility';
 import type { ManagedControlConfig } from '../core/managed-control';
 import { push } from '../core/push';
@@ -101,9 +101,8 @@ class Legend {
   private readonly visibility: VisibilityHolder;
   /** The `visible` each item was last rendered with, by its key. */
   private seen = new Map<string, string>();
-  /** The map's element, while the legend is on a map: what bounds its height. */
-  private container?: HTMLElement;
-  private config: ManagedControlConfig;
+  /** The legend's share of the height of its map, while it is on one. */
+  private room?: RoomShare;
 
   constructor(
     private readonly hook: HookContext,
@@ -111,7 +110,6 @@ class Legend {
     slot: HTMLElement,
     config: ManagedControlConfig
   ) {
-    this.config = config;
     this.content = new SlotContent(home, slot, SLOT_ELEMENTS);
     this.visibility = holdVisibility(config.mapId, () => this.render());
     // The body holds the legend for as long as the hook lives, whatever
@@ -120,20 +118,19 @@ class Legend {
     this.content.body.addEventListener('focusin', (event) => this.onFocus(event));
   }
 
-  /** The legend is on `map`, as `element`: bound its height by the room left there. */
+  /** The legend is on `map`, as `element`: its list shares the height of the map. */
   follow(map: MapLibreMap, element: HTMLElement): (mapRemoved: boolean) => void {
-    this.container = map.getContainer();
-    const stop = followRoom(map, element, () => this.measure());
-    this.measure();
+    const room = shareRoom(map, {
+      control: element,
+      min: MIN_LIST_HEIGHT,
+      scroller: () => (this.collapsed ? undefined : (this.content.slot.querySelector<HTMLElement>(LIST) ?? undefined))
+    });
+    this.room = room;
+    room.measure();
     return () => {
-      stop();
-      this.container = undefined;
+      room.stop();
+      if (this.room === room) this.room = undefined;
     };
-  }
-
-  /** Take the new config, of a patch. */
-  configure(config: ManagedControlConfig): void {
-    this.config = config;
   }
 
   /**
@@ -177,19 +174,9 @@ class Legend {
     this.measure();
   }
 
-  /** Bound the list's height by the room left in the map, the title and padding aside. */
+  /** Measure the room of the map again: the list's share of it may have changed. */
   private measure(): void {
-    const container = this.container;
-    const slot = this.content.slot;
-    const list = slot.querySelector<HTMLElement>(LIST);
-    if (!container || !list || this.collapsed || !slot.isConnected) return;
-    const room = roomIn(container, slot, (this.config.position ?? '').startsWith('bottom'));
-    if (room === undefined) {
-      list.style.maxHeight = '';
-      return;
-    }
-    const aside = slot.getBoundingClientRect().height - list.getBoundingClientRect().height;
-    list.style.maxHeight = `${Math.max(MIN_LIST_HEIGHT, Math.floor(room - aside))}px`;
+    this.room?.measure();
   }
 
   /** An entry focused, from the keyboard say: scroll the list to show it. */
@@ -245,9 +232,8 @@ export const LegendHook = createControlHook<ManagedControlConfig, SlotControl>({
   beforeUpdate(hook: LegendHookContext) {
     hook._maplibrex_legend?.content.hold();
   },
-  afterUpdate(hook: LegendHookContext, _control, config) {
+  afterUpdate(hook: LegendHookContext) {
     const legend = hook._maplibrex_legend;
-    legend?.configure(config);
     legend?.content.release();
     legend?.sync();
   },

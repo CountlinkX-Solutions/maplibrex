@@ -98,12 +98,18 @@ defmodule MaplibreX.Components.Legend do
 
   ## A long legend
 
-  The legend takes no more height than the room left in the map: below it
-  in a top corner, above it in a bottom one, under or over the other
-  controls of its corner. A longer list of entries scrolls inside it, its
-  title above it, and an entry reached with the keyboard is scrolled into
-  view. The room is measured again when the map resizes and when a control
-  of the same corner changes size.
+  The controls of the two corners of one side of the map (top-left and
+  bottom-left, top-right and bottom-right) share its height, and none is
+  pushed out of the map. The controls of fixed size keep theirs:
+  MapLibre's own, buttons, the legend's title, a layer switcher's button.
+  The legend's list takes what they leave, less 10px between the corners,
+  and scrolls inside, its title above it; at least two rows of it stay
+  shown. With a layer switcher's open panel on the same side, the two
+  share what is left evenly, and the one that needs less than its half
+  gives the rest to the other. An entry reached with the keyboard is
+  scrolled into view. The room is measured again after each patch, when
+  the map resizes and when a corner of the map changes size (a switcher
+  opening, a legend collapsing, a control added).
 
   At phone width, MapLibre's attribution control, in the bottom-right
   corner unless moved, opens on load across the bottom of a map 640px wide

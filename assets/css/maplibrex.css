@@ -300,8 +300,9 @@
 }
 
 /*
- * A long list scrolls: the hook gives it a `max-height`, the room left in
- * the map below the legend (above it in a bottom corner) less its title.
+ * A long list scrolls: the hook gives it a `max-height`, its share of the
+ * height of the map, which it shares with the other controls of its side
+ * (core/control-room.ts).
  */
 .maplibrex-legend-items {
   margin: 0;
@@ -437,8 +438,9 @@
  * it opens away from the edge of the map. Its text is MapLibre's font, in
  * `--maplibrex-layer-switcher-color` (default: #333), set on `:root`, a
  * wrapper or the map element. A long panel scrolls, in the `max-height`
- * the hook gives it: the room left in the map (core/control-room.ts),
- * which CSS cannot know. The panel's `hidden` is the browser's own:
+ * the hook gives it: its share of the height of the map, which it shares
+ * with the other controls of its side (core/control-room.ts), which CSS
+ * cannot know. The panel's `hidden` is the browser's own:
  * nothing here sets its `display`.
  */
 .maplibrex-layer-switcher {
