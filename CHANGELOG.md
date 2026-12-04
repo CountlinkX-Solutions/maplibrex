@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-04
+
+Drawing, and touch while following. `<.draw>` tells the LiveView when a
+shape is started and when it is abandoned, and has a toolbar of its own for
+an application that does not want to write one. A drag in the select mode
+that a mode change or a restart interrupts no longer leaves the next drag,
+the shape shown or the map's own dragging wrong. With `follow`, a pinch, a
+two-finger rotation and a tap-then-drag work on every supported maplibre-gl
+release. An application written for 0.7.0 needs no changes.
+
 ### Added
 
 - `<.draw>` pushes `draw:started` when the user places the first point of
@@ -2540,7 +2550,8 @@ First public release.
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185
 [#193]: https://github.com/CountlinkX-Solutions/maplibrex/issues/193
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.1...v0.6.2
