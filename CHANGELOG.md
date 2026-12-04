@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `<.geojson_layer label_points>` keeps, beside its own source
+  (`"<id>-source"`), a second GeoJSON source, `"<id>-labels"`, with one
+  Point well inside each Polygon or MultiPolygon feature of its data, for
+  a symbol layer to draw each polygon's name once and inside it
+  ([#174]): `<.symbol_layer source_id="zones-labels"
+  layout={%{"text-field" => ["get", "name"]}} />`. Each point carries its
+  polygon's properties and id, under the same `promote_id`, so that hover
+  and feature state find a label as they find its polygon. The point is
+  the pole of inaccessibility, the point farthest from the outline, holes
+  included, as the `polylabel` algorithm finds it, worked out in the
+  browser as the map draws the polygon, with a precision relative to the
+  polygon's size; a MultiPolygon gets the point of its largest polygon.
+  The points follow new `data`, `set_data/2` and `layer:update_data`: with
+  ids on the features, only those of the features that changed are worked
+  out again and written. Data given as a URL has no label points, and the
+  browser console says why; with `cluster`, the points are not clustered.
+  The source name `"<id>-labels"` is part of the interface. Without
+  `label_points`, nothing changes.
+
 ### Changed
 
 - `<.draw events={:all}>` pushes every event of the component, including
@@ -2563,6 +2584,7 @@ First public release.
 [#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171
 [#172]: https://github.com/CountlinkX-Solutions/maplibrex/issues/172
 [#173]: https://github.com/CountlinkX-Solutions/maplibrex/issues/173
+[#174]: https://github.com/CountlinkX-Solutions/maplibrex/issues/174
 [#175]: https://github.com/CountlinkX-Solutions/maplibrex/issues/175
 [#176]: https://github.com/CountlinkX-Solutions/maplibrex/issues/176
 [#178]: https://github.com/CountlinkX-Solutions/maplibrex/issues/178

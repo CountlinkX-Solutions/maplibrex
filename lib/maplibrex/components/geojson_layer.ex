@@ -586,6 +586,66 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   `cluster_max_zoom` cluster the points again, after which the id names
   another cluster or none. Ask for the leaves of a cluster when it is
   clicked, rather than keeping its id.
+
+  ## Label points
+
+  A symbol layer drawn on the polygons themselves places each name where
+  MapLibre works it out for each tile's piece of a polygon: a name can
+  repeat, sit near an edge, or fall outside a concave shape. With
+  `label_points`, the layer keeps, beside its own source, a second GeoJSON
+  source with one point well inside each polygon, for a symbol layer to
+  draw the names from, once each:
+
+      <.geojson_layer id="zones" map_id="map" type="fill" data={@zones} label_points />
+
+      <.symbol_layer
+        id="zone-names"
+        map_id="map"
+        source_id="zones-labels"
+        layout={%{"text-field" => ["get", "name"]}}
+      />
+
+  The layer's own source is `"<id>-source"`, and the source of its label
+  points `"<id>-labels"`: `"zones-labels"` above. That second name is part
+  of the component's interface: a symbol layer can name it, and it stays
+  the same from one release to the next. The symbol layer can come before
+  or after the `<.geojson_layer>`, and both come back after a map style
+  change and on a map rendered again under its id.
+
+  * Each Polygon or MultiPolygon feature of the data gets one Point, with
+    that feature's properties and its id: its `"id"`, or the property
+    `promote_id` names, which the source of label points promotes too. So
+    the symbol layer's `hover` and feature state find a label under the id
+    of its polygon. Other geometries get no point. With `generate_id`, the
+    source of label points numbers its own points, in their order: a
+    point's id is then not its polygon's.
+  * The point is the pole of inaccessibility: the point inside the polygon
+    farthest from its outline, as the `polylabel` algorithm finds it, so
+    that a name has the most room around it. A hole is outline too: the
+    point is never in a hole, and keeps clear of it. A MultiPolygon gets
+    the point of its largest polygon, by area, less its holes. The point is
+    worked out as the map draws the polygon (Web Mercator), with a
+    precision relative to the polygon's size: a parcel and a country both
+    get a point within half a percent of the best.
+  * The points follow the data: new `data`, `set_data/2` and
+    `layer:update_data`. With an id on every feature, only the points of
+    the features whose geometry changed are worked out again, and only the
+    labels that changed go to the map; without, all of them.
+  * Data given as a URL has no label points: the browser fetches it, and
+    the library does not hold its features. The source of label points is
+    then empty, and the browser console says why, once.
+  * With `cluster`, the label points are not clustered.
+  * Turning `label_points` off removes the source of label points. A layer
+    still drawing it keeps it on the map, with its last points, until that
+    layer is removed, as for any source a layer uses: remove the symbol
+    layer with it.
+
+  The points are worked out in the browser, as the data arrives: 1,000
+  polygons of about 50 vertices each take some 50 to 90 ms, measured in
+  Node 24 (Chrome's JavaScript engine) on a development machine, and new
+  data that moves 10 of them some 10 to 20 ms. Each polygon's search is
+  bounded: one with very many vertices, such as a detailed coastline, gets
+  a coarser search, and still a point well inside it.
   """
 
   use Phoenix.Component
@@ -650,6 +710,12 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     camera to the cluster, at the zoom at which MapLibre breaks it apart,
     in the browser (see "Clusters" in the module docs). Defaults to
     `false`. It needs `cluster`: without it, it raises an `ArgumentError`
+  * `label_points` - Whether the layer keeps, beside its own source, a
+    source of label points, `"<id>-labels"`: one Point well inside each
+    Polygon or MultiPolygon feature of the data, with that feature's id
+    and properties, for a `MaplibreX.Components.SymbolLayer` to draw names
+    from (see "Label points" in the module docs). Defaults to `false`.
+    Anything but a boolean raises an `ArgumentError`
   * `transition` - How long a Point feature with an id takes to move to a
     new position, in milliseconds: instead of jumping, it goes from where
     it is drawn to the new position in a straight line over that time (see
@@ -828,6 +894,11 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     default: false,
     doc: "whether a click on a cluster moves the camera to where it breaks apart, in the browser"
 
+  attr :label_points, :boolean,
+    default: false,
+    doc:
+      "whether the layer keeps a source of points, `\"<id>-labels\"`, one inside each polygon, for labels"
+
   def geojson_layer(assigns) do
     # Validate layer type
     unless assigns.type in @valid_types do
@@ -876,6 +947,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
       |> maybe_put(:transitionHeading, transition_heading!(assigns))
       |> maybe_put(:transitionMaxDistance, transition_max_distance!(assigns))
       |> maybe_put(:clusterExpandOnClick, cluster_expand_on_click!(assigns))
+      |> maybe_put(:labelPoints, label_points!(assigns))
 
     config =
       config
@@ -1042,6 +1114,15 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     raise ArgumentError,
           ~s(<.geojson_layer id="#{assigns.id}">: cluster_expand_on_click must be true or false, ) <>
             "got: #{inspect(assigns.cluster_expand_on_click)}"
+  end
+
+  defp label_points!(%{label_points: label_points}) when label_points in [false, nil], do: nil
+  defp label_points!(%{label_points: true}), do: true
+
+  defp label_points!(assigns) do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: label_points must be true or false, ) <>
+            "got: #{inspect(assigns.label_points)}"
   end
 
   # Private helper to conditionally add keys to a map

@@ -102,6 +102,12 @@
  * a push and a DOM event as the others, asks MapLibre for the points of a
  * cluster, answered with `layer:cluster_leaves_loaded`.
  *
+ * Label points (#174). With `labelPoints` in `data-config`, the layer keeps
+ * a second source, `<id>-labels`, with a Point inside each polygon of the
+ * data it shows, for a symbol layer to draw names from
+ * (core/label-source.ts, `syncLabels`): it follows new data, `set_data` and
+ * `layer:update_data`, and goes when `labelPoints` does, or the layer.
+ *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
  * names, or all with `"all"`):
@@ -130,6 +136,7 @@ import { type ElementData, readData } from '../core/element-data';
 import { type FeatureCollection, type FeatureId, indexFeatures } from '../core/feature-diff';
 import { idPlace, noChanges, readChanges, withChanges } from '../core/feature-changes';
 import { FeatureWriter } from '../core/feature-writer';
+import { LabelSource } from '../core/label-source';
 import { FeatureStateTable, needsPromoteId } from '../core/feature-state-table';
 import { type FeatureStateRules, LayerFeatureState } from '../core/layer-feature-state';
 import { LayerHover } from '../core/layer-hover';
@@ -190,6 +197,8 @@ interface GeoJSONLayerConfig {
   transitionHeading?: string | null;
   /** The longest move, in metres on the ground: a longer one jumps (#138). */
   transitionMaxDistance?: number | null;
+  /** Whether the layer keeps a source of label points, `<id>-labels` (#174); only `true` when set. */
+  labelPoints?: boolean;
 }
 
 /** What server commands set, over the rendered config. A command for the filter or data is kept as `{ value }`. */
@@ -233,6 +242,8 @@ interface GeoJSONLayerHookState {
   featureStates: LayerFeatureState;
   /** The feature lit under the pointer, and from outside the map (#171). */
   hover?: LayerHover;
+  /** The source of label points, `<id>-labels`, while `labelPoints` asks for it (#174). */
+  labels?: LabelSource;
 }
 
 interface GeoJSONLayerHookContext extends HookContext {
@@ -330,6 +341,24 @@ function whyNotFollowable(state: GeoJSONLayerHookState, id: FeatureId): string |
 function noteIds(state: GeoJSONLayerHookState): void {
   const data = state.commanded.data ? state.commanded.data.value : state.data.value;
   state.featureStates.table.setUnreadableId(unreadableIdOf(state.config, data));
+}
+
+/**
+ * Keep the source of label points while the layer asks for it, its points
+ * those of the data the layer shows, and remove it otherwise (#174).
+ */
+function syncLabels(state: GeoJSONLayerHookState): void {
+  if (state.config.labelPoints !== true) {
+    state.labels?.destroy();
+    state.labels = undefined;
+    return;
+  }
+  const data = state.commanded.data ? state.commanded.data.value : state.data.value;
+  if (state.labels) {
+    state.labels.update(data, state.config.source);
+  } else {
+    state.labels = new LabelSource(state.source.mapId, state.config.id, data, state.config.source);
+  }
 }
 
 /** `rendered` with the commanded properties on top; a commanded `null` removes the property. */
@@ -561,6 +590,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       });
       state.hover.setHitWidth(hitWidthOf(config.hitWidth));
       state.hover.setEnabled(config.hover === true);
+      syncLabels(state);
 
       const updateLayer = () => layer.update(desiredLayer(state.config, commanded));
       const commands: [string, (payload: any) => void][] = [
@@ -580,6 +610,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
           commanded.data = { value: payload.data };
           noteIds(state);
           source.update(desiredSource(state.config, state.data, commanded));
+          syncLabels(state);
         }],
         ['set_feature_state', (payload) => state.featureStates.set(payload)],
         ['remove_feature_state', (payload) => state.featureStates.remove(payload)],
@@ -629,6 +660,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
         commanded.data = { value: withChanges(current as FeatureCollection, changes, promoteId) };
         noteIds(state);
         source.update(desiredSource(state.config, state.data, commanded));
+        syncLabels(state);
       };
       this.handleEvent(UPDATE_DATA, (payload: any) => {
         if (payload?.layer_id !== layerId || this._maplibrex_geojson_layer !== state) return;
@@ -681,6 +713,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       state.transitions.configure(transitionOptionsOf(config));
       noteIds(state);
       state.source.update(desiredSource(config, data, state.commanded));
+      syncLabels(state);
       state.layer.update(desiredLayer(config, state.commanded));
       // On the source as it is now; again when generate_id changes, which decides whether the layer takes it.
       if (featureState !== previous.featureState || numbered(config) !== numbered(previous.config)) {
@@ -715,6 +748,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       // The layer first: its source cannot go while it uses it.
       state.layer.destroy();
       state.source.destroy();
+      state.labels?.destroy();
       logger.debug(`[MaplibreX] GeoJSON Layer "${state.layer.id}" destroyed`);
     } catch (error) {
       console.error('[MaplibreX] Error destroying GeoJSON layer:', error);
