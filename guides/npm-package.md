@@ -30,7 +30,7 @@ modules already. Otherwise the README's setup is the simpler one: no
 
 ## 1. The dependency
 
-Add `{:maplibrex, "~> 0.7.1"}` to the dependencies in `mix.exs`, as in
+Add `{:maplibrex, "~> 0.8.0"}` to the dependencies in `mix.exs`, as in
 step 1 of the README, and fetch it:
 
 ```bash

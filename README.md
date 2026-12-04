@@ -60,7 +60,7 @@ use them, see [Installing as an npm package](guides/npm-package.md).
 ```elixir
 def deps do
   [
-    {:maplibrex, "~> 0.7.1"}
+    {:maplibrex, "~> 0.8.0"}
   ]
 end
 ```
