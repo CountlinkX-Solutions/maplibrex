@@ -148,6 +148,7 @@ describe('the cascade of css-cascade.ts', () => {
 
     expect(cascaded(button, 'border-radius', { sheets: ['div { border-radius: 3px } button { border-radius: inherit }'] })).toBe('3px');
     expect(cascaded(button, 'border-radius', { sheets: ['button { border-radius: inherit }'] })).toBeUndefined();
+    expect(cascaded(button, 'border-radius', { sheets: ['div { border-radius: 3px } button { border-radius: inherit }'], keepInherit: true })).toBe('inherit');
     document.body.innerHTML = '';
   });
 });
@@ -350,5 +351,129 @@ describe('maplibrex.css: the toolbar of <.draw toolbar> (#175)', () => {
     expect(background(select)).toBe('transparent');
     expect(cascaded(polygon, 'border-radius', { sheets: SHEETS })).toContain('0 0');
     expect(cascaded(cancel, 'border-radius', { sheets: SHEETS })).toMatch(/^0 0 /);
+  });
+});
+
+describe('maplibrex.css: the legend of <.legend> (#177)', () => {
+  /**
+   * The legend as the component renders it, in its control on the map (a
+   * `maplibregl-ctrl`, not a group): collapsible, with each kind of entry.
+   */
+  function legend(): HTMLElement {
+    const control = document.createElement('div');
+    control.className = 'maplibregl-ctrl';
+    control.innerHTML =
+      '<div id="legend-content" class="maplibrex-legend">' +
+      '<h2 id="legend-title" class="maplibrex-legend-title"><button type="button" id="toggle" class="maplibrex-legend-toggle" aria-expanded="true" aria-controls="legend-items" data-legend-toggle>' +
+      '<span>Fleet</span><svg id="chevron" class="maplibrex-legend-chevron" aria-hidden="true"></svg></button></h2>' +
+      '<ul id="legend-items" class="maplibrex-legend-items" role="list" aria-labelledby="legend-title">' +
+      '<li id="item" class="maplibrex-legend-item"><span id="swatch" class="maplibrex-legend-swatch" aria-hidden="true">' +
+      '<span id="square" class="maplibrex-legend-shape maplibrex-legend-shape-square" style="background-color: #ef4444"></span></span>' +
+      '<span class="maplibrex-legend-label">Alert</span></li>' +
+      '<li class="maplibrex-legend-item"><span class="maplibrex-legend-swatch" aria-hidden="true">' +
+      '<span id="circle" class="maplibrex-legend-shape maplibrex-legend-shape-circle" style="background-color: #22c55e"></span></span>' +
+      '<span class="maplibrex-legend-label">Stop</span></li>' +
+      '<li class="maplibrex-legend-item"><span class="maplibrex-legend-swatch" aria-hidden="true">' +
+      '<span id="line" class="maplibrex-legend-shape maplibrex-legend-shape-line" style="background-color: #22c55e"></span></span>' +
+      '<span class="maplibrex-legend-label">On route</span></li>' +
+      '<li class="maplibrex-legend-item"><span id="custom" class="maplibrex-legend-swatch maplibrex-legend-swatch-custom" aria-hidden="true">' +
+      '<img id="icon" src="/truck.png" alt=""></span><span class="maplibrex-legend-label">Vehicle</span></li>' +
+      '<li id="gradient" class="maplibrex-legend-gradient"><span class="maplibrex-legend-label">Speed</span>' +
+      '<span id="ramp" class="maplibrex-legend-ramp" style="background-image: linear-gradient(to right, #fef3c7, #b91c1c)" aria-hidden="true"></span>' +
+      '<span id="range" class="maplibrex-legend-range"><span>0 km/h</span><span>120 km/h</span></span></li>' +
+      '</ul></div>';
+    document.body.appendChild(control);
+    return control.firstElementChild as HTMLElement;
+  }
+
+  const css = (id: string, property: string, media: string[] = []) =>
+    cascaded(document.getElementById(id)!, property, { sheets: SHEETS, media, keepInherit: true });
+
+  beforeEach(() => {
+    legend();
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it("is a box like MapLibre's control groups: white, with their ring and the controls' rounded corners", () => {
+    expect(css('legend-content', 'background')).toBe('var(--maplibrex-legend-background, #fff)');
+    expect(css('legend-content', 'color')).toBe('var(--maplibrex-legend-color, #333)');
+    expect(css('legend-content', 'border-radius')).toBe('var(--maplibrex-control-radius, 8px)');
+    expect(css('legend-content', 'box-shadow')).toBe('0 0 0 2px rgba(0, 0, 0, 0.1)');
+    expect(css('legend-content', 'padding')).toBeDefined();
+  });
+
+  it("writes its title in the map's font, not as a page's heading", () => {
+    // MapLibre's 12px/20px, which `.maplibregl-map` sets.
+    expect(css('legend-title', 'font-size')).toBe('inherit');
+    expect(css('legend-title', 'line-height')).toBe('inherit');
+    expect(css('legend-title', 'margin')).toBe('0 0 4px');
+  });
+
+  it('lists its entries without bullets or indentation, each a swatch and a label in a row', () => {
+    expect(css('legend-items', 'list-style')).toBe('none');
+    expect(css('legend-items', 'margin')).toBe('0');
+    expect(css('legend-items', 'padding')).toBe('0');
+    expect(css('item', 'display')).toBe('flex');
+    expect(css('item', 'align-items')).toBe('center');
+  });
+
+  it('gives every swatch the same width, so that the labels line up, and keeps its colours with forced colours', () => {
+    expect(css('swatch', 'width')).toBe('20px');
+    expect(css('swatch', 'forced-color-adjust')).toBe('none');
+    expect(css('ramp', 'forced-color-adjust')).toBe('none');
+  });
+
+  it('draws a square, a circle and a line', () => {
+    expect(css('square', 'border-radius')).toBe('2px');
+    expect(css('circle', 'border-radius')).toBe('50%');
+    expect(css('square', 'height')).toBe('12px');
+    expect(css('circle', 'height')).toBe('12px');
+    expect(css('line', 'height')).toBe('4px');
+    expect(css('line', 'width')).toBe('18px');
+  });
+
+  it("keeps an inner block's image or SVG within the swatch", () => {
+    expect(css('icon', 'max-width')).toBe('20px');
+    expect(css('icon', 'max-height')).toBe('20px');
+  });
+
+  it('draws a gradient as a bar, with its ends under its two ends', () => {
+    expect(css('ramp', 'display')).toBe('block');
+    expect(css('ramp', 'height')).toBe('10px');
+    expect(css('range', 'display')).toBe('flex');
+    expect(css('range', 'justify-content')).toBe('space-between');
+  });
+
+  it("makes its title button a line of text, not one of MapLibre's 29-pixel icon buttons", () => {
+    expect(css('toggle', 'width')).toBe('100%');
+    expect(css('toggle', 'font')).toBe('inherit');
+    expect(css('toggle', 'background')).toBe('none');
+    expect(css('toggle', 'border')).toBe('0');
+  });
+
+  it('shows a focus ring on its title button from the keyboard, which forced colours keep', () => {
+    const toggle = document.getElementById('toggle')!;
+    expect(css('toggle', 'outline')).toBeUndefined();
+
+    toggle.focus();
+
+    expect(css('toggle', 'outline')).toBe('2px solid #0096ff');
+  });
+
+  it('turns its chevron while collapsed, at once with reduced motion', () => {
+    expect(css('chevron', 'transform')).toBeUndefined();
+    expect(css('chevron', 'transition')).toBe('transform 0.2s ease');
+
+    document.getElementById('toggle')!.setAttribute('aria-expanded', 'false');
+
+    expect(css('chevron', 'transform')).toBe('rotate(-90deg)');
+    expect(css('chevron', 'transition', ['(prefers-reduced-motion:reduce)'])).toBe('none');
+  });
+
+  it('has a border with forced colours, which drop its ring', () => {
+    expect(css('legend-content', 'border')).toBeUndefined();
+    expect(css('legend-content', 'border', ['(forced-colors:active)'])).toBe('1px solid CanvasText');
   });
 });

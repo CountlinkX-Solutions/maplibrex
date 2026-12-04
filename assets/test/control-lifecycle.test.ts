@@ -20,6 +20,7 @@ import {
   ControlHook,
   FullscreenControlHook,
   GeolocateControlHook,
+  LegendHook,
   NavigationControlHook,
   ScaleControlHook,
   TerrainControlHook,
@@ -72,6 +73,14 @@ const CASES: [string, ControlCase][] = [
       hook: ControlButtonHook,
       config: { tooltip: 'Go', active: false, hasSlot: false, icon: 'G' },
       inner: (id) => `<button id="${id}-button" type="button">G</button>`
+    }
+  ],
+  [
+    'LegendHook',
+    {
+      hook: LegendHook,
+      config: {},
+      inner: (id) => `<div id="${id}-content" class="maplibrex-legend"><ul id="${id}-items" role="list"></ul></div>`
     }
   ]
 ];

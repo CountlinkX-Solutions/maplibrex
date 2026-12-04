@@ -11,7 +11,8 @@ const CONTROL_HOOKS = [
   'ControlHook',
   'ControlButtonHook',
   'ControlGroupHook',
-  'ZoomRangeHook'
+  'ZoomRangeHook',
+  'LegendHook'
 ];
 
 describe('MapHooks registration', () => {

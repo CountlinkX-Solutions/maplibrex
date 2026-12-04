@@ -134,7 +134,8 @@ defmodule MaplibreX.MixProject do
           MaplibreX.Components.Control,
           MaplibreX.Components.ControlButton,
           MaplibreX.Components.ControlGroup,
-          MaplibreX.Components.ZoomRange
+          MaplibreX.Components.ZoomRange,
+          MaplibreX.Components.Legend
         ],
         Layers: [
           MaplibreX.Components.GeoJSONLayer,

@@ -230,6 +230,172 @@
 }
 
 /*
+ * The legend of `<.legend>` (#177): a box like MapLibre's control groups,
+ * white, with their ring and the controls' rounded corners, in the map's
+ * font (MapLibre's 12px, from `.maplibregl-map`), on a light basemap or a
+ * dark one, as MapLibre's controls are. Its control is a `maplibregl-ctrl`,
+ * not a group, so MapLibre's rules for the buttons of a group do not size
+ * its title button. Restyle it with these custom properties, set on
+ * `:root`, a wrapper or the map element:
+ *
+ *   --maplibrex-legend-background  default: #fff
+ *   --maplibrex-legend-color       the text; default: #333
+ *
+ * Each swatch takes the same width, so that the labels line up. Swatches
+ * and gradients keep their colours with forced colours, where they are what
+ * the legend says.
+ */
+.maplibrex-legend {
+  box-sizing: border-box;
+  max-width: 240px;
+  padding: 6px 10px;
+  background: var(--maplibrex-legend-background, #fff);
+  color: var(--maplibrex-legend-color, #333);
+  border-radius: var(--maplibrex-control-radius, 8px);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.1);
+}
+
+.maplibrex-legend-title {
+  margin: 0 0 4px;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 600;
+}
+
+.maplibrex-legend-collapsed .maplibrex-legend-title {
+  margin-bottom: 0;
+}
+
+/* The title of a collapsible legend: a button as wide as the legend. */
+.maplibrex-legend-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.maplibrex-legend-toggle:focus-visible {
+  outline: 2px solid #0096ff;
+  outline-offset: 2px;
+}
+
+.maplibrex-legend-chevron {
+  flex: none;
+  transition: transform 0.2s ease;
+}
+
+.maplibrex-legend-toggle[aria-expanded="false"] .maplibrex-legend-chevron {
+  transform: rotate(-90deg);
+}
+
+.maplibrex-legend-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.maplibrex-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.maplibrex-legend-swatch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  min-height: 20px;
+  forced-color-adjust: none;
+}
+
+/* An inner block drawn as it is, an icon, an image or an SVG, at most 20px. */
+.maplibrex-legend-swatch-custom {
+  width: auto;
+  min-width: 20px;
+}
+
+.maplibrex-legend-swatch-custom > img,
+.maplibrex-legend-swatch-custom > svg {
+  display: block;
+  max-width: 20px;
+  max-height: 20px;
+}
+
+.maplibrex-legend-shape {
+  display: block;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.maplibrex-legend-shape-square {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+.maplibrex-legend-shape-circle {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.maplibrex-legend-shape-line {
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.maplibrex-legend-gradient {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+
+.maplibrex-legend-ramp {
+  display: block;
+  min-width: 120px;
+  height: 10px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+  forced-color-adjust: none;
+}
+
+.maplibrex-legend-range {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .maplibrex-legend-chevron {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .maplibrex-legend {
+    border: 1px solid CanvasText;
+  }
+
+  .maplibrex-legend-shape,
+  .maplibrex-legend-ramp {
+    outline: 1px solid CanvasText;
+  }
+}
+
+/*
  * Loading
  *
  * The loading curtain of `<.map curtain>` (#57): an opaque cover with a
