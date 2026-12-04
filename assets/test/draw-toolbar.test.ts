@@ -307,6 +307,51 @@ describe('<.draw toolbar> (#175)', () => {
   });
 
   describe('the cancel button', () => {
+    /** The toolbar's button labelled `label`. */
+    const button = (map: FakeMap, label: string) =>
+      [...toolbarOf(map)!.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label)!;
+
+    it('pressed from the keyboard, gives the focus to the active mode\'s button as it is disabled', async () => {
+      const map = mapForDrawing();
+      await mountDraw();
+      press(map, 'Draw a circle');
+      click(map, 0, 0);
+
+      const cancel = button(map, 'Cancel the shape being drawn');
+      cancel.focus();
+      cancel.click();
+
+      expect(cancel.disabled).toBe(true);
+      expect(document.activeElement).toBe(button(map, 'Draw a circle'));
+    });
+
+    it('disabled with the focus and no mode active, gives the focus to the first mode button', async () => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw({ mode: 'polygon' });
+      click(map, 0, 0);
+      const cancel = button(map, 'Cancel the shape being drawn');
+      cancel.focus();
+
+      mounted.update(config({ mode: null }));
+
+      expect(cancel.disabled).toBe(true);
+      expect(document.activeElement).toBe(button(map, 'Draw a polygon'));
+    });
+
+    it('disabled without the focus, leaves the focus where it is: a shape finished with the mouse', async () => {
+      const map = mapForDrawing();
+      const field = document.createElement('input');
+      document.body.appendChild(field);
+      await mountDraw();
+      press(map, 'Draw a polygon');
+      field.focus();
+
+      drawPolygon(map);
+
+      expect(button(map, 'Cancel the shape being drawn').disabled).toBe(true);
+      expect(document.activeElement).toBe(field);
+    });
+
     it('is enabled while a shape is under way, and gives it up as Escape does: draw:cancelled', async () => {
       const map = mapForDrawing();
       const mounted = await mountDraw();

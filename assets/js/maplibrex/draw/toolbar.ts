@@ -125,11 +125,22 @@ export class DrawToolbar implements IControl {
     if (changed && this.container) this.build();
   }
 
-  /** Show `state`: the mode's button pressed, the others not; the cancel button enabled while a shape is under way. */
+  /**
+   * Show `state`: the mode's button pressed, the others not; the cancel
+   * button enabled while a shape is under way. The cancel button disabled
+   * while it has the focus, as when it is pressed from the keyboard, would
+   * leave the focus to the page: it goes to the button of the mode drawn
+   * in, or the first mode's, so that the user keeps their place. The focus
+   * elsewhere stays where it is.
+   */
   render(state: ToolbarState): void {
     for (const [name, button] of this.buttons) {
       if (name === CANCEL) {
+        const focused = button === document.activeElement;
         button.disabled = !state.cancellable;
+        if (focused && button.disabled) {
+          (this.buttons.get(state.mode ?? '') ?? this.buttons.get(this.config.modes[0]))?.focus();
+        }
         continue;
       }
       const pressed = name === state.mode;
