@@ -73,6 +73,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on its source", says what such a layer draws during a `transition` and
   with `cluster`, that the two layers share feature state, and what
   happens to it when the source is replaced.
+- The guide Tracking a fleet has three new sections ([#179]). "A route,
+  travelled and to go" draws a route in two colours, split at one number
+  of progress, with a `line-gradient` whose `paint` alone changes at each
+  report, so that the route is not sent again: the route's source, which
+  needs `lineMetrics`, is kept by a hook of the application, as no
+  component turns line metrics on for an application's line; the section
+  says what each report costs and the limits, one progress per layer among
+  them. "A second layer on the fleet's source" draws the vehicles' ids from
+  `"fleet-source"`, and says what that layer draws while the points move,
+  with `hover`, feature state and `hit_width`, and when the source is
+  replaced. "Vehicle labels over zone names" says which of the layer
+  order, `text-allow-overlap`, `symbol-sort-key`, `symbol-z-order` and
+  `text-optional` decides between the labels of two layers, and keeps the
+  vehicles' ids over zone names drawn from `label_points`.
 
 ## [0.7.1] - 2026-12-04
 

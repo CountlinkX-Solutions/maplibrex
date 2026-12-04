@@ -8,9 +8,10 @@ from there to the map in the browser.
 It starts with the choice every fleet map makes first, markers or a layer,
 and gives a complete LiveView for each. Then it takes the parts one by one:
 how positions travel, moving between reports, following a vehicle, trails,
-icons, geofences, and what to use at each size of fleet. The numbers it
-gives were measured; the last sections say how, and what the library does
-not do.
+a route travelled and to go, icons, a second layer on the fleet's source,
+vehicle labels over zone names, geofences, and what to use at each size of
+fleet. The numbers it gives were measured; the last sections say how, and
+what the library does not do.
 
 ## Markers or a layer
 
@@ -569,6 +570,233 @@ with one `<.trail layer="...">`, which keeps all the trails in one source.
 See `MaplibreX.Components.Trail` for every attribute, and for a trail that
 fades towards its tail.
 
+## A route, travelled and to go
+
+A vehicle on a delivery shows its route in two parts: the part it has
+travelled and the part still to go. The route stays the same while the
+vehicle moves along it, so it goes to the map once; with each report only
+one number changes, the progress, from 0 at the start of the route to 1 at
+its end.
+
+MapLibre colours a line along its length with `line-gradient`, which reads
+`["line-progress"]`: 0 at the line's first position, 1 at its last. A
+`step` with the progress as its one stop gives the travelled part one
+colour and the rest another:
+
+```elixir
+"line-gradient" => ["step", ["line-progress"], "#94a3b8", @progress, "#2563eb"]
+```
+
+MapLibre draws `line-gradient` only on a GeoJSON source with `lineMetrics`
+on (see `line-gradient` in the MapLibre style specification). No component
+turns it on for an application's line: `<.trail>` does for its own source
+only, and `<.geojson_layer>` has no attribute for it. So a hook of the
+application keeps the route's source on the map, and a `<.line_layer>`
+draws it. The hook, in `assets/js/route_source.js`:
+
+```javascript
+// assets/js/route_source.js
+import { followMap } from "maplibrex"
+
+// A GeoJSON source with line metrics, named after the element's id, on the
+// map that data-map-id names, holding the GeoJSON of data-route.
+export const RouteSource = {
+  mounted() {
+    this.stop = followMap(this.el.dataset.mapId, map => {
+      // Once the style has loaded, and again after each style change.
+      const put = () => {
+        if (map.getSource(this.el.id) || !map.getStyle()) return
+        const data = JSON.parse(this.el.dataset.route)
+        map.addSource(this.el.id, {type: "geojson", lineMetrics: true, data})
+      }
+      map.on("styledata", put)
+      put()
+      this.map = map
+      return mapRemoved => {
+        this.map = undefined
+        if (!mapRemoved) map.off("styledata", put)
+      }
+    })
+  },
+
+  updated() {
+    this.map?.getSource(this.el.id)?.setData(JSON.parse(this.el.dataset.route))
+  },
+
+  destroyed() {
+    this.stop()
+  }
+}
+```
+
+In `assets/js/app.js`, import it,
+`import { RouteSource } from "./route_source"`, and give it to the
+`LiveSocket` with the other hooks, before `MapHooks`:
+`hooks: {...colocatedHooks, RouteSource, ...MapHooks}` (see "Register the
+hooks" in the README).
+
+The LiveView follows one vehicle along its route. `MyApp.Routes.route/1`
+stands for the application's routing: it gives the route as a list of
+`[longitude, latitude]` positions.
+
+```elixir
+defmodule MyAppWeb.DeliveryLive do
+  use MyAppWeb, :live_view
+  import MaplibreX.Components
+
+  @impl true
+  def mount(%{"vehicle_id" => vehicle_id}, _session, socket) do
+    if connected?(socket), do: MyApp.Fleet.subscribe()
+    vehicle_id = String.to_integer(vehicle_id)
+    vehicle = Enum.find(MyApp.Fleet.vehicles(), &(&1.id == vehicle_id))
+    route = MyApp.Routes.route(vehicle_id)
+
+    {:ok,
+     assign(socket,
+       vehicle: vehicle,
+       route: route,
+       progress: MyApp.Routes.progress(route, vehicle.lng_lat)
+     )}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <.map id="fleet-map" center={@vehicle.lng_lat} zoom={14} class="h-[80vh] w-full">
+      <div
+        id="route"
+        phx-hook="RouteSource"
+        data-map-id="fleet-map"
+        data-route={Jason.encode!(%{type: "LineString", coordinates: @route})}
+        hidden
+      ></div>
+      <.line_layer
+        id="route-line"
+        map_id="fleet-map"
+        source_id="route"
+        layout={%{"line-cap" => "round", "line-join" => "round"}}
+        paint={%{
+          "line-width" => 6,
+          "line-gradient" => ["step", ["line-progress"], "#94a3b8", @progress, "#2563eb"]
+        }}
+      />
+      <.marker
+        id="vehicle"
+        map_id="fleet-map"
+        lng_lat={@vehicle.lng_lat}
+        transition={5_000}
+        transition_max_distance={2_000}
+      />
+    </.map>
+    """
+  end
+
+  @impl true
+  def handle_info({:vehicles_moved, moved}, socket) do
+    case Enum.find(moved, &(&1.id == socket.assigns.vehicle.id)) do
+      nil ->
+        {:noreply, socket}
+
+      vehicle ->
+        progress = MyApp.Routes.progress(socket.assigns.route, vehicle.lng_lat)
+        {:noreply, assign(socket, vehicle: vehicle, progress: progress)}
+    end
+  end
+end
+```
+
+The progress is worked out on the server, as MapLibre measures
+`line-progress`: as a share of the line's length on the map, in Web
+Mercator, not on the ground (`@maplibre/geojson-vt` measures the line once
+projected, in its `convertLine`):
+
+```elixir
+defmodule MyApp.Routes do
+  @doc """
+  The share of `route`, a list of `[longitude, latitude]` positions, that
+  lies before the point of the route nearest to `lng_lat`: 0.0 at the first
+  position, 1.0 at the last, measured as MapLibre's `line-progress` is.
+  """
+  def progress(route, lng_lat) do
+    points = Enum.map(route, &project/1)
+    segments = Enum.zip(points, tl(points))
+    total = segments |> Enum.map(fn {a, b} -> distance(a, b) end) |> Enum.sum()
+    point = project(lng_lat)
+
+    {_off, along, _before} =
+      Enum.reduce(segments, {nil, 0.0, 0.0}, fn {a, b}, {best, along, before} ->
+        length = distance(a, b)
+        t = if length > 0, do: share_along(point, a, b, length), else: 0.0
+        off = distance(point, between(a, b, t))
+
+        if best == nil or off < best,
+          do: {off, before + t * length, before + length},
+          else: {best, along, before + length}
+      end)
+
+    if total > 0, do: along / total, else: 0.0
+  end
+
+  # Web Mercator, without its constant factors, which a share does not need.
+  defp project([lng, lat]) do
+    {lng * :math.pi() / 180, :math.log(:math.tan(:math.pi() / 4 + lat * :math.pi() / 360))}
+  end
+
+  # Where `point` falls on the segment from `a` to `b`, as a share of it.
+  defp share_along({px, py}, {ax, ay}, {bx, by}, length) do
+    t = ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / (length * length)
+    min(max(t, 0.0), 1.0)
+  end
+
+  defp between({ax, ay}, {bx, by}, t), do: {ax + t * (bx - ax), ay + t * (by - ay)}
+
+  defp distance({ax, ay}, {bx, by}), do: :math.sqrt((bx - ax) ** 2 + (by - ay) ** 2)
+end
+```
+
+What each report costs:
+
+* Over the socket, the attributes of the `<.line_layer>`, which hold the
+  new `paint`, a few hundred bytes, and the marker's new position. Not the
+  route: `data-route` is an expression of `@route` alone, which LiveView
+  sends again only when the route changes, and the hook then gives the
+  source the new route (`setData`).
+* In the browser, the line layer changes its `line-gradient` with
+  MapLibre's `setPaintProperty`. `line-gradient` reads nothing of the
+  features, so MapLibre gives the source no data and lays none of its
+  tiles out again in its worker: on the next frame it renders the gradient
+  again, as a texture for each tile the route crosses
+  (`StyleLayer.setPaintProperty`, `LineStyleLayer` and `draw_line.ts`, in
+  maplibre-gl 6.5.0 and 6.20.0). The time this takes was not measured.
+
+And its limits:
+
+* `line-gradient` has no transition (the style specification gives it
+  `"transition": false`): the cut between the two colours moves to the new
+  progress at once, while the marker takes `transition` to get there. The
+  travelled part reaches each report before the vehicle does. Assign the
+  progress of the report before instead, and the cut stays one report
+  behind the vehicle.
+* One progress for a layer, not for each feature: `line-gradient` reads
+  only `line-progress`, no property and no feature state, so every line a
+  layer draws gets the same gradient, each from its own start to its own
+  end. For several vehicles, keep their routes in one source, each with a
+  property that names its vehicle, and give each route a `<.line_layer>`
+  of its own, with a `filter` such as `["==", ["get", "vehicle_id"], 21]`
+  and its own progress.
+* A route is one LineString. With line metrics, each part of a
+  MultiLineString goes from 0 to 1 on its own (`@maplibre/geojson-vt`
+  splits it into LineStrings, in `convertMultiLineStringFeature`).
+* A progress measured in metres on the ground, as most routing gives it,
+  puts the cut a little off on a long route that runs north or south,
+  where a metre is not the same length on the map from one end to the
+  other. `MyApp.Routes.progress/2` measures on the map, as MapLibre does.
+* The route's source is the hook's, not a component's. The hook puts it
+  back after each change of the map's style, and on a map rendered again
+  under its id (`followMap`, see the [JavaScript API](javascript-api.md)
+  guide); the line layer waits for it. When the hook's element goes, the
+  source stays on the map: render the hook for as long as the map.
+
 ## Icons, state and alerts
 
 * For a layer, `<.image>` gives symbol layers your icons, by vehicle type
@@ -578,6 +806,296 @@ fades towards its tail.
   While a layer draws the pulse, the map repaints on every frame.
 * For markers, the content is HEEx: give it the classes of its state, and
   animate them with CSS (see "Content" in `MaplibreX.Components.Marker`).
+
+## A second layer on the fleet's source
+
+A `<.geojson_layer>` keeps its data in a GeoJSON source named after it,
+`"<id>-source"`: `"fleet-source"` for the layer `fleet`. The name is part
+of the component's interface (see "Other layers on its source" in
+`MaplibreX.Components.GeoJSONLayer`), so the other layer components can
+draw the same vehicles by naming it in `source_id`, without a second copy
+of the data. Here the fleet is drawn as circles, and a `<.symbol_layer>`
+writes each vehicle's id under its circle:
+
+```elixir
+defmodule MyAppWeb.FleetIdsLive do
+  use MyAppWeb, :live_view
+  import MaplibreX.Components
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket), do: MyApp.Fleet.subscribe()
+    {:ok, assign(socket, fleet: feature_collection(MyApp.Fleet.vehicles()))}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <.map id="fleet-map" center={[-3.70, 40.42]} zoom={12} class="h-[80vh] w-full">
+      <.geojson_layer
+        id="fleet"
+        map_id="fleet-map"
+        type="circle"
+        data={@fleet}
+        promote_id="vehicle_id"
+        transition={5_000}
+        transition_max_distance={2_000}
+        hover
+        paint={%{
+          "circle-radius" => 7,
+          "circle-color" => ["case", ["get", "alert"], "#ef4444", "#2563eb"],
+          "circle-stroke-color" => "#ffffff",
+          "circle-stroke-width" => ["case", ["boolean", ["feature-state", "hover"], false], 3, 1]
+        }}
+      />
+      <.symbol_layer
+        id="fleet-ids"
+        map_id="fleet-map"
+        source_id="fleet-source"
+        layout={%{
+          "text-field" => ["to-string", ["get", "vehicle_id"]],
+          "text-anchor" => "top",
+          "text-offset" => [0, 0.8],
+          "text-size" => 12
+        }}
+        paint={%{
+          "text-color" => ["case", ["boolean", ["feature-state", "hover"], false], "#2563eb", "#1f2937"],
+          "text-halo-color" => "#ffffff",
+          "text-halo-width" => 1.5
+        }}
+      />
+    </.map>
+    """
+  end
+
+  @impl true
+  def handle_info({:vehicles_moved, moved}, socket) do
+    {:noreply,
+     push_event(socket, "layer:update_data", %{
+       layer_id: "fleet",
+       update: Enum.map(moved, &feature/1)
+     })}
+  end
+
+  defp feature_collection(vehicles) do
+    %{type: "FeatureCollection", features: Enum.map(vehicles, &feature/1)}
+  end
+
+  defp feature(vehicle) do
+    %{
+      type: "Feature",
+      geometry: %{type: "Point", coordinates: vehicle.lng_lat},
+      properties: %{vehicle_id: vehicle.id, heading: vehicle.heading, alert: vehicle.alert}
+    }
+  end
+end
+```
+
+What the second layer draws is what the source holds, which is what the
+fleet layer draws:
+
+* With `transition`, the fleet layer gives MapLibre each frame of a move as
+  new data for its source: each moving point where it is drawn, and the
+  property `transition_heading` names at the angle it has turned to. The
+  ids move with their circles, in the same frames, and an icon of a second
+  layer turned by `["get", "heading"]` turns with them. At the end of a
+  move the source holds each point as its data has it again.
+* New `data` and `layer:update_data` pushes reach the second layer the
+  same way: it draws whatever the source holds, and is given nothing
+  itself.
+* With `cluster` on the fleet layer, the source holds the clusters in
+  place of the points inside them, and the second layer draws them too:
+  `filter={["!", ["has", "point_count"]]}` keeps it to the vehicles.
+
+Feature state belongs to the source, so both layers' paint reads it.
+Above, the fleet layer's `hover` lights the circle under the pointer, and
+its id with it: the id's `"text-color"` reads the same `hover`. Each layer
+sets state of its own, from its `feature_state`, its commands and its
+`hover`, and takes off only what it set: where both set the same key of a
+vehicle, the value shown is the one set last (see "Feature state" in
+`MaplibreX.Components.SymbolLayer`).
+
+* `hover` on the second layer lights the vehicle whose id is under the
+  pointer, for both layers to draw. Ids that are strings, such as
+  `"V-21"`, need `promote_id` on the fleet layer, for the second layer as
+  for the first: it knows the data of the layer whose source it draws, and
+  warns once in the browser console without it (see "Hover" in
+  `MaplibreX.Components.SymbolLayer`).
+* `hit_width` on the second layer widens the reach of its own symbols,
+  measured from the box MapLibre keeps around each text (see "Pointer
+  target" in `MaplibreX.Components.SymbolLayer`). Its clicks and hover
+  events carry its own `layer_id`, `"fleet-ids"`.
+
+When the fleet layer's source changes:
+
+* New `data`, `layer:update_data`, `cluster` turned on, and a new
+  `cluster_radius` or `cluster_max_zoom` go to the source in place: the
+  second layer stays, and draws what changed.
+* A new `promote_id` or `generate_id`, `cluster` turned off, or new
+  `cluster_properties` replace the source with a new one. Every layer on
+  it, the second one included, is taken off the map and put back as it
+  was, in its place among the layers. The new source starts without
+  feature state: each layer sets again the state it set, a hover ends, and
+  the moves in progress end, the points then drawn where their data puts
+  them. A change of the map's style also puts a new source on the map:
+  each component puts its source or its layer back, each layer sets its
+  state again, and the moves in progress end.
+
+## Vehicle labels over zone names
+
+Zone names and vehicle ids are both symbols, and MapLibre does not draw
+two symbols over each other unless a layer allows it: where two would
+overlap, it shows one and hides the other. It does that across layers and
+sources: the maps MaplibreX creates keep MapLibre's `crossSourceCollisions`
+option at its default, `true`. What decides which one is shown:
+
+* **The order of the layers**, between two layers. MapLibre places the
+  symbols layer by layer, from the top of the map down
+  (`PauseablePlacement`, `src/style/pauseable_placement.ts` in maplibre-gl
+  6.5.0 and 6.20.0): the labels of the upper layer take their room first,
+  and a label of a lower layer that would overlap one of them is hidden.
+* **`text-allow-overlap` and `icon-allow-overlap`**, and `text-overlap` and
+  `icon-overlap`, which take their place when given: a layer's texts or
+  icons are drawn even where they overlap a symbol placed before them.
+  They still take their room, so the symbols of the layers placed after
+  them, below, give way to them, unless those allow overlap too, or the
+  upper layer has `text-ignore-placement` or `icon-ignore-placement`.
+* **`symbol-sort-key`**, within one layer: its symbols with the lower key
+  are placed first, and win where two of them overlap; with
+  `text-allow-overlap` or `icon-allow-overlap`, the higher key is drawn on
+  top. It does not order the symbols of two layers: each layer is placed
+  whole, in the order of the layers.
+* **`symbol-z-order`**, within one layer too: the order its symbols are
+  drawn over one another in. `"auto"`, the default, follows
+  `symbol-sort-key` when the layer has one, and their place on the screen
+  otherwise; `"viewport-y"` always their place on the screen; `"source"`
+  follows `symbol-sort-key` when the layer has one, and the order of the
+  data otherwise.
+* **`text-optional`**, for a symbol with both an icon and a text: `true`
+  shows the icon alone where its text would be hidden. For a vehicle drawn
+  as an icon with its id beside it, in one symbol layer, that keeps the
+  icon and drops the id; left `false`, its default, the icon and the id
+  are shown or hidden together.
+
+So to keep the vehicles' labels, put the layer that writes them above the
+zone names, and let its texts overlap. Here is the LiveView of the section
+above with zones added. `MyApp.Zones.feature_collection/0` stands for the
+application's zones: a FeatureCollection of Polygons, each with a `name`
+property.
+
+```elixir
+defmodule MyAppWeb.FleetZonesLive do
+  use MyAppWeb, :live_view
+  import MaplibreX.Components
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket), do: MyApp.Fleet.subscribe()
+
+    {:ok,
+     assign(socket,
+       fleet: feature_collection(MyApp.Fleet.vehicles()),
+       zones: MyApp.Zones.feature_collection()
+     )}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <.map id="fleet-map" center={[-3.70, 40.42]} zoom={12} class="h-[80vh] w-full">
+      <.geojson_layer
+        id="fleet"
+        map_id="fleet-map"
+        type="circle"
+        data={@fleet}
+        promote_id="vehicle_id"
+        transition={5_000}
+        transition_max_distance={2_000}
+        paint={%{
+          "circle-radius" => 7,
+          "circle-color" => ["case", ["get", "alert"], "#ef4444", "#2563eb"],
+          "circle-stroke-color" => "#ffffff",
+          "circle-stroke-width" => 1
+        }}
+      />
+      <.symbol_layer
+        id="fleet-ids"
+        map_id="fleet-map"
+        source_id="fleet-source"
+        layout={%{
+          "text-field" => ["to-string", ["get", "vehicle_id"]],
+          "text-anchor" => "top",
+          "text-offset" => [0, 0.8],
+          "text-size" => 12,
+          "text-allow-overlap" => true
+        }}
+        paint={%{"text-color" => "#1f2937", "text-halo-color" => "#ffffff", "text-halo-width" => 1.5}}
+      />
+      <.geojson_layer
+        id="zones"
+        map_id="fleet-map"
+        type="fill"
+        data={@zones}
+        label_points
+        before_id="fleet"
+        paint={%{"fill-color" => "#f59e0b", "fill-opacity" => 0.15}}
+      />
+      <.symbol_layer
+        id="zone-names"
+        map_id="fleet-map"
+        source_id="zones-labels"
+        before_id="fleet"
+        layout={%{"text-field" => ["get", "name"], "text-size" => 14}}
+        paint={%{"text-color" => "#92400e", "text-halo-color" => "#ffffff", "text-halo-width" => 1}}
+      />
+    </.map>
+    """
+  end
+
+  @impl true
+  def handle_info({:vehicles_moved, moved}, socket) do
+    {:noreply,
+     push_event(socket, "layer:update_data", %{
+       layer_id: "fleet",
+       update: Enum.map(moved, &feature/1)
+     })}
+  end
+
+  defp feature_collection(vehicles) do
+    %{type: "FeatureCollection", features: Enum.map(vehicles, &feature/1)}
+  end
+
+  defp feature(vehicle) do
+    %{
+      type: "Feature",
+      geometry: %{type: "Point", coordinates: vehicle.lng_lat},
+      properties: %{vehicle_id: vehicle.id, heading: vehicle.heading, alert: vehicle.alert}
+    }
+  end
+end
+```
+
+* The zones and their names go under the fleet (`before_id="fleet"`),
+  whatever order they come to the map in, and the ids go on top: from the
+  top down, the ids, the circles, the zone names, the zones. MapLibre
+  places the ids before the zone names, so an id is never hidden by a
+  name. A layer whose `before_id` is not on the map yet goes on top, with
+  a warning in the browser console, and moves under that layer once it
+  comes: render the fleet first, as here.
+* `"text-allow-overlap" => true` keeps every vehicle's id, also where
+  vehicles crowd together and their ids overlap. Without it, MapLibre
+  shows one of two ids that overlap and hides the other, still before any
+  zone name, and `"symbol-sort-key"` decides which: the lower key wins, so
+  `["case", ["get", "alert"], 0, 1]` keeps the ids of the vehicles with an
+  alert.
+* The zone names keep MapLibre's defaults: where a vehicle's id is, the
+  zone's name is hidden, and MapLibre shows it again once the vehicle has
+  moved on. A name given `"text-allow-overlap" => true` would be drawn
+  through the ids instead.
+* `label_points` gives each zone one name, at a point well inside it (see
+  "Label points" in `MaplibreX.Components.GeoJSONLayer`); a symbol layer
+  on the zones' own source would place a name on each tile's piece of a
+  zone, and could repeat it.
 
 ## Geofences
 
