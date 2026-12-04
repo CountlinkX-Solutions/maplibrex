@@ -1,46 +1,63 @@
 /**
  * Layer clusters - acting on a cluster of a `<.geojson_layer cluster>` (#178)
  *
- * What MapLibre gives, read in maplibre-gl 6.5.0 and 5.15.0 (`src/`), which
- * agree unless said otherwise:
+ * What MapLibre gives, read in maplibre-gl 6.5.0 (`src/`), which clusters
+ * with @maplibre/geojson-vt (6.1.1 there), as maplibre-gl 5.24.1 does too
+ * (it is among its dependencies, and it behaved as 6 throughout the browser
+ * check of #178):
  *
  * - A cluster under the pointer is a Point feature whose properties are
  *   `cluster: true`, `cluster_id`, `point_count` and
  *   `point_count_abbreviated` (a number below 1,000, a string such as
  *   `"1.2k"` above), with the results of `clusterProperties` beside them
- *   (`getClusterProperties`: @maplibre/geojson-vt 6.1.1
- *   `src/cluster-tile-index.ts` on 6, supercluster 8.0.1 on 5). Its id is
- *   its `cluster_id`, with `promoteId` too: the feature index falls back
- *   to it when the cluster has no such property (`FeatureIndex.getId`,
+ *   (`getClusterProperties`, geojson-vt `src/cluster-tile-index.ts`). Its
+ *   id is its `cluster_id`, with `promoteId` too: the feature index falls
+ *   back to it when the cluster has no such property (`FeatureIndex.getId`,
  *   `src/data/feature_index.ts` 323-334).
  * - `GeoJSONSource.getClusterExpansionZoom(clusterId)`,
  *   `getClusterChildren(clusterId)` and `getClusterLeaves(clusterId,
  *   limit, offset)` return promises, answered by the source's worker
- *   (`src/source/geojson_source.ts`: 6.5.0 371-418, 5.15.0 329-376).
+ *   (`src/source/geojson_source.ts` 371-418), which takes `limit || 10`
+ *   and `offset || 0`.
  * - A cluster id names a cluster of the data and cluster options the
  *   worker had when the cluster was drawn: the index keeps every zoom, so
  *   it still answers after a zoom, but new data and new cluster options
- *   cluster the points again. For an id with no cluster, maplibre-gl 5
- *   refuses all three (`No cluster with the specified id.`); 6 refuses the
- *   children and the leaves (`No cluster with the specified id: <id>`) and
- *   answers the expansion zoom with a number worked out from the id,
- *   `(clusterId - points) % 32` (`getOriginZoom`). On a source that does
- *   not cluster, 6 answers `null`, and 5 refuses with a `TypeError` (its
- *   index has no cluster methods). A source removed asks the worker
- *   source of its id: none, a `TypeError`, or the one of a new source
- *   added under that id.
- * - 6 gives the expansion zoom as the zoom the cluster came from; 5 goes on
- *   down while a cluster has a single child, so it can answer a deeper one.
+ *   cluster the points again. For an id with no cluster, the children and
+ *   the leaves are refused (`No cluster with the specified id: <id>`),
+ *   while the expansion zoom is answered with a number worked out from the
+ *   id, `(clusterId - points) % 32` (`getOriginZoom`). On a source that
+ *   does not cluster, all three answer `null`. A source removed asks the
+ *   worker source of its id: none, a `TypeError`, or the one of a new
+ *   source added under that id.
+ * - The expansion zoom is the zoom the cluster came from.
+ * - A leaf is remade from the index (`featureToGeoJSON`, `src/deconvert.ts`):
+ *   its Point through the index's projection and back, so its coordinates
+ *   can differ from the data's in the last decimal places (measured on
+ *   6.20.0 and 5.24.1: at most 3.9e-14 degrees), without an altitude; its
+ *   properties; and the id the index took for it (`getFeatureId`,
+ *   `src/convert.ts`): the `promoteId` property, its place in the data
+ *   with `generateId`, or its own.
+ *
+ * Older maplibre-gl 5 releases, which cluster with supercluster (5.15.0,
+ * with supercluster 8.0.1: `src/source/geojson_source.ts` 329-376, the same
+ * promises), answer some of these otherwise: for an id with no cluster
+ * they refuse the expansion zoom too (`No cluster with the specified id.`);
+ * on a source that does not cluster they refuse all three with a
+ * `TypeError` (the index has no cluster methods); the expansion zoom goes
+ * on down while a cluster has a single child; and a leaf is the feature as
+ * the data has it, with its own id whatever `promoteId` says, and its
+ * coordinates as given. The mock gives those answers with
+ * `useClustersOf5`.
  *
  * Expansion. A layer with `clusterExpandOnClick` moves the camera, on a
  * click on a cluster, to the cluster's position at its expansion zoom, as
  * MapLibre's own example does, with `easeTo`, which MapLibre makes a jump
  * under `prefers-reduced-motion: reduce` as it is not `essential`. It asks
- * for the cluster's children too, which maplibre-gl 6 refuses for a
- * cluster it no longer has, so that such a click moves nothing on 6 as on
- * 5. The answer is dropped when, before it comes, the layer is gone, its
- * expansion turned off, or its source no longer the one asked: replaced,
- * or a style change in progress or done.
+ * for the cluster's children too, which MapLibre refuses for a cluster it
+ * no longer has although it answers a zoom for its id, so that such a
+ * click moves nothing. The answer is dropped when, before it comes, the
+ * layer is gone, its expansion turned off, or its source no longer the
+ * one asked: replaced, or a style change in progress or done.
  *
  * Leaves. A LiveView asks for the points of a cluster with
  * `layer:cluster_leaves` (`layer_id`, `cluster_id`, and optionally `limit`,
@@ -51,15 +68,12 @@
  * carries the request's `cluster_id`, `limit`, `offset` and `ref`, and
  * `features`, or, when MapLibre cannot answer, `error`, a short text. Each
  * leaf goes as a GeoJSON Feature of `type`, `geometry`, `properties` and,
- * when it has one, `id`, the same on both majors: 5 gives the feature as
- * the data has it, 6 remakes it from its index (its Point through its
- * projection and back, without an altitude) with the id it took for it,
- * the `promoteId` property or its place in the data with `generateId`. So
- * the layer gives the id MapLibre addresses the feature by: the
- * `promoteId` property, the feature's own `id` without it, and none with
- * `generateId`, whose ids follow the order of the data. Nothing caps the
- * number of leaves. An answer for a layer removed meanwhile is dropped;
- * one for a source that is no longer the one asked is an error.
+ * when it has one, `id`, with the id MapLibre addresses the feature by,
+ * whichever index answered: the `promoteId` property, the feature's own
+ * `id` without it, and none with `generateId`, whose ids follow the order
+ * of the data. Nothing caps the number of leaves. An answer for a layer
+ * removed meanwhile is dropped; one for a source that is no longer the one
+ * asked is an error.
  */
 
 import type { Map } from 'maplibre-gl';
@@ -68,7 +82,7 @@ import { CLUSTER_LEAVES, CLUSTER_LEAVES_LOADED, refuse } from './layer-pushes';
 import { logger } from './logger';
 import { type EventPusher, pushAnswer } from './push';
 
-/** The cluster methods of MapLibre's `GeoJSONSource`, on maplibre-gl 5 and 6. */
+/** The cluster methods of MapLibre's `GeoJSONSource`, on every maplibre-gl release the library supports. */
 export interface ClusterSource {
   getClusterExpansionZoom(clusterId: number): Promise<unknown>;
   getClusterChildren(clusterId: number): Promise<unknown>;

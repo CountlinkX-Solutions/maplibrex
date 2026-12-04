@@ -52,8 +52,10 @@
  *   `dragstart`, `drag` and `dragend`. `project` puts a position on the
  *   800 by 600 pixel canvas, in Web Mercator at the map's zoom.
  * - A GeoJSON source answers its cluster methods with a promise, from the
- *   clusters a test defines (`defineCluster`), as maplibre-gl 6.5.0 does,
- *   or 5.15.0 with `useClustersOf5`, refusals and `null` included (#178).
+ *   clusters a test defines (`defineCluster`), as maplibre-gl 6.5.0 does
+ *   with @maplibre/geojson-vt, which 5.24.1 clusters with too, or, with
+ *   `useClustersOf5`, as older 5 releases do with supercluster (5.15.0),
+ *   refusals and `null` included (#178).
  *
  * `styleLog` lists the style calls made on the map, with a mark where a style
  * that `setStyle` asked for is in place, so a test can tell which calls were
@@ -392,7 +394,7 @@ export interface FakeCluster {
 
 /** What a GeoJSON source's cluster methods need of its map. */
 interface ClusterHost {
-  /** The major version of maplibre-gl whose answers to give; see `useClustersOf5`. */
+  /** Whose index answers: 6 for @maplibre/geojson-vt (maplibre-gl 6, and 5.24.1), 5 for supercluster (older 5 releases); see `useClustersOf5`. */
   clusterMajor: 5 | 6;
   /** The source of the worker for the id `id`: the one on the map with that id, if any. */
   workerSource(id: string): Record<string, any> | undefined;
@@ -423,8 +425,10 @@ function dataFeatures(data: any): any[] {
 
 /**
  * The point `index` of the data of `source` as its cluster index gives it
- * back: on maplibre-gl 5, the feature as the data has it (supercluster keeps
- * the features it is given); on 6, remade by @maplibre/geojson-vt 6.1.1
+ * back: from supercluster (`major` 5: older maplibre-gl 5 releases such as
+ * 5.15.0), the feature as the data has it (supercluster keeps the features
+ * it is given); from @maplibre/geojson-vt (`major` 6: maplibre-gl 6, and
+ * 5.24.1), remade as 6.1.1 remakes it
  * (`featureToGeoJSON`, `src/deconvert.ts`) from what it keeps, a Point
  * through its projection and back without the altitude, the properties, and
  * the id it took for the feature (`getFeatureId`, `src/convert.ts`): the
@@ -454,19 +458,22 @@ function leafOf(source: Record<string, any>, index: number, major: 5 | 6): any {
 /**
  * The cluster methods of the GeoJSON source `id`, answered as MapLibre's
  * worker answers them, with a promise (maplibre-gl 6.5.0 and 5.15.0
- * `src/source/geojson_source.ts`): from the worker's source of that id,
+ * `src/source/geojson_source.ts`; 5.24.1 answers as 6, clustering with
+ * @maplibre/geojson-vt as 6 does): from the worker's source of that id,
  * the one on the map with it, which a source object removed asks too (a new
  * one added under its id answers it), and which, when there is none, has no
  * index to ask (a `TypeError`). The answer is worked out when asked; a
  * change made before the promise settles does not change it.
  *
- * - On a source that does not cluster: `null` on 6, whose index answers
- *   that way; a `TypeError` on 5, whose index has no cluster methods.
+ * - On a source that does not cluster: `null` from geojson-vt (`major`
+ *   6), whose index answers that way; a `TypeError` from supercluster
+ *   (`major` 5), as the index has no cluster methods.
  * - For an id with no cluster defined (new data and new cluster options
- *   cluster the points again): on 6 the expansion zoom is the id's zoom
- *   part, `(clusterId - points) % 32`, never an error, and the leaves and
- *   children are refused with `No cluster with the specified id: <id>`; on
- *   5 each is refused with `No cluster with the specified id.`.
+ *   cluster the points again): from geojson-vt the expansion zoom is the
+ *   id's zoom part, `(clusterId - points) % 32`, never an error, and the
+ *   leaves and children are refused with `No cluster with the specified
+ *   id: <id>`; from supercluster each is refused with `No cluster with the
+ *   specified id.`.
  * - `limit` and `offset` are taken as `limit || 10` and `offset || 0`.
  */
 function clusterMethods(id: string, host: ClusterHost | undefined): Record<string, (...args: any[]) => Promise<unknown>> {
@@ -1633,7 +1640,7 @@ export class FakeMap extends Emitter implements ClusterHost {
     this.featuresDrawn.set(layerId, typeof features === 'function' ? features : () => features);
   }
 
-  /** Whose answers the cluster methods of the map's GeoJSON sources give: maplibre-gl 6's, or 5's with `useClustersOf5` (#178). */
+  /** Whose answers the cluster methods of the map's GeoJSON sources give: geojson-vt's (maplibre-gl 6, and 5.24.1), or supercluster's, as older 5 releases, with `useClustersOf5` (#178). */
   clusterMajor: 5 | 6 = 6;
 
   /** The source of MapLibre's worker for the id `id`: the one on the map under that id, which its cluster methods ask. */
@@ -2499,8 +2506,10 @@ export function useCameraUpdateOf5(map: FakeMap): void {
 }
 
 /**
- * Give `map` maplibre-gl 5's answers to the cluster methods of its GeoJSON
- * sources (supercluster 8.0.1), in place of 6's (#178; see `clusterMethods`).
+ * Give `map` the answers to the cluster methods of its GeoJSON sources of
+ * older maplibre-gl 5 releases, which cluster with supercluster (5.15.0,
+ * with 8.0.1), in place of those of @maplibre/geojson-vt, which maplibre-gl
+ * 6 and 5.24.1 cluster with (#178; see `clusterMethods`).
  */
 export function useClustersOf5(map: FakeMap): void {
   map.clusterMajor = 5;

@@ -2916,9 +2916,10 @@ describe('FakeMap feature state', () => {
 });
 
 // MapLibre answers the cluster methods of a GeoJSON source from its worker,
-// with a promise on both majors (maplibre-gl 6.5.0 and 5.15.0
-// `src/source/geojson_source.ts`): from @maplibre/geojson-vt 6.1.1's
-// `ClusterTileIndex` on 6, from supercluster 8.0.1 on 5 (#178).
+// with a promise (maplibre-gl 6.5.0 and 5.15.0
+// `src/source/geojson_source.ts`): from @maplibre/geojson-vt's
+// `ClusterTileIndex` (6.1.1 in 6.5.0; 5.24.1 clusters with it too), or
+// from supercluster 8.0.1 in older 5 releases such as 5.15.0 (#178).
 describe('FakeMap cluster methods (#178)', () => {
   afterEach(resetEnvironment);
 
