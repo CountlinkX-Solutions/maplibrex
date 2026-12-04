@@ -143,6 +143,11 @@ defmodule MaplibreX.Components.Legend do
   it gives its layers that visibility, unless the user chose one for them
   already, with another legend over the same layers, say.
 
+  Only the layers listed are hidden and shown. A layer drawn from another
+  layer's source is a layer of its own: the symbol layer of names on a
+  `label_points` source (`"zones-labels"`), or a `<.trail>`. List it with
+  its layer for the two to go together.
+
   The layers are any layers of the map with those ids: a layer component's
   (`<.fill_layer>`, `<.geojson_layer>`, `<.trail>`, `<.custom_layer>`,
   `<.flow_layer>`, ...) or one of the map's style. What the user chooses is

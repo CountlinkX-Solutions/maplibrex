@@ -44,7 +44,9 @@ defmodule MaplibreX.Components.LayerSwitcher do
   `map:set_style` does, which the library's layers, sources, markers,
   feature state and the overlays' visibility come through. The base shown
   as chosen at first is the one whose `style` equals the style the map was
-  given; none when none does.
+  given; none when none does. A change of base is a change of the map's
+  style, so a shape the user is drawing with `<.draw>` at that moment is
+  given up, with `draw:cancelled`, as on any change of style.
 
   ## Overlays
 
