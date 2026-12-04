@@ -602,20 +602,43 @@ function createSource(id: string, specification: Record<string, any>, host?: Clu
       source.loaded = vi.fn(() => !source.workerBusy);
       // The clusters a test defines (`FakeMap.defineCluster`); new data and new cluster options cluster again.
       source.clusters = new Map<number, FakeCluster>();
+      // What the map draws of the source, as its tiles last loaded it: each write at once, unless the
+      // test holds the writes in the worker (`FakeMap.holdWorker`) until it answers them (`answerWorker`).
+      // The data objects are never changed in place, each write gives a new one: no copy (no JSON.parse,
+      // which tests count).
+      source.drawn = spec.data;
+      // The writes the worker holds, oldest first, while the test holds them; and whether each was sent
+      // during a `metadata` event of the source.
+      source.held = undefined as { data: unknown; inMetadata: boolean }[] | undefined;
+      source.inMetadata = false;
+      // How many writes were sent during a `metadata` event of the source (`answerWorker`).
+      source.writtenInMetadata = 0;
+      const written = () => {
+        if (source.inMetadata) source.writtenInMetadata++;
+        if (!source.held) {
+          source.drawn = spec.data;
+          return;
+        }
+        source.held.push({ data: spec.data, inMetadata: source.inMetadata });
+        source.workerBusy = true;
+      };
       // These return a promise in MapLibre 6.5.0.
       source.setData = vi.fn((data: unknown) => {
         update({ data });
         source.clusters.clear();
+        written();
         return Promise.resolve();
       });
       source.updateData = vi.fn((diff: GeoJSONDiff) => {
         update({ data: applyGeoJSONDiff(id, spec.data, diff, spec.promoteId) });
         source.clusters.clear();
+        written();
         return Promise.resolve();
       });
       source.setClusterOptions = vi.fn((options: Record<string, unknown>) => {
         update(options);
         source.clusters.clear();
+        written();
         return Promise.resolve();
       });
       Object.assign(source, clusterMethods(id, host));
@@ -995,6 +1018,48 @@ export class FakeMap extends Emitter implements ClusterHost {
     queueMicrotask(() => {
       this.diffStyleRequest = undefined;
     });
+  }
+
+  /**
+   * Hold the writes of the GeoJSON source `sourceId` (`setData`,
+   * `updateData`, `setClusterOptions`) in its worker, the source busy, until
+   * `answerWorker` answers them, one at a time and in order, as MapLibre's
+   * worker does.
+   */
+  holdWorker(sourceId: string): void {
+    const source = this.sources.get(sourceId);
+    if (source?.type !== 'geojson') throw new Error(`FakeMap: no GeoJSON source "${sourceId}"`);
+    source.held = [];
+  }
+
+  /**
+   * MapLibre's worker answers the oldest write held for the GeoJSON source
+   * `sourceId` (`holdWorker`), and the source takes the result as
+   * maplibre-gl 6.20.0 does (`GeoJSONSource._onWorkerUpdateResult`, its
+   * `UpdateQueue` idle by then; 5.x and 6.5.0 report it idle there too): it
+   * fires `metadata`, then `content`, on which the tile manager marks its
+   * tiles to reload, then a tile's event once they have. The tiles draw that
+   * write (`drawn`), unless it was sent during the `metadata` event of the
+   * write before it: it then reached the worker before the tiles of that
+   * write were marked, and the map kept drawing the earlier write, as
+   * maplibre-gl 6.20.0 did in a browser for back-to-back writes (#174).
+   */
+  answerWorker(sourceId: string): void {
+    const source = this.sources.get(sourceId);
+    const write = source?.held?.shift();
+    if (!write) throw new Error(`FakeMap: no write of "${sourceId}" waits for its worker`);
+    source.workerBusy = source.held.length > 0;
+    const event = (extra: Record<string, unknown>) =>
+      this.emit('sourcedata', { type: 'sourcedata', dataType: 'source', sourceId, ...extra });
+    source.inMetadata = true;
+    try {
+      event({ sourceDataType: 'metadata', isSourceLoaded: true });
+    } finally {
+      source.inMetadata = false;
+    }
+    if (!write.inMetadata) source.drawn = write.data;
+    event({ sourceDataType: 'content', isSourceLoaded: false });
+    event({ tile: {}, isSourceLoaded: !source.workerBusy && !this.tilesLoading });
   }
 
   /**

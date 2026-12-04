@@ -2932,6 +2932,89 @@ describe('FakeMap geojson updateData', () => {
     source.workerBusy = true;
     expect(source.loaded()).toBe(false);
   });
+
+  /*
+   * A worker that answers when the test says (`holdWorker`, `answerWorker`),
+   * as maplibre-gl 6.20.0 takes its result (`GeoJSONSource._onWorkerUpdateResult`):
+   * the source, idle again, fires `metadata`, then `content`, on which its
+   * tiles are marked to reload, then a tile's event. What the tiles draw is
+   * `drawn`: a write sent during the `metadata` event of the write before it
+   * reaches the worker before that write's tiles are marked, and the map
+   * keeps drawing the earlier write, as maplibre-gl 6.20.0 did in a browser.
+   */
+  describe('a worker that answers when the test says', () => {
+    const at = (x: number) => ({ type: 'FeatureCollection', features: [feature(1, x)] });
+
+    function holding() {
+      const map = new FakeMap();
+      map.addSource('s', { type: 'geojson', data: at(0) });
+      map.holdWorker('s');
+      const source = map.getSource('s');
+      const events: [string, boolean][] = [];
+      map.on('sourcedata', (e: any) => events.push([e.sourceDataType ?? (e.tile ? 'tile' : '-'), source.loaded()]));
+      return { map, source, events };
+    }
+
+    it('without it, the map draws each write at once', () => {
+      const map = new FakeMap();
+      map.addSource('s', { type: 'geojson', data: at(0) });
+
+      map.getSource('s').setData(at(3));
+
+      expect(map.getSource('s').drawn).toEqual(at(3));
+    });
+
+    it('holds each write, busy, until answered: idle at metadata, then content, then a tile; the tiles draw it', () => {
+      const { map, source, events } = holding();
+
+      source.setData(at(1));
+      expect(source.loaded()).toBe(false);
+      expect(source.drawn).toEqual(at(0));
+
+      map.answerWorker('s');
+
+      expect(events).toEqual([['metadata', true], ['content', true], ['tile', true]]);
+      expect(source.drawn).toEqual(at(1));
+      expect(source.writtenInMetadata).toBe(0);
+      expect(() => map.answerWorker('s')).toThrow('FakeMap: no write of "s" waits for its worker');
+    });
+
+    it('a write sent during metadata is held, and never drawn: the map keeps drawing the write before it', () => {
+      const { map, source } = holding();
+      source.setData(at(1));
+      const once = (e: any) => {
+        if (e.sourceDataType !== 'metadata') return;
+        map.off('sourcedata', once);
+        source.updateData({ update: [{ id: 1, newGeometry: { type: 'Point', coordinates: [2, 0] }, addOrUpdateProperties: [] }] });
+      };
+      map.on('sourcedata', once);
+
+      map.answerWorker('s');
+      expect(source.loaded()).toBe(false);
+      map.answerWorker('s');
+
+      expect(source.data).toEqual(at(2));
+      expect(source.drawn).toEqual(at(1));
+      expect(source.writtenInMetadata).toBe(1);
+    });
+
+    it('a write sent during content is drawn once answered', () => {
+      const { map, source } = holding();
+      source.setData(at(1));
+      const once = (e: any) => {
+        if (e.sourceDataType !== 'content') return;
+        map.off('sourcedata', once);
+        source.setData(at(2));
+      };
+      map.on('sourcedata', once);
+
+      map.answerWorker('s');
+      map.answerWorker('s');
+
+      expect(source.drawn).toEqual(at(2));
+      expect(source.writtenInMetadata).toBe(0);
+    });
+  });
 });
 
 // MapLibre keeps feature state with the source: in the `TileManager` the
