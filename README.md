@@ -413,7 +413,11 @@ rendered again under its id; several on one map draw in the order of the
 template. `draw` lets the user draw and edit shapes, which reach your
 LiveView as GeoJSON, and shows and lets the user edit the ones your LiveView
 gives it in `features`, such as stored geofences, under your own ids and
-in your own colours; its hook comes from `maplibrex/draw` (see step 3). It too can come before or
+in your own colours; its hook comes from `maplibrex/draw` (see step 3). With
+`toolbar="top-left"` (or another corner), it puts a toolbar on the map, as
+MapLibre's own controls look: a button for each of its `modes` and one that
+cancels the shape being drawn, which set the mode in the browser, or ask your
+LiveView for it when you give `mode`. It too can come before or
 after its map, and its shapes come back after a map style change and on a
 map rendered again under its id.
 
@@ -440,6 +444,7 @@ ordinary `handle_event/3` calls. The map, markers, layers and drawings push thes
 | `layer:cluster_leaves_loaded` | `%{"layer_id" => id, "cluster_id" => cluster_id, "features" => features, "limit" => limit, "offset" => offset}`, with `"ref"` when the request had one, or `"error"` in place of `"features"`: the points of a cluster a LiveView asked a `geojson_layer` for, pushed whatever `events` says |
 | `draw:created` / `draw:updated` / `draw:deleted` | `%{"draw_id" => id, "feature" => feature}`: the shape drawn, edited or deleted, under the id `features` gave it (a UUID for a shape the user drew), a circle with its `"center"` and `"radius"` in metres |
 | `draw:started` / `draw:cancelled` | `%{"draw_id" => id, "mode" => mode}`: the user placed the first point of a polygon, line, rectangle or circle, or gave up that shape before finishing it (Escape, a new `mode`, the drawing set up again or removed); each `draw:started` is followed by one `draw:created` or one `draw:cancelled`. Pushed only when `events` names them, not with `events={:all}` |
+| `draw:mode_changed` | `%{"draw_id" => id, "mode" => mode}`: a button of the `toolbar` of a `draw` set the mode (without `mode`), or asks your LiveView for it (with `mode`); `"mode"` is `nil` for none. Pushed only when `events` names it, not with `events={:all}` |
 
 `map:moved` is debounced by 150 ms so continuous panning does not flood the
 socket.
@@ -449,8 +454,8 @@ without it ([#45](https://github.com/CountlinkX-Solutions/maplibrex/issues/45)),
 so the others cost no round trip and need no `handle_event/3` clause:
 `<.map id="map" events={["map:moved", "map:clicked"]} />` pushes those two.
 `events={:all}` pushes every event the component emits, but `<.draw>`'s
-`draw:started` and `draw:cancelled`; a LiveView that uses it needs a clause
-for each of them. Each component's docs list the events it
+`draw:started`, `draw:cancelled` and `draw:mode_changed`; a LiveView that
+uses it needs a clause for each of them. Each component's docs list the events it
 can push, and a name it does not push raises an `ArgumentError` when it
 renders. A new `events` value applies from the next event on, without
 recreating the map or the component. A layer shows the pointer cursor over
