@@ -17,12 +17,18 @@
  * its patch, a focused element inside lost the focus to the page, and
  * LiveView gives it back only to selects and text inputs. So the hook
  * brings the element home itself, before LiveView compares it (`hold`, in
- * `beforeUpdate`), noting the focus inside it and its text selection, and
- * `attach` gives them back once it shows the element again. Both moves keep
- * the focus where the browser can (`moveBefore`, core/slot-content.ts), so
- * there it is never lost. The element stays the control container's own
- * child, as MapLibre's rules and `maplibrex.css` select it: a popup's way
- * (core/slot-control.ts) would put an element in between.
+ * `beforeUpdate`), noting the focus inside it and, in a text field, the
+ * text selected, and `attach` gives them back once it shows the element
+ * again. Both moves keep the focus where the browser can (`moveBefore`,
+ * core/slot-content.ts; Chromium and Firefox have it), so there it is never
+ * lost. Without `moveBefore`, the element loses the focus for the length of
+ * each patch: `focus` and `focusin` fire again after it (and `blur` and
+ * `focusout` before it, in Chromium), so a `phx-focus` or `phx-blur` binding
+ * on it pushes again. A selection of the page's text inside the element
+ * (not in a field) is not kept: the browsers drop it, `moveBefore` too. The
+ * element stays the control container's own child, as MapLibre's rules and
+ * `maplibrex.css` select it: a popup's way (core/slot-control.ts) would put
+ * an element in between.
  */
 
 import type { IControl } from 'maplibre-gl';
