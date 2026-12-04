@@ -25,7 +25,7 @@ import { MapManager } from '../js/maplibrex/core/map-manager';
 import { CircleLayerHook, GeoJSONLayerHook, MapHook, MarkerHook } from '../js/maplibrex/hooks';
 import { type FrameClock, renderMap, stubReducedMotion, useFrameClock } from './frame-clock';
 import { type MountedHook, mountHook, resetEnvironment } from './helpers';
-import { type FakeMap, type StyleSpec, useCameraUpdateOf5 } from './mocks/maplibre-gl';
+import { type FakeMap, type StyleSpec, useCameraStopOf5, useCameraUpdateOf5 } from './mocks/maplibre-gl';
 
 const STYLE: StyleSpec = { version: 8, sources: {}, layers: [] };
 const FLEET = 'fleet';
@@ -214,6 +214,15 @@ const endings = (m: MountedHook) =>
   (m.hook.pushEvent as ReturnType<typeof vi.fn>).mock.calls.filter(([event]) => event === 'map:follow_ended').map(([, payload]) => payload);
 
 const cameraUpdate = (map: FakeMap) => map._camera?.transformCameraUpdate ?? null;
+
+/** A touch event on the map's canvas, with `count` fingers on it. */
+function touch(map: FakeMap, type: string, count: number): Event {
+  const event = new Event(type, { bubbles: true });
+  const canvas = map.getCanvas();
+  Object.defineProperty(event, 'touches', { value: Array.from({ length: count }, () => ({ target: canvas })) });
+  canvas.dispatchEvent(event);
+  return event;
+}
 
 describe('following a feature of a layer', () => {
   it('jumps to a point off screen once MapLibre shows it, then keeps it at the centre as MapLibre shows each frame of its move', () => {
@@ -533,6 +542,30 @@ describe('ending the follow of a feature', () => {
 
     expect(map.center).toEqual(FAR);
     expect([map.zoom, map.bearing, map.pitch]).toEqual([12, 30, 20]);
+    expect(endings(m)).toEqual([]);
+  });
+
+  it('a pinch keeps it while the point moves on maplibre-gl 5, whose camera methods reset the gesture handlers (#193)', () => {
+    const { m, map } = mountMap({ follow: feature('v1') });
+    useCameraUpdateOf5(map);
+    useCameraStopOf5(map);
+    const layer = mountLayer([vehicle('v1', FAR)]);
+    settle(map);
+    expect(map.center).toEqual(FAR);
+
+    // MapLibre shows the point where it went before the fingers have moved
+    // far enough to zoom: the camera leaves the map to them.
+    const fingers = touch(map, 'touchstart', 2);
+    rerenderLayer(layer, [vehicle('v1', [1.5, 0])]);
+    settle(map);
+    map.userMove({ zoom: 12, bearing: 10, center: [1.2, 0.2] }, { handler: 'touchZoomRotate', originalEvent: fingers });
+    expect([map.zoom, map.bearing]).toEqual([12, 10]);
+    expect(map.center).toEqual([1.5, 0]);
+
+    touch(map, 'touchend', 0);
+    rerenderLayer(layer, [vehicle('v1', [2, 0])]);
+    settle(map);
+    expect(map.center).toEqual([2, 0]);
     expect(endings(m)).toEqual([]);
   });
 

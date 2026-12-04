@@ -29,7 +29,7 @@
  *   double-click zoom, a `map:zoom_in`) moves the camera on frames of its
  *   own, and MapLibre's `jumpTo` would stop it: it stops the camera
  *   animation under way and resets the gesture handlers (`Camera.stop`,
- *   maplibre-gl 5 and 6), so a wheel zoom would end after one frame. So
+ *   maplibre-gl 5 and 6.5), so a wheel zoom would end after one frame. So
  *   while MapLibre moves the camera (`cameraBusy`), the follow leaves it
  *   to MapLibre, and puts the centre on the marker in every frame MapLibre
  *   draws through the map's camera update function (`transformCameraUpdate`),
@@ -38,6 +38,15 @@
  *   gesture or an animation ends, the camera glides back onto the marker,
  *   which may have moved while no frame of it was drawn (a rotation held
  *   still, say).
+ * - While a finger is on the map, the camera does not jump either (#193).
+ *   MapLibre starts a pinch or a two-finger rotation only once the fingers
+ *   have moved far enough, and until then nothing moves the camera; a jump
+ *   meanwhile resets the gesture handlers on maplibre-gl 5 and 6.5, and the
+ *   two-finger one forgets the fingers it was given and ignores every move
+ *   of theirs after that. So the camera leaves the map to the fingers:
+ *   the camera update function keeps the marker at the centre on every
+ *   frame their gesture draws, and once the last finger is lifted the
+ *   camera glides back onto the marker, which went on meanwhile.
  * - A wheel zoom is busy only while it draws: it draws a frame on every
  *   frame until its last, and MapLibre counts it as active and zooming for
  *   200 milliseconds after that, with no frame to come, then ends it on a
@@ -404,9 +413,10 @@ export class FollowCamera {
 
   /**
    * Go onto the marker: gliding when it is on screen, at once when it is
-   * not, while the map has not loaded, under reduced motion, or while
-   * MapLibre moves the camera, which the camera update function then puts
-   * on the marker in its next frame.
+   * not, while the map has not loaded, or under reduced motion. While
+   * MapLibre moves the camera, or a finger is on the map (`cameraBusy`),
+   * the camera update function puts it on the marker in the next frame
+   * MapLibre draws, and the camera goes onto it once nothing holds it back.
    */
   private approach(): void {
     this.endGlide();
@@ -434,9 +444,11 @@ export class FollowCamera {
   }
 
   /**
-   * Whether MapLibre moves the camera now with frames of its own, which a
-   * jump would stop: an animation, a gesture under way, or a gesture let go
-   * whose end or inertia MapLibre starts on its next frame. A wheel zoom
+   * Whether MapLibre moves the camera now with frames of its own, or may
+   * start to, which a jump would stop: a finger on the map, whose gesture
+   * a jump would end before it moves the map on maplibre-gl 5 and 6.5
+   * (#193); an animation, a gesture under way, or a gesture let go whose
+   * end or inertia MapLibre starts on its next frame. A wheel zoom
    * only while it draws (`wheelDrawing`): after its last frame MapLibre
    * still counts it as active and zooming for 200 milliseconds, then as
    * moving until its next frame fires `zoomend` and `moveend` (maplibre-gl
@@ -446,6 +458,7 @@ export class FollowCamera {
    * and 6.20's jumps leave the gesture handlers alone.
    */
   private cameraBusy(): boolean {
+    if (this.touches > 0) return true;
     if (!this.map.isMoving()) return false;
     if (HANDLERS.some((name) => this.map[name].isActive())) return true;
     const wheel = this.map.scrollZoom;
@@ -529,10 +542,24 @@ export class FollowCamera {
     this.previous = null;
   }
 
+  /**
+   * Count the fingers on the map, on every touch event, before MapLibre's
+   * handlers hear it. Once the last is lifted, the camera goes back onto
+   * the marker it was held back from, on the next frame: MapLibre has heard
+   * the touch end by then, and a gesture it ends, or lets go with inertia,
+   * keeps the camera busy until its `moveend`.
+   */
   private readonly onTouch = (event: Event): void => {
     const touches = (event as TouchEvent).touches;
     const container = this.map.getCanvasContainer();
+    const before = this.touches;
     this.touches = touches ? Array.from(touches).filter((t) => container.contains(t.target as Node)).length : 0;
+    if (before > 0 && this.touches === 0 && this.behind) {
+      const stop = onEveryFrame(() => {
+        stop();
+        whenFrameDrawn(this.apply);
+      });
+    }
   };
 
   /** A drag of the map, with the mouse or one finger: two are a pinch. */
