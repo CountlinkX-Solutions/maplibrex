@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+Reading the map. `<.legend>` says what the colours and symbols mean, and its
+entries can hide and show the layers they explain; `<.layer_switcher>` lets
+the user choose a base map and which layers are shown, and can remember the
+choice; `label_points` gives each polygon of a layer one point well inside
+it for its name; and the clusters of a layer can be drawn as HTML with
+content of their own, a count by state or a small pie. The guide Tracking a
+fleet gains a route drawn in two parts, labels that collide and a second
+layer on a layer's source, and a new guide covers installing the JavaScript
+as an npm package.
+
+One change asks for code: `<.draw events={:all}>` now pushes
+`draw:started`, `draw:cancelled` and `draw:mode_changed` too (see Changed).
+Everything else works for an application written for 0.7.1 as it is.
+
 ### Added
 
 - `<.geojson_layer label_points>` keeps, beside its own source
@@ -2760,7 +2776,8 @@ First public release.
 [#202]: https://github.com/CountlinkX-Solutions/maplibrex/issues/202
 [#206]: https://github.com/CountlinkX-Solutions/maplibrex/issues/206
 [#212]: https://github.com/CountlinkX-Solutions/maplibrex/issues/212
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.2...v0.6.3
