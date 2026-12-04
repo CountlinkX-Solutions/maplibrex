@@ -403,7 +403,10 @@ the source they name, also set the feature state their `feature_state`
 attribute and their pushes give, such as a selected or alerted feature, and
 set it again after a map style change. A clustered `geojson_layer` opens a
 cluster on a click with `cluster_expand_on_click`, and tells the LiveView
-which points a cluster holds when it asks. Given `label_points`, a
+which points a cluster holds when it asks; with a `:cluster_marker` slot,
+it draws each cluster as HTML of your own, filled in the browser from the
+cluster's counts, such as a badge for the points in alarm or a pie in CSS.
+Given `label_points`, a
 `geojson_layer` keeps a second source, `"<id>-labels"`, with one point well
 inside each of its polygons, so that a `symbol_layer` naming that source
 labels each zone, parcel or district once, inside it. A `trail` keeps, in the browser, the last positions of a
@@ -606,8 +609,25 @@ def handle_event("layer:feature_clicked", %{"cluster_id" => id}, socket) do
 end
 ```
 
-`cluster_expand_on_click` opens a cluster on a click, in the browser. See
-"Clusters" in `MaplibreX.Components.GeoJSONLayer`.
+`cluster_expand_on_click` opens a cluster on a click, in the browser. A
+`:cluster_marker` slot draws each cluster as HTML: a template filled from
+the cluster's properties with `data-cluster-text`, `data-cluster-show` and
+`--cluster-*` CSS custom properties
+([#194](https://github.com/CountlinkX-Solutions/maplibrex/issues/194)):
+
+```heex
+<.geojson_layer id="fleet" map_id="map" type="circle" data={@fleet} cluster
+  cluster_properties={%{alarm: ["+", ["case", ["==", ["get", "state"], "alarm"], 1, 0]]}}>
+  <:cluster_marker>
+    <div class="cluster">
+      <span data-cluster-text="point_count_abbreviated"></span>
+      <span class="badge" data-cluster-show="alarm" data-cluster-text="alarm"></span>
+    </div>
+  </:cluster_marker>
+</.geojson_layer>
+```
+
+See "Clusters" in `MaplibreX.Components.GeoJSONLayer`.
 
 ## Tracking a fleet
 

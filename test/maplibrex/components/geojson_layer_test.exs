@@ -808,4 +808,103 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
     [doc] = for {{:function, :geojson_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
     assert doc =~ ~r/see\s+"Other layers on its source"/
   end
+
+  describe "the :cluster_marker slot (#194)" do
+    # The `data-cluster-template` attribute of the rendered element, decoded:
+    # the slot rendered once, as HTML text, for the hook to copy.
+    defp template_of(html) do
+      case Regex.run(~r/data-cluster-template="([^"]*)"/, html) do
+        [_, attribute] ->
+          attribute
+          |> String.replace("&quot;", "\"")
+          |> String.replace("&#39;", "'")
+          |> String.replace("&lt;", "<")
+          |> String.replace("&gt;", ">")
+          |> String.replace("&amp;", "&")
+
+        nil ->
+          nil
+      end
+    end
+
+    # Not `:cluster`: Phoenix takes no slot with the name of an attribute, and `cluster` is one.
+    test "is declared" do
+      slots =
+        MaplibreX.Components.GeoJSONLayer.__components__()
+        |> Map.fetch!(:geojson_layer)
+        |> Map.fetch!(:slots)
+
+      assert Enum.any?(slots, &(&1.name == :cluster_marker))
+    end
+
+    test "renders the slot once, as HTML text, in data-cluster-template" do
+      assigns = %{data: @sample_geojson, label: "Vehicles"}
+
+      html =
+        rendered_to_string(~H"""
+        <.geojson_layer id="fleet" map_id="map" type="circle" data={@data} cluster>
+          <:cluster_marker>
+            <div class="cluster" aria-label={"{point_count} #{@label}"}>
+              <span data-cluster-text="point_count_abbreviated"></span>
+              <span class="badge" data-cluster-show="alarm" data-cluster-text="alarm"></span>
+            </div>
+          </:cluster_marker>
+        </.geojson_layer>
+        """)
+
+      template = template_of(html)
+      assert template =~ ~s(<div class="cluster" aria-label="{point_count} Vehicles">)
+      assert template =~ ~s(<span data-cluster-text="point_count_abbreviated"></span>)
+
+      assert template =~
+               ~s(<span class="badge" data-cluster-show="alarm" data-cluster-text="alarm"></span>)
+
+      # Escaped in the attribute: the element itself holds no markup of the slot.
+      refute html =~ ~s(<div class="cluster")
+    end
+
+    test "renders no data-cluster-template without the slot: the element is as before" do
+      assigns = %{data: @sample_geojson}
+
+      html =
+        rendered_to_string(~H"""
+        <.geojson_layer id="fleet" map_id="map" type="circle" data={@data} cluster />
+        """)
+
+      assert template_of(html) == nil
+      refute html =~ "data-cluster-template"
+    end
+
+    test "raises without cluster" do
+      assigns = %{data: @sample_geojson}
+
+      error =
+        assert_raise ArgumentError, fn ->
+          rendered_to_string(~H"""
+          <.geojson_layer id="fleet" map_id="map" type="circle" data={@data}>
+            <:cluster_marker><div data-cluster-text="point_count"></div></:cluster_marker>
+          </.geojson_layer>
+          """)
+        end
+
+      assert error.message =~ ~s(<.geojson_layer id="fleet">)
+      assert error.message =~ "the cluster_marker slot needs cluster={true}"
+    end
+
+    test "the docs describe the slot, its three bindings, a pie in CSS, and the limits" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
+        Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
+
+      [doc] = for {{:function, :geojson_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
+      assert doc =~ "`:cluster_marker`"
+
+      assert moduledoc =~ "### Clusters drawn as HTML"
+      assert moduledoc =~ "data-cluster-text"
+      assert moduledoc =~ "data-cluster-show"
+      assert moduledoc =~ "--cluster-point-count"
+      assert moduledoc =~ "conic-gradient"
+      assert moduledoc =~ "hit_width"
+      assert moduledoc =~ ~r/200\s+clusters/
+    end
+  end
 end

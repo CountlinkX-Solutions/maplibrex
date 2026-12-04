@@ -587,6 +587,106 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   another cluster or none. Ask for the leaves of a cluster when it is
   clicked, rather than keeping its id.
 
+  ### Clusters drawn as HTML
+
+  A paint property can colour a cluster or size it by a count, but cannot
+  draw a small pie, a stacked chip or a badge. With a `:cluster_marker`
+  slot, the layer draws each cluster as HTML instead: the slot is a
+  template, rendered once, which the browser copies for each cluster
+  MapLibre shows, as a marker at the cluster's position, and fills from
+  the cluster's properties. A dispatch map that wants to see at a glance
+  that a cluster of 40 vehicles has 3 in alarm:
+
+      <.geojson_layer
+        id="fleet"
+        map_id="map"
+        type="circle"
+        data={@fleet}
+        cluster
+        cluster_properties={%{alarm: ["+", ["case", ["==", ["get", "state"], "alarm"], 1, 0]]}}
+      >
+        <:cluster_marker>
+          <div class="cluster">
+            <span data-cluster-text="point_count_abbreviated"></span>
+            <span class="badge" data-cluster-show="alarm" data-cluster-text="alarm"></span>
+          </div>
+        </:cluster_marker>
+      </.geojson_layer>
+
+  The slot is not `:cluster`, as `cluster` is an attribute already, and a
+  component cannot have a slot and an attribute of the same name.
+
+  A cluster's properties are `point_count`, `point_count_abbreviated`
+  (`"1.2k"` above 1,000), `cluster_id` and `cluster` (`true`), and the
+  result of each of `cluster_properties`. The template reads them three
+  ways:
+
+  * `data-cluster-text="<property>"` - the element's text is that
+    property, set as text: a property that holds markup shows as
+    characters, and runs nothing;
+  * `data-cluster-show="<property>"` - the element shows only when that
+    property is there and not zero, `false` or empty, and is hidden
+    otherwise, with `hidden` and an inline `display: none !important`, so
+    that neither a stylesheet's `display` nor a screen reader shows it;
+  * every property is a CSS custom property on the marker's root element,
+    `--cluster-<property, underscores as dashes>`: a number as it is, such
+    as `--cluster-point-count: 40`, a string as a quoted CSS string,
+    `true` and `false` as `1` and `0`.
+
+  So CSS alone can draw a pie of the share in alarm:
+
+  ```css
+  .cluster {
+    --alarm-share: calc(var(--cluster-alarm) / var(--cluster-point-count) * 100%);
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: conic-gradient(#e55e5e 0 var(--alarm-share), #3887be var(--alarm-share) 100%);
+  }
+  ```
+
+  The layer itself no longer draws the clusters while it has the slot: it
+  leaves them out with its filter, and keeps the single points as `paint`,
+  `layout` and `filter` say. Without the slot, it draws the clusters again.
+
+  The markers follow the clusters. The browser asks MapLibre for the
+  clusters at most once a frame, after the map moves and after the
+  layer's source changes (new data, new tiles, new `cluster_radius` or
+  `cluster_max_zoom`), once the source has loaded. A cluster that stays
+  keeps its marker, filled again only when its properties change; one
+  gone loses its marker, one new gets one. A new template, from a
+  re-render, fills the markers shown again. The markers come back after a
+  map style change and on a map rendered again under its id, and go with
+  the slot, with `cluster`, and with the layer.
+
+  A click on a cluster's marker is a click on the cluster:
+  `cluster_expand_on_click` opens it, and `layer:feature_clicked` is
+  pushed, when `events` names it, with `"cluster_id"`, `"point_count"`
+  and `"feature"`, the cluster as GeoJSON (`"type"`, `"id"`, its cluster
+  id, `"geometry"`, `"properties"`); `"lngLat"` and `"point"` are the
+  cluster's position. With `cluster_expand_on_click`, the marker is a
+  button: Tab reaches it, and Enter or Space opens the cluster. Its
+  accessible name is the `aria-label` of the template's root element, in
+  which `{point_count}` and any other `{<property>}` are replaced by the
+  cluster's, such as `aria-label="{point_count} vehicles, {alarm} in alarm"`;
+  without one, `Cluster of 40 points`.
+
+  Limits:
+
+  * `hover`, `feature_state` and `hit_width` do not reach the markers, nor
+    do `layer:feature_mouseenter` and `layer:feature_mouseleave`: they act
+    on what the layer draws, and the markers are HTML over the map. Style
+    a marker's hover with CSS (`:hover`).
+  * The template is the same for every cluster: what differs is filled
+    from the properties. It is copied for each cluster: give it no `id`
+    and no `phx-hook`, and no `:let`, as the server does not know the
+    clusters.
+  * Each marker is an element on the page. In the library's tests (jsdom
+    on Node 24), 200 clusters on screen took 110 to 175 ms to show, and
+    following them took 0.2 to 0.6 ms a frame while nothing changed; a
+    browser also lays out and paints each one. Many hundreds of clusters
+    on screen cost that much more: a larger `cluster_radius` makes fewer.
+
   ## Label points
 
   A symbol layer drawn on the polygons themselves places each name where
@@ -789,7 +889,12 @@ defmodule MaplibreX.Components.GeoJSONLayer do
 
   ## Slots
 
-  None - This component has no slots
+  * `:cluster_marker` - HTML drawn for each cluster instead of the layer's
+    own symbol: a template the browser copies for each cluster MapLibre
+    shows and fills from the cluster's properties, with
+    `data-cluster-text`, `data-cluster-show` and the `--cluster-*` CSS
+    custom properties (see "Clusters drawn as HTML" in the module docs). It
+    needs `cluster`: without it, it raises an `ArgumentError`
 
   ## Events
 
@@ -955,6 +1060,11 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     doc:
       "whether the layer keeps a source of points, `\"<id>-labels\"`, one inside each polygon, for labels"
 
+  # Not `:cluster`: Phoenix takes no slot with the name of an attribute, and `cluster` is one.
+  slot :cluster_marker,
+    doc:
+      "HTML drawn for each cluster, a template filled in the browser from the cluster's properties; needs `cluster`"
+
   def geojson_layer(assigns) do
     # Validate layer type
     unless assigns.type in @valid_types do
@@ -963,6 +1073,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     end
 
     feature_state!(assigns)
+    cluster_marker!(assigns)
 
     # Build source configuration; the data has an attribute of its own
     source_config =
@@ -1016,7 +1127,11 @@ defmodule MaplibreX.Components.GeoJSONLayer do
 
     # `data-geojson` is an expression of `@data` alone: LiveView evaluates it,
     # and sends it to the browser, only when `data` changes (#47). So is
-    # `data-feature-state` of `@feature_state` (#170); nil renders none.
+    # `data-feature-state` of `@feature_state` (#170); nil renders none. The
+    # `:cluster_marker` slot is rendered once, as HTML text, in
+    # `data-cluster-template` (#194): the hook parses it into an inert
+    # `<template>` and copies it for each cluster. Not a `<template>` element
+    # of the page: LiveView's patches do not reach a template's content.
     ~H"""
     <div
       id={@id}
@@ -1024,11 +1139,24 @@ defmodule MaplibreX.Components.GeoJSONLayer do
       data-config={@config}
       data-geojson={encode_data!(@data)}
       data-feature-state={@feature_state && Jason.encode!(@feature_state)}
+      data-cluster-template={@cluster_marker != [] && html_text(render_slot(@cluster_marker))}
       style="display: none;"
       {@rest}
     />
     """
   end
+
+  # What a slot rendered, as HTML text.
+  defp html_text(rendered), do: rendered |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+
+  defp cluster_marker!(%{cluster_marker: [_ | _], cluster: cluster} = assigns)
+       when cluster != true do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: the cluster_marker slot needs cluster={true}: ) <>
+            "only a clustered layer has clusters to draw, got: cluster=#{inspect(cluster)}"
+  end
+
+  defp cluster_marker!(_assigns), do: :ok
 
   # The data as JSON (see "Data" in the moduledoc): a map; a URL, as a JSON
   # string, which the browser fetches (#102); or JSON text, decoded first so
