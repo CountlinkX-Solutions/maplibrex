@@ -558,6 +558,79 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
     end
   end
 
+  describe "cluster_expand_on_click (#178)" do
+    # The element's data-config, decoded.
+    defp cluster_config(attrs) do
+      assigns =
+        %{id: "places", map_id: "map", data: @sample_geojson, type: "circle"}
+        |> Map.merge(Map.new(attrs))
+        |> Map.put(:__changed__, nil)
+
+      html = rendered_to_string(geojson_layer(assigns))
+      [_, attribute] = Regex.run(~r/data-config="([^"]*)"/, html)
+
+      attribute
+      |> String.replace("&quot;", "\"")
+      |> String.replace("&amp;", "&")
+      |> Jason.decode!()
+    end
+
+    test "is declared as a boolean that defaults to false" do
+      attr =
+        MaplibreX.Components.GeoJSONLayer.__components__()
+        |> Map.fetch!(:geojson_layer)
+        |> Map.fetch!(:attrs)
+        |> Enum.find(&(&1.name == :cluster_expand_on_click))
+
+      assert %{type: :boolean, required: false, opts: opts} = attr
+      assert Keyword.fetch!(opts, :default) == false
+    end
+
+    test "puts clusterExpandOnClick in the config of a clustered layer" do
+      assert %{"clusterExpandOnClick" => true, "source" => %{"cluster" => true}} =
+               cluster_config(cluster: true, cluster_expand_on_click: true)
+    end
+
+    test "leaves the config as 0.6.3 rendered it when not given, or false" do
+      for attrs <- [[cluster: true], [cluster: true, cluster_expand_on_click: false], []] do
+        refute Map.has_key?(cluster_config(attrs), "clusterExpandOnClick"), inspect(attrs)
+      end
+    end
+
+    test "needs cluster" do
+      for attrs <- [[cluster_expand_on_click: true], [cluster: false, cluster_expand_on_click: true]] do
+        message = assert_raise(ArgumentError, fn -> cluster_config(attrs) end).message
+
+        assert message =~ ~s(<.geojson_layer id="places">)
+        assert message =~ "cluster_expand_on_click needs cluster={true}"
+      end
+    end
+
+    test "raises for anything but a boolean" do
+      for value <- ["true", 1, :yes] do
+        message =
+          assert_raise(ArgumentError, fn ->
+            cluster_config(cluster: true, cluster_expand_on_click: value)
+          end).message
+
+        assert message =~ "cluster_expand_on_click must be true or false", inspect(value)
+      end
+    end
+
+    test "the docs describe it, and the cluster keys of the click payload" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
+        Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
+
+      [doc] = for {{:function, :geojson_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
+      assert doc =~ "`cluster_expand_on_click`"
+
+      assert moduledoc =~ "## Clusters"
+      assert moduledoc =~ ~s("cluster_id")
+      assert moduledoc =~ ~s("point_count")
+      assert moduledoc =~ "prefers-reduced-motion"
+    end
+  end
+
   test "the docs describe feature state, and that only paint properties read it (#170)" do
     {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
       Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
