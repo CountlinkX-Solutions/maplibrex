@@ -904,7 +904,9 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
       assert moduledoc =~ "--cluster-point-count"
       assert moduledoc =~ "conic-gradient"
       assert moduledoc =~ "hit_width"
-      assert moduledoc =~ ~r/200\s+clusters/
+      assert moduledoc =~ ~r/a\s+few\s+hundred\s+HTML\s+clusters/
+      assert moduledoc =~ "role=\"img\""
+      assert moduledoc =~ "--maplibrex-cluster-focus-color"
     end
   end
 end
