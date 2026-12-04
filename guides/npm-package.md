@@ -120,9 +120,13 @@ the script tag of `app.js` from `"text/javascript"` to `"module"`, so that
 the tag reads
 `<script defer phx-track-static type="module" src={~p"/assets/js/app.js"}>`.
 
-As soon as the build has a chunk, `app.js` imports it, and the browser
-refuses an `import` in a classic script: the console says
-`Cannot use import statement outside a module`, and no map appears.
+Left as a classic script, `app.js` stops at its first line of ES module
+syntax, and no map appears. When the build has a chunk, that is the
+`import` of the chunk: the console says
+`Cannot use import statement outside a module`. With maplibre-gl 6, whose
+code reads `import.meta`, it fails without a chunk too:
+`Cannot use 'import.meta' outside a module`. Only with maplibre-gl 5 and
+no chunk does the classic tag still load the page.
 
 ## 5. `tsconfig.json`
 
@@ -254,8 +258,10 @@ On maplibre-gl 6.20.0, also with deck.gl 9.4.2 installed and
 deck.gl's chunks and drew its points (`deckgl:layer_loaded`), and the map
 page did not load them. `app.js` was 2.0 MB, and 4.8 MB built without
 `--splitting`. The failures quoted above were each seen by building
-without the flag, or with the generated `tsconfig.json`; the one of the
-script tag by loading that build with `type="text/javascript"`. The path
+without the flag, or with the generated `tsconfig.json`; those of the
+script tag by loading the build with `type="text/javascript"`, on
+maplibre-gl 6.20.0 with chunks and without. On maplibre-gl 5.24.1
+without chunks, that tag still loaded the page. The path
 dependency was checked by building against a checkout of the library
 beside the application: esbuild took the bundle through the link.
 
