@@ -88,8 +88,7 @@
  * `draw:created`, or with `draw:cancelled`, `{draw_id, mode}`, when it stops
  * existing unfinished: Escape, a change of mode, or Terra Draw stopped (a
  * style change, a new `modes`, the select mode coming back after a drag,
- * the map or the component going). `events={:all}` leaves those two out:
- * a LiveView asks for them by name (`pushNamed`).
+ * the map or the component going).
  *
  * The toolbar (#175). With `toolbar` in its config, the component has a
  * toolbar on the map (draw/toolbar.ts), kept there by a `ManagedControl`
@@ -101,8 +100,6 @@
  * `draw:mode_changed`, and the toolbar shows the `mode` that comes back
  * (`currentMode`, `pressed`). A press while a shape is dragged in the
  * select mode does nothing, so as not to cut the drag (#163).
- * `events={:all}` leaves `draw:mode_changed` out, as it does the events of
- * a shape under way.
  *
  * The cursor. Terra Draw sets a cursor over the map's canvas as its modes
  * change and the pointer moves over shapes. It goes through the canvas's
@@ -120,7 +117,7 @@ import { followMap, type MapDetach } from '../core/map-manager';
 import { type ElementData, readData } from '../core/element-data';
 import { ManagedControl } from '../core/managed-control';
 import { isEqual } from '../core/managed-item';
-import { push, pushNamed, type PushOutcome } from '../core/push';
+import { push, type PushOutcome } from '../core/push';
 import { afterStyleChange, beforeStyleChanges } from '../core/style-change';
 import { isStyleReady } from '../core/style-ready';
 import { createModes, type DrawModeName, isDrawMode, modesSetUp, STATIC_MODE } from '../draw/modes';
@@ -407,7 +404,7 @@ class Drawing {
   }
 
   private pushMode(mode: DrawModeName | null): void {
-    pushNamed(this.hook, 'draw:mode_changed', { draw_id: this.config.id, mode } satisfies ModeChangedPayload);
+    push(this.hook, 'draw:mode_changed', { draw_id: this.config.id, mode } satisfies ModeChangedPayload);
   }
 
   /** Give the running Terra Draw's modes the component's styles, on the drawing as it is. */
@@ -911,7 +908,7 @@ class Drawing {
       if (!feature || !isUnderWay(feature)) continue;
       const mode = String(feature.properties.mode);
       session.underWay.set(id, mode);
-      pushNamed(this.hook, 'draw:started', { draw_id: this.config.id, mode } satisfies ShapeUnderWayPayload);
+      push(this.hook, 'draw:started', { draw_id: this.config.id, mode } satisfies ShapeUnderWayPayload);
       this.renderToolbar();
     }
   }
@@ -926,7 +923,7 @@ class Drawing {
     const mode = session.underWay.get(id);
     if (mode === undefined) return false;
     session.underWay.delete(id);
-    pushNamed(this.hook, 'draw:cancelled', { draw_id: this.config.id, mode } satisfies ShapeUnderWayPayload);
+    push(this.hook, 'draw:cancelled', { draw_id: this.config.id, mode } satisfies ShapeUnderWayPayload);
     this.renderToolbar();
     return true;
   }

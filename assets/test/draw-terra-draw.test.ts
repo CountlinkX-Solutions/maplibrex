@@ -144,9 +144,9 @@ describe('<.draw> with Terra Draw (#121)', () => {
     click(map, 100, 100);
     click(map, 0, 0);
 
-    expect(pushes(mounted)).toHaveLength(1);
-    const [[event, { feature }]] = pushes(mounted);
-    expect(event).toBe('draw:created');
+    // events={:all}: its first point pushed draw:started (#176, #202).
+    expect(pushes(mounted).map(([event]) => event)).toEqual(['draw:started', 'draw:created']);
+    const [, [, { feature }]] = pushes(mounted);
     expect(feature.properties).toEqual({ mode: 'polygon' });
     expect(feature.geometry.type).toBe('Polygon');
     expect(feature.geometry.coordinates[0]).toHaveLength(4);
@@ -778,20 +778,41 @@ describe('<.draw> with Terra Draw (#121)', () => {
       ]);
     });
 
-    it.each([
-      ['events={:all}, as written for 0.7.0', 'all'],
-      ['a list that names neither', ['draw:created', 'draw:updated', 'draw:deleted']],
-      ['no events', []]
-    ])('with %s, pushes neither, and nothing else changes', async (_what, events) => {
-      const map = mapForDrawing();
-      const mounted = await mountDraw(config({ mode: 'polygon', events }));
-
+    /** A shape given up with Escape, one finished, and one under way when the mode changes. */
+    const drawThree = (mounted: MountedHook, map: FakeMap, events: unknown) => {
       click(map, 0, 0);
       key(map, 'Escape');
       click(map, 0, 0);
       [[100, 0], [100, 100], [0, 0]].forEach(([x, y]) => click(map, x, y));
       click(map, 0, 0);
       mounted.update(config({ mode: 'select', events }));
+    };
+
+    it('with events={:all}, pushes both, as every event of the component (#202)', async () => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw(config({ mode: 'polygon', events: 'all' }));
+
+      drawThree(mounted, map, 'all');
+      await settle();
+
+      expect(told(mounted)).toEqual([
+        ['draw:started', { draw_id: 'geo', mode: 'polygon' }],
+        ['draw:cancelled', { draw_id: 'geo', mode: 'polygon' }],
+        ['draw:started', { draw_id: 'geo', mode: 'polygon' }],
+        ['draw:created'],
+        ['draw:started', { draw_id: 'geo', mode: 'polygon' }],
+        ['draw:cancelled', { draw_id: 'geo', mode: 'polygon' }]
+      ]);
+    });
+
+    it.each([
+      ['a list that names neither', ['draw:created', 'draw:updated', 'draw:deleted']],
+      ['no events', []]
+    ])('with %s, pushes neither, and nothing else changes', async (_what, events) => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw(config({ mode: 'polygon', events }));
+
+      drawThree(mounted, map, events);
       await settle();
 
       expect(told(mounted).map(([event]) => event)).toEqual(events.length === 0 ? [] : ['draw:created']);

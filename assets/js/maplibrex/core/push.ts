@@ -27,10 +27,6 @@
  * it, so no `events` list filters the answer; it is delivered the same way.
  * Only core/layer-clusters.ts calls it (test/push-gate.test.ts).
  *
- * `pushNamed` is `push` for an event that only a list naming it asks for,
- * not `"all"`: an event a component gained after applications could ask it
- * for all of its events (#176).
- *
  * `request` is the other way out, for the pushes an application sends itself
  * through the exported `EventDispatcher`: one with a reply callback, or one to
  * a target. Those are not the component's events, so no `events` list filters
@@ -99,20 +95,6 @@ export type PushOutcome = boolean | Promise<unknown>;
  */
 export function push(hook: EventPusher, event: string, payload: Record<string, unknown>): PushOutcome {
   if (!wantsEvent(hook, event)) return false;
-  return deliver(event, () => hook.pushEvent(event, payload));
-}
-
-/**
- * Push `event` with `payload` from `hook` only if its component's `events`
- * list names it: `"all"` (`events={:all}`) leaves it out. For an event a
- * component pushes since a release after applications could ask it for all
- * of its events, and which a LiveView written for `:all` then has no
- * `handle_event/3` clause for, such as `draw:started` (#176). Delivered, or
- * dropped, as `push`.
- */
-export function pushNamed(hook: EventPusher, event: string, payload: Record<string, unknown>): PushOutcome {
-  const events = requestedEvents(hook.el);
-  if (events === 'all' || !events.has(event)) return false;
   return deliver(event, () => hook.pushEvent(event, payload));
 }
 

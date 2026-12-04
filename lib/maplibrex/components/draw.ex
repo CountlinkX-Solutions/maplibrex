@@ -153,10 +153,7 @@ defmodule MaplibreX.Components.Draw do
   finishes the shape, or one `draw:cancelled`; editing a shape in the
   select mode pushes neither. A component removed with a shape under way
   pushes `draw:cancelled` as it goes, which is dropped when its LiveView is
-  going too. These two are pushed only when `events` names them:
-  `events={:all}` leaves them out, as a LiveView written for it before
-  0.7.1 has no clause for them. A form beside the map can follow the shape
-  being drawn:
+  going too. A form beside the map can follow the shape being drawn:
 
       <.draw
         id="geofences"
@@ -178,9 +175,13 @@ defmodule MaplibreX.Components.Draw do
       end
 
   `draw:mode_changed` carries `%{"draw_id" => id, "mode" => mode}`, the mode
-  a button of the toolbar set or asks for, a mode name or `nil` for none.
-  Like the two above, it is pushed only when `events` names it (see A
-  toolbar).
+  a button of the toolbar set or asks for, a mode name or `nil` for none
+  (see A toolbar).
+
+  `events={:all}` pushes all six, so a LiveView that uses it needs a
+  `handle_event/3` clause for each. Before 0.8.0 it left out
+  `draw:started`, `draw:cancelled` and `draw:mode_changed`
+  ([#202](https://github.com/CountlinkX-Solutions/maplibrex/issues/202)).
 
   ## Features
 
@@ -278,7 +279,7 @@ defmodule MaplibreX.Components.Draw do
   Without `mode`, the toolbar sets the mode, in the browser, at once: no
   round trip. It starts with none, as a `<.draw>` without `mode` does, and
   `draw:mode_changed` tells the LiveView of each change, when `events`
-  names it, also when a new `modes` without the mode set leaves none:
+  asks for it, also when a new `modes` without the mode set leaves none:
 
       <.draw
         id="geofences"
@@ -292,8 +293,8 @@ defmodule MaplibreX.Components.Draw do
   toolbar: a button changes nothing by itself, but asks for its mode with
   `draw:mode_changed`, and the toolbar shows the `mode` the LiveView
   assigns, so the two never disagree. `events` must name
-  `draw:mode_changed` then, or the component raises an `ArgumentError`,
-  as the buttons would do nothing:
+  `draw:mode_changed` then, or be `:all`, or the component raises an
+  `ArgumentError`, as the buttons would do nothing:
 
       <.draw
         id="geofences"
@@ -313,9 +314,7 @@ defmodule MaplibreX.Components.Draw do
   end
   ```
 
-  `events={:all}` leaves `draw:mode_changed` out, as it does `draw:started`
-  and `draw:cancelled`. A toolbar taken away, or a `mode` given, leaves the
-  mode to `mode` again.
+  A toolbar taken away, or a `mode` given, leaves the mode to `mode` again.
 
   A button pressed while the user drags a shape, or a corner of one, in
   the select mode does nothing: a change of mode in the middle of a drag
@@ -608,16 +607,14 @@ defmodule MaplibreX.Components.Draw do
     mode of `modes`, in their order, and one that cancels the shape being
     drawn. Defaults to `nil`, none. A new corner moves it, `nil` removes
     it. Anything else raises an `ArgumentError`. With `mode` given, `events`
-    must name `draw:mode_changed`, or it raises (see A toolbar in the module
-    docs)
+    must name `draw:mode_changed`, or be `:all`, or it raises (see A toolbar
+    in the module docs)
   * `toolbar_labels` - The labels of the toolbar's buttons, their
     accessible names and tooltips, to translate them: a map of mode, or
     `:cancel`, to a non-empty string, such as
     `%{polygon: "Dibujar un polígono", cancel: "Cancelar"}`. A button not
     in it keeps its English label. Anything else raises an `ArgumentError`
-  * `events` - #{Events.doc(@events)}. `:all` leaves out `draw:started`,
-    `draw:cancelled` and `draw:mode_changed`, which a LiveView asks for by
-    name
+  * `events` - #{Events.doc(@events)}
 
   ## Events
 

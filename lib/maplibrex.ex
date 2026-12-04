@@ -60,18 +60,16 @@ defmodule MaplibreX do
     * `draw:created`, `draw:updated`, `draw:deleted` - a shape of a
       `<.draw>` drawn, edited or deleted
     * `draw:started`, `draw:cancelled` - a shape of a `<.draw>` begun, at
-      its first point, or given up before it was finished: pushed only when
-      `events` names them, not with `events={:all}`
+      its first point, or given up before it was finished
     * `draw:mode_changed` - a button of the toolbar of a `<.draw>` set the
-      mode, or asks for it: pushed only when `events` names it, not with
-      `events={:all}`
+      mode, or asks for it
 
   A component pushes only the events its `events` attribute names, such as
   `events={["map:moved"]}` above, and none without it, so a LiveView needs a
   `handle_event/3` clause only for the events it asks for
   ([#45](https://github.com/CountlinkX-Solutions/maplibrex/issues/45)).
   `events={:all}` pushes every event the component emits, as components did
-  before 0.4.0, but `draw:started`, `draw:cancelled` and `draw:mode_changed`; a LiveView that uses it needs a clause for each of them, or it
+  before 0.4.0; a LiveView that uses it needs a clause for each of them, or it
   crashes on the first one it has none for. A name the component does not
   push raises an `ArgumentError` when it renders. Each component's docs list
   the events it can push.

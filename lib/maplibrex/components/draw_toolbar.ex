@@ -13,7 +13,7 @@ defmodule MaplibreX.Components.DrawToolbar do
   #   * `setsMode`, whether the toolbar sets the mode in the browser: when
   #     `mode` is not given. With `mode`, the LiveView sets it, and the
   #     toolbar asks for it with `draw:mode_changed`, which `events` must name
-  #     then, or the buttons would do nothing.
+  #     then, or be `:all`, or the buttons would do nothing.
   #
   # The hook builds the toolbar from that (assets/js/maplibrex/draw/toolbar.ts).
   # Anything else raises an `ArgumentError` when the component renders.
@@ -105,7 +105,9 @@ defmodule MaplibreX.Components.DrawToolbar do
   end
 
   # With `mode`, the LiveView sets the mode: the toolbar asks it with
-  # draw:mode_changed, which `events={:all}` leaves out.
+  # draw:mode_changed, which `events` must name, unless it is `:all` (#202).
+  defp asks!(%{events: :all}), do: :ok
+
   defp asks!(%{events: events} = assigns) when is_list(events) do
     if "draw:mode_changed" not in events, do: fail_asks!(assigns)
   end
