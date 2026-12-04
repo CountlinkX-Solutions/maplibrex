@@ -78,7 +78,7 @@ function switcher(bases: Base[], overlays: Overlay[], { id = 'layers', open = fa
     events
   };
   const baseInputs = bases.length
-    ? `<fieldset class="maplibrex-layer-switcher-bases">` +
+    ? `<fieldset class="maplibrex-layer-switcher-bases"><legend class="maplibrex-layer-switcher-heading">Base map</legend>` +
       bases
         .map(({ label, key = label }) =>
           option(`<input type="radio" name="${id}-base" value="${key}" data-layer-switcher-base="${key}">`, label)

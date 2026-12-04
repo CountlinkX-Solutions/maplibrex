@@ -97,7 +97,21 @@ defmodule MaplibreX.Components.LayerSwitcherTest do
       refute sat =~ "checked"
 
       assert html =~
-               ~r/<fieldset class="maplibrex-layer-switcher-bases">\s*<label class="maplibrex-layer-switcher-option">\s*<input [^>]*>\s*<span>Streets<\/span>\s*<\/label>/
+               ~r/<fieldset class="maplibrex-layer-switcher-bases">\s*<legend class="maplibrex-layer-switcher-heading">Base map<\/legend>\s*<label class="maplibrex-layer-switcher-option">\s*<input [^>]*>\s*<span>Streets<\/span>\s*<\/label>/
+    end
+
+    test "names the group of bases with base_label, its heading, which a translation gives" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.layer_switcher id="layers" map_id="map" base_label="Fond de carte">
+          <:base label="Rues" style="https://example.com/streets.json" />
+        </.layer_switcher>
+        """)
+
+      assert html =~
+               ~r/<fieldset class="maplibrex-layer-switcher-bases">\s*<legend class="maplibrex-layer-switcher-heading">Fond de carte<\/legend>/
     end
 
     test "renders each overlay as a checkbox with its layers and starting state" do
@@ -206,6 +220,11 @@ defmodule MaplibreX.Components.LayerSwitcherTest do
 
     test "raises for an empty label" do
       fails(%{label: ""}, "label must be a non-empty string")
+    end
+
+    test "raises for an empty base_label" do
+      fails(%{base_label: ""}, "base_label must be a non-empty string")
+      fails(%{base_label: nil}, "base_label must be a non-empty string")
     end
 
     test "raises for an entry without a label" do
