@@ -194,6 +194,42 @@
 }
 
 /*
+ * The toolbar of `<.draw toolbar>` (#175): MapLibre's control group, its
+ * buttons sized, separated and focused by MapLibre's stylesheet, rounded at
+ * the ends and tinted when active by the rules above. Its icons are inline
+ * SVG drawn in `currentColor`: MapLibre's icon grey, which
+ * `--maplibrex-control-icon-color` changes, set on `:root`, a wrapper or the
+ * map element. The disabled cancel button's icon is dimmed as MapLibre dims
+ * its own.
+ */
+.maplibrex-draw-toolbar button {
+  color: var(--maplibrex-control-icon-color, #333);
+}
+
+.maplibrex-draw-toolbar button > svg {
+  display: block;
+  margin: auto;
+}
+
+.maplibrex-draw-toolbar button:disabled > svg {
+  opacity: 0.25;
+}
+
+@media (forced-colors: active) {
+  .maplibrex-draw-toolbar button {
+    color: ButtonText;
+  }
+
+  .maplibrex-draw-toolbar button:disabled {
+    color: GrayText;
+  }
+
+  .maplibrex-draw-toolbar button:disabled > svg {
+    opacity: 1;
+  }
+}
+
+/*
  * Loading
  *
  * The loading curtain of `<.map curtain>` (#57): an opaque cover with a

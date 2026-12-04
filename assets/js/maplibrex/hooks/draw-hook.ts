@@ -91,6 +91,19 @@
  * the map or the component going). `events={:all}` leaves those two out:
  * a LiveView asks for them by name (`pushNamed`).
  *
+ * The toolbar (#175). With `toolbar` in its config, the component has a
+ * toolbar on the map (draw/toolbar.ts), kept there by a `ManagedControl`
+ * as the library's controls are (`syncToolbar`): a button for each mode of
+ * `modes` and one that cancels the shape under way, as Escape does
+ * (`cancelShape`). Without `mode` (`toolbar.setsMode`), the toolbar sets
+ * the mode in the browser, starting with none, and `draw:mode_changed`
+ * says so; with it, a button asks the LiveView for its mode with
+ * `draw:mode_changed`, and the toolbar shows the `mode` that comes back
+ * (`currentMode`, `pressed`). A press while a shape is dragged in the
+ * select mode does nothing, so as not to cut the drag (#163).
+ * `events={:all}` leaves `draw:mode_changed` out, as it does the events of
+ * a shape under way.
+ *
  * The cursor. Terra Draw sets a cursor over the map's canvas as its modes
  * change and the pointer moves over shapes. It goes through the canvas's
  * claims (core/canvas-cursor.ts), which the layers that show a cursor over
@@ -105,6 +118,7 @@ import { claimCursor, releaseCursor } from '../core/canvas-cursor';
 import { logger } from '../core/logger';
 import { followMap, type MapDetach } from '../core/map-manager';
 import { type ElementData, readData } from '../core/element-data';
+import { ManagedControl } from '../core/managed-control';
 import { isEqual } from '../core/managed-item';
 import { push, pushNamed, type PushOutcome } from '../core/push';
 import { afterStyleChange, beforeStyleChanges } from '../core/style-change';
@@ -113,6 +127,7 @@ import { createModes, type DrawModeName, isDrawMode, modesSetUp, STATIC_MODE } f
 import { type DrawStyles, modeStyles } from '../draw/styles';
 import { drawIds, normalizeFeature, sameShape } from '../draw/features';
 import { isUnderWay, type Shape, shapeOf } from '../draw/shapes';
+import { DrawToolbar, type ToolbarConfig, type ToolbarState } from '../draw/toolbar';
 import { loadTerraDraw, type TerraDrawModules } from '../utils/terra-draw-lazy-loader';
 
 /** The `data-config` `<.draw>` renders. */
@@ -125,6 +140,15 @@ interface DrawConfig {
   modes: DrawModeName[];
   /** The styles the component gives (draw/styles.ts). */
   styles?: DrawStyles;
+  /** The toolbar the component asks for, if any (#175): see `Drawing.syncToolbar`. */
+  toolbar?: {
+    /** The corner of the map it goes in. */
+    position: string;
+    /** The label of each button, by mode, and `cancel`. */
+    labels: Record<string, string>;
+    /** Whether it sets the mode, in the browser: the component has no `mode`. Otherwise it asks the LiveView. */
+    setsMode: boolean;
+  };
   events?: string[] | 'all';
 }
 
@@ -169,6 +193,9 @@ interface Session {
 /** The payload of `draw:started` and `draw:cancelled` (#176). */
 type ShapeUnderWayPayload = { draw_id: string; mode: string };
 
+/** The payload of `draw:mode_changed` (#175). */
+type ModeChangedPayload = { draw_id: string; mode: DrawModeName | null };
+
 class Drawing {
   /**
    * The shapes the drawing holds, by id: those the user drew and has not
@@ -207,6 +234,10 @@ class Drawing {
   private failedOn?: MapLibreMap;
   private stopFollowing: () => void = () => {};
   private destroyed = false;
+  /** The toolbar on the map, while the component asks for one (#175). */
+  private toolbar?: ManagedControl<ToolbarConfig, DrawToolbar>;
+  /** The mode the toolbar set, while it sets the mode: see `currentMode`. */
+  private chosen: DrawModeName | null = null;
 
   constructor(
     private readonly hook: HookContext,
@@ -225,22 +256,158 @@ class Drawing {
     }
     if (this.destroyed) return;
     this.stopFollowing = followMap(this.config.mapId, (map) => this.attach(map));
+    this.syncToolbar();
   }
 
   update(config: DrawConfig): void {
     const previous = this.config;
+    const previousMode = this.currentMode();
     this.config = config;
     this.readFeatures();
+    this.keepChosen();
 
     if (previous.modes.join() !== config.modes.join()) {
       const map = this.map;
       this.stop(false);
       this.failedOn = undefined;
       if (map) this.startWhenReady(map);
+    } else {
+      if (previousMode !== this.currentMode() && this.session?.started) this.setMode(this.session);
+      if (!isEqual(previous.styles ?? {}, config.styles ?? {}) && this.session?.started) this.restyle(this.session);
+    }
+    this.syncToolbar();
+  }
+
+  /**
+   * The mode to draw in: the one the toolbar set, while it sets the mode
+   * (the component has a toolbar and no `mode`), the component's `mode`
+   * otherwise. Before any press, the toolbar sets none, as a `<.draw>`
+   * without `mode` draws in none.
+   */
+  private currentMode(): DrawModeName | null {
+    return this.config.toolbar?.setsMode ? this.chosen : this.config.mode;
+  }
+
+  /**
+   * The mode the toolbar set lasts while it sets the mode, and while
+   * `modes` has it: a new `modes` without it sets none, which
+   * `draw:mode_changed` says, as the toolbar's own changes do. A toolbar
+   * taken away, or a `mode` given, leaves the mode to `mode`.
+   */
+  private keepChosen(): void {
+    if (this.chosen === null) return;
+    if (!this.config.toolbar?.setsMode) {
+      this.chosen = null;
+    } else if (!this.config.modes.includes(this.chosen)) {
+      this.chosen = null;
+      this.pushMode(null);
+    }
+  }
+
+  /**
+   * Put the toolbar the component asks for on the map, keep it in line with
+   * the component (its corner, its modes and labels, what it shows), or
+   * take it off (#175). A `ManagedControl` keeps it on the map the component
+   * follows, as the library's controls are kept: through a style change,
+   * and on a map rendered again. It comes once Terra Draw has loaded.
+   */
+  private syncToolbar(): void {
+    const toolbar = this.config.toolbar;
+    if (!toolbar || this.destroyed) {
+      this.toolbar?.destroy();
+      this.toolbar = undefined;
       return;
     }
-    if (previous.mode !== config.mode && this.session?.started) this.setMode(this.session);
-    if (!isEqual(previous.styles ?? {}, config.styles ?? {}) && this.session?.started) this.restyle(this.session);
+    if (!this.modules) return;
+
+    const config: ToolbarConfig = {
+      id: `${this.config.id}-toolbar`,
+      mapId: this.config.mapId,
+      position: toolbar.position,
+      modes: this.config.modes.filter(isDrawMode),
+      labels: toolbar.labels
+    };
+    if (this.toolbar) {
+      this.toolbar.update(config);
+    } else {
+      this.toolbar = new ManagedControl(
+        this.hook.el,
+        config,
+        {
+          create: (created) =>
+            new DrawToolbar(created, {
+              press: (mode) => this.pressed(mode),
+              cancel: () => this.cancelShape(),
+              state: () => this.toolbarState()
+            }),
+          update: (control, next) => control.setConfig(next)
+        },
+        { label: `the toolbar of <.draw id="${this.config.id}">`, defaultPosition: 'top-left' }
+      );
+    }
+    this.renderToolbar();
+  }
+
+  /** What the toolbar shows: the mode drawn in, and whether a shape is under way. */
+  private toolbarState(): ToolbarState {
+    const mode = this.currentMode();
+    const session = this.session;
+    return {
+      mode: mode && this.config.modes.includes(mode) ? mode : null,
+      cancellable: !!session?.started && session.underWay.size > 0
+    };
+  }
+
+  private renderToolbar(): void {
+    this.toolbar?.control?.render(this.toolbarState());
+  }
+
+  /**
+   * The toolbar's button of `mode` was pressed: that mode, or none for the
+   * mode drawn in. While the toolbar sets the mode, it is set at once, and
+   * `draw:mode_changed` says so; otherwise `draw:mode_changed` asks the
+   * LiveView for it, which gives it back as `mode`.
+   *
+   * A press while a shape is being dragged in the select mode does
+   * nothing: a change of mode would cut the drag short, and the select mode
+   * would carry the drag on (#163). The drag ends as the user lets go; a
+   * press then works.
+   */
+  private pressed(mode: DrawModeName): void {
+    if (this.dragUnderWay()) return;
+    const next = this.currentMode() === mode ? null : mode;
+    if (this.config.toolbar?.setsMode) {
+      this.chosen = next;
+      if (this.session?.started) this.setMode(this.session);
+      else this.renderToolbar();
+    }
+    this.pushMode(next);
+  }
+
+  /** Whether the user is dragging a shape, or a vertex of one, in the select mode now. */
+  private dragUnderWay(): boolean {
+    const session = this.session;
+    return !!session?.started && session.holdsMap && session.draw?.getMode() === SELECT_MODE;
+  }
+
+  /**
+   * The toolbar's cancel button was pressed: give the shape under way up,
+   * as Escape does. Terra Draw's mode, set again, stops and starts, and its
+   * stop takes the shape away, which `draw:cancelled` says (`abandoned`).
+   */
+  private cancelShape(): void {
+    const session = this.session;
+    const draw = session?.draw;
+    if (!session?.started || !draw || session.underWay.size === 0) return;
+    try {
+      draw.setMode(draw.getMode());
+    } catch (error) {
+      console.error(`[MaplibreX] <.draw id="${this.config.id}"> cannot cancel the shape being drawn:`, error);
+    }
+  }
+
+  private pushMode(mode: DrawModeName | null): void {
+    pushNamed(this.hook, 'draw:mode_changed', { draw_id: this.config.id, mode } satisfies ModeChangedPayload);
   }
 
   /** Give the running Terra Draw's modes the component's styles, on the drawing as it is. */
@@ -262,6 +429,7 @@ class Drawing {
   destroy(): void {
     this.destroyed = true;
     this.stopFollowing();
+    this.syncToolbar();
   }
 
   /**
@@ -561,8 +729,8 @@ class Drawing {
    * back with nothing selected, as after any change of mode.
    */
   private setMode(session: Session): void {
-    const { mode, modes } = this.config;
-    const name = mode && modes.includes(mode) ? mode : STATIC_MODE;
+    const mode = this.currentMode();
+    const name = mode && this.config.modes.includes(mode) ? mode : STATIC_MODE;
     if (name === SELECT_MODE && session.selectDrag && session.draw?.getMode() !== SELECT_MODE) {
       this.stop(false);
       this.startWhenReady(session.map);
@@ -574,6 +742,8 @@ class Drawing {
     } catch (error) {
       console.error(`[MaplibreX] <.draw id="${this.config.id}"> cannot draw in mode ${JSON.stringify(mode)}:`, error);
       return;
+    } finally {
+      this.renderToolbar();
     }
     this.endEdits(session);
   }
@@ -641,6 +811,7 @@ class Drawing {
     if (session.holdsMap) session.freeMap?.();
     for (const id of [...session.underWay.keys()]) this.abandoned(session, id);
     this.reconcile(givenUp);
+    this.renderToolbar();
   }
 
   /** Terra Draw's `finish`: the user finished drawing the shape `id`, or an edit of it. */
@@ -654,7 +825,7 @@ class Drawing {
     this.editing.delete(id);
     const created = action === 'draw';
     // A shape under way, finished: draw:created says so.
-    if (created) session.underWay.delete(id);
+    if (created && session.underWay.delete(id)) this.renderToolbar();
     if (!created && !EDITS.has(action)) return;
 
     // The shape pushed has the vertex added as the drag of a midpoint started.
@@ -741,6 +912,7 @@ class Drawing {
       const mode = String(feature.properties.mode);
       session.underWay.set(id, mode);
       pushNamed(this.hook, 'draw:started', { draw_id: this.config.id, mode } satisfies ShapeUnderWayPayload);
+      this.renderToolbar();
     }
   }
 
@@ -755,6 +927,7 @@ class Drawing {
     if (mode === undefined) return false;
     session.underWay.delete(id);
     pushNamed(this.hook, 'draw:cancelled', { draw_id: this.config.id, mode } satisfies ShapeUnderWayPayload);
+    this.renderToolbar();
     return true;
   }
 }

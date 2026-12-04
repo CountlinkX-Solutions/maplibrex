@@ -20,6 +20,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DrawToolbar } from '../js/maplibrex/draw/toolbar';
 import { cascaded, selectorsOf, specificity } from './css-cascade';
 
 const CSS = readFileSync(join(__dirname, '../css/maplibrex.css'), 'utf8');
@@ -283,5 +284,71 @@ describe('maplibrex.css: the corners of the buttons at the ends of a control', (
     const r = control('<button id="only" type="button">x</button>');
 
     expect(r).toContain('var(--maplibrex-control-radius');
+  });
+});
+
+describe('maplibrex.css: the toolbar of <.draw toolbar> (#175)', () => {
+  /** The toolbar as DrawToolbar builds it, on the page: polygon pressed, select not, cancel disabled. */
+  function toolbar(): HTMLElement {
+    const control = new DrawToolbar(
+      {
+        id: 'geo-toolbar',
+        mapId: 'map',
+        modes: ['polygon', 'select'],
+        labels: { polygon: 'Draw a polygon', select: 'Select', cancel: 'Cancel' }
+      },
+      { press: () => {}, cancel: () => {}, state: () => ({ mode: 'polygon', cancellable: false }) }
+    );
+    const element = control.onAdd({} as never);
+    document.body.appendChild(element);
+    return element;
+  }
+
+  const buttons = (element: HTMLElement) => [...element.querySelectorAll('button')];
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it("draws its icons in MapLibre's icon grey, which --maplibrex-control-icon-color changes", () => {
+    for (const button of buttons(toolbar())) {
+      expect(cascaded(button, 'color', { sheets: SHEETS })).toBe('var(--maplibrex-control-icon-color, #333)');
+    }
+  });
+
+  it('centres each icon in its button, as a block', () => {
+    for (const button of buttons(toolbar())) {
+      const icon = button.querySelector('svg')!;
+      expect(cascaded(icon, 'display', { sheets: SHEETS })).toBe('block');
+      expect(cascaded(icon, 'margin', { sheets: SHEETS })).toBe('auto');
+    }
+  });
+
+  it('dims the icon of the disabled cancel button, as MapLibre dims its own, and no other', () => {
+    const [polygon, select, cancel] = buttons(toolbar());
+
+    expect(cancel.disabled).toBe(true);
+    expect(cascaded(cancel.querySelector('svg')!, 'opacity', { sheets: SHEETS })).toBe('0.25');
+    for (const button of [polygon, select]) expect(cascaded(button.querySelector('svg')!, 'opacity', { sheets: SHEETS })).toBeUndefined();
+  });
+
+  it('draws its icons in ButtonText with forced colors, a disabled one in GrayText, the active one in HighlightText', () => {
+    const forced = { sheets: SHEETS, media: ['(forced-colors:active)'] };
+    const [polygon, select, cancel] = buttons(toolbar());
+
+    expect(cascaded(select, 'color', forced)).toBe('ButtonText');
+    expect(cascaded(cancel, 'color', forced)).toBe('GrayText');
+    expect(cascaded(polygon, 'color', forced)).toBe('HighlightText');
+  });
+
+  it("tints the active mode's button as it does an active control_button, and rounds the buttons at its ends", () => {
+    const element = toolbar();
+    const [polygon, select, cancel] = buttons(element);
+    const background = (button: HTMLElement) => cascaded(button, 'background-color', { sheets: SHEETS });
+
+    expect(background(polygon)).toContain('var(--maplibrex-control-active-background');
+    expect(background(select)).toBe('transparent');
+    expect(cascaded(polygon, 'border-radius', { sheets: SHEETS })).toContain('0 0');
+    expect(cascaded(cancel, 'border-radius', { sheets: SHEETS })).toMatch(/^0 0 /);
   });
 });
