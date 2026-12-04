@@ -32,10 +32,11 @@ export interface ControlHookDefinition<C extends ManagedControlConfig, K extends
   behaviour(hook: HookContext): ControlBehaviour<C, K>;
   /**
    * Runs in `beforeUpdate()`, as LiveView is about to patch the component's
-   * element; for the components that bring their slot home for the patch
-   * (core/slot-control.ts).
+   * element, with the control on the map, if any; for the components that
+   * bring their element home for the patch, to keep the focus inside it
+   * (core/slot-control.ts, core/content-control.ts).
    */
-  beforeUpdate?(hook: HookContext): void;
+  beforeUpdate?(hook: HookContext, control: K | undefined): void;
   /**
    * Runs at the end of each `updated()`, with the control on the map, if
    * any; for the components whose content LiveView patches back into their
@@ -68,9 +69,10 @@ export function createControlHook<C extends ManagedControlConfig, K extends ICon
   return {
     ...(beforeUpdate && {
       beforeUpdate(this: ControlHookContext<C, K>) {
-        if (!this._maplibrex_control) return;
+        const managed = this._maplibrex_control;
+        if (!managed) return;
         try {
-          beforeUpdate(this);
+          beforeUpdate(this, managed.control);
         } catch (error) {
           console.error(`[MaplibreX] Error updating ${definition.name}:`, error);
         }

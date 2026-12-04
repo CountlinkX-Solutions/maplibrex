@@ -83,7 +83,7 @@ function defineElements({ body, placeholder }: SlotElements): void {
  * browser can (`moveBefore`: focus, selection, a playing video, an iframe's
  * page). `insertBefore` otherwise.
  */
-function move(parent: Node, node: Node, before: Node | null): void {
+export function move(parent: Node, node: Node, before: Node | null): void {
   const moveBefore = (parent as Node & { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore;
   if (typeof moveBefore === 'function' && parent.isConnected && node.isConnected) {
     try {
@@ -96,14 +96,16 @@ function move(parent: Node, node: Node, before: Node | null): void {
   parent.insertBefore(node, before);
 }
 
-interface Focus {
+/** A focused element, with its text selection where it has one. */
+export interface Focus {
   el: HTMLElement;
   start?: number | null;
   end?: number | null;
   direction?: 'forward' | 'backward' | 'none' | null;
 }
 
-function focusOf(el: HTMLElement): Focus {
+/** `el`, focused, with its text selection where it has one. */
+export function focusOf(el: HTMLElement): Focus {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     try {
       return { el, start: el.selectionStart, end: el.selectionEnd, direction: el.selectionDirection };
@@ -114,7 +116,8 @@ function focusOf(el: HTMLElement): Focus {
   return { el };
 }
 
-function restoreFocus({ el, start, end, direction }: Focus): void {
+/** Give `focus` back: the focus, and the selection it had. */
+export function restoreFocus({ el, start, end, direction }: Focus): void {
   if (document.activeElement !== el) el.focus({ preventScroll: true });
   if (start == null || end == null) return;
   try {
