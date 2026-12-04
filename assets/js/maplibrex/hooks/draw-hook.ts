@@ -82,6 +82,15 @@
  * push nothing. As for every component, only the events in `events` are
  * pushed (core/push.ts).
  *
+ * A shape under way (#176): the first point of a polygon, a line, a
+ * rectangle or a circle pushes `draw:started`, `{draw_id, mode}`; a point,
+ * finished by the click that places it, does not. The shape then ends with
+ * `draw:created`, or with `draw:cancelled`, `{draw_id, mode}`, when it stops
+ * existing unfinished: Escape, a change of mode, or Terra Draw stopped (a
+ * style change, a new `modes`, the select mode coming back after a drag,
+ * the map or the component going). `events={:all}` leaves those two out:
+ * a LiveView asks for them by name (`pushNamed`).
+ *
  * The cursor. Terra Draw sets a cursor over the map's canvas as its modes
  * change and the pointer moves over shapes. It goes through the canvas's
  * claims (core/canvas-cursor.ts), which the layers that show a cursor over
@@ -97,13 +106,13 @@ import { logger } from '../core/logger';
 import { followMap, type MapDetach } from '../core/map-manager';
 import { type ElementData, readData } from '../core/element-data';
 import { isEqual } from '../core/managed-item';
-import { push, type PushOutcome } from '../core/push';
+import { push, pushNamed, type PushOutcome } from '../core/push';
 import { afterStyleChange, beforeStyleChanges } from '../core/style-change';
 import { isStyleReady } from '../core/style-ready';
 import { createModes, type DrawModeName, isDrawMode, modesSetUp, STATIC_MODE } from '../draw/modes';
 import { type DrawStyles, modeStyles } from '../draw/styles';
 import { drawIds, normalizeFeature, sameShape } from '../draw/features';
-import { type Shape, shapeOf } from '../draw/shapes';
+import { isUnderWay, type Shape, shapeOf } from '../draw/shapes';
 import { loadTerraDraw, type TerraDrawModules } from '../utils/terra-draw-lazy-loader';
 
 /** The `data-config` `<.draw>` renders. */
@@ -153,7 +162,12 @@ interface Session {
   holdsMap: boolean;
   /** Give the map its dragging back, as Terra Draw's adapter does when a drag ends. */
   freeMap?: () => void;
+  /** The shapes the user is drawing, not finished yet, by id, with the mode of each: see `Drawing.began`. */
+  underWay: Map<FeatureId, string>;
 }
+
+/** The payload of `draw:started` and `draw:cancelled` (#176). */
+type ShapeUnderWayPayload = { draw_id: string; mode: string };
 
 class Drawing {
   /**
@@ -463,7 +477,14 @@ class Drawing {
   private start(map: MapLibreMap): void {
     const { terraDraw, adapter } = this.modules!;
     const config = this.config;
-    const session: Session = { map, started: false, inserted: new Set(), selectDrag: false, holdsMap: false };
+    const session: Session = {
+      map,
+      started: false,
+      inserted: new Set(),
+      selectDrag: false,
+      holdsMap: false,
+      underWay: new Map()
+    };
     this.session = session;
     let registered = false;
 
@@ -599,6 +620,9 @@ class Drawing {
    * back: Terra Draw's adapter takes the map's dragging as it finds it when
    * created for the map's own setting, so a Terra Draw started during the
    * drag would never let the user drag the map again.
+   *
+   * A shape the user is drawing is lost, and `draw:cancelled` says so:
+   * Terra Draw, stopped, takes it out of its store without a word (#176).
    */
   private stop(lost: boolean): void {
     const session = this.session;
@@ -615,6 +639,7 @@ class Drawing {
       else console.error(`[MaplibreX] Error stopping <.draw id="${this.config.id}">:`, error);
     }
     if (session.holdsMap) session.freeMap?.();
+    for (const id of [...session.underWay.keys()]) this.abandoned(session, id);
     this.reconcile(givenUp);
   }
 
@@ -628,6 +653,8 @@ class Drawing {
     }
     this.editing.delete(id);
     const created = action === 'draw';
+    // A shape under way, finished: draw:created says so.
+    if (created) session.underWay.delete(id);
     if (!created && !EDITS.has(action)) return;
 
     // The shape pushed has the vertex added as the drag of a midpoint started.
@@ -673,13 +700,17 @@ class Drawing {
 
   /**
    * Terra Draw's `change`, by the user (not through the API): the shapes
-   * `ids` were deleted, for `type` `"delete"`, or are being edited, for a
-   * change of their geometry before the edit's `finish`.
+   * `ids` were added, for `type` `"create"`, deleted, for `"delete"`, or are
+   * being edited, for a change of their geometry before the edit's `finish`.
    */
   private changed(session: Session, ids: FeatureId[], type: string, context?: object): void {
     const { origin, target } = (context ?? {}) as { origin?: unknown; target?: unknown };
     if (session !== this.session || origin === 'api') return;
 
+    if (type === 'create') {
+      this.began(session, ids);
+      return;
+    }
     if (type === 'update' && target === 'geometry') {
       for (const id of ids) if (this.shapes.has(id)) this.editing.add(id);
       return;
@@ -687,12 +718,44 @@ class Drawing {
     if (type !== 'delete') return;
 
     for (const id of ids) {
+      if (this.abandoned(session, id)) continue;
       const shape = this.shapes.get(id);
       // A guide point, or a shape that was never finished.
       if (!shape) continue;
       this.shapes.delete(id);
       this.edited(id, push(this.hook, 'draw:deleted', { draw_id: this.config.id, feature: shape }));
     }
+  }
+
+  /**
+   * The user's hand added the features `ids` to Terra Draw's store: one
+   * marked as being drawn (`isUnderWay`) is a shape at its first point, which
+   * pushes `draw:started` with its mode (#176). It ends with the `finish` of
+   * a shape drawn, which pushes `draw:created` (`finished`), or it stops
+   * existing unfinished (`abandoned`).
+   */
+  private began(session: Session, ids: FeatureId[]): void {
+    for (const id of ids) {
+      const feature = session.draw?.getSnapshotFeature(id);
+      if (!feature || !isUnderWay(feature)) continue;
+      const mode = String(feature.properties.mode);
+      session.underWay.set(id, mode);
+      pushNamed(this.hook, 'draw:started', { draw_id: this.config.id, mode } satisfies ShapeUnderWayPayload);
+    }
+  }
+
+  /**
+   * The shape `id`, if it is one the user is drawing, stops existing
+   * unfinished: Terra Draw took it out of its store (Escape, a change of
+   * mode), or stopped with it (`stop`). Pushes `draw:cancelled` with its
+   * mode, and says whether it did (#176).
+   */
+  private abandoned(session: Session, id: FeatureId): boolean {
+    const mode = session.underWay.get(id);
+    if (mode === undefined) return false;
+    session.underWay.delete(id);
+    pushNamed(this.hook, 'draw:cancelled', { draw_id: this.config.id, mode } satisfies ShapeUnderWayPayload);
+    return true;
   }
 }
 

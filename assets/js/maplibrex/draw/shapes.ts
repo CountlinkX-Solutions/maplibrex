@@ -43,6 +43,16 @@ const DRAWING_PROPERTIES = [
 /** A GeoJSON feature as `<.draw>` pushes it. */
 export type Shape = Feature & { properties: Record<string, any> };
 
+/**
+ * Whether `feature`, as Terra Draw keeps it, is a shape the user is drawing
+ * (#176): Terra Draw marks one `currentlyDrawing` from its first point until
+ * it is finished. A shape drawn in one click (a point) and the guide points
+ * (closing, snapping, selection points) have no such mark.
+ */
+export function isUnderWay(feature: { properties?: Record<string, unknown> | null }): boolean {
+  return feature.properties?.currentlyDrawing === true;
+}
+
 /** The shape of `feature`, a feature Terra Draw keeps: see the module comment. */
 export function shapeOf(feature: Feature): Shape {
   const shape = structuredClone(feature) as Shape;
