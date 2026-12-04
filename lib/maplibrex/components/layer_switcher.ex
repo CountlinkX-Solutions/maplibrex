@@ -19,7 +19,13 @@ defmodule MaplibreX.Components.LayerSwitcher do
   overlays, any number at a time. It looks like MapLibre's own controls
   with `maplibrex.css`, which applications import already. The panel opens
   away from the edge of the map: below the button in a top corner, above
-  it in a bottom one.
+  it in a bottom one. It takes no more height than the room left in the
+  map there, under or over the other controls of its corner, and a longer
+  panel scrolls inside, an entry reached with the keyboard scrolled into
+  view; the room is measured again when the map resizes and when a control
+  of the same corner changes size. At phone width, see "A long legend" in
+  `MaplibreX.Components.Legend` for MapLibre's attribution over a bottom
+  corner.
 
   The browser owns the choice: the user picks a base and turns overlays on
   and off with no round trip. The LiveView hears of it through the events

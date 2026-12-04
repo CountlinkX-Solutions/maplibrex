@@ -414,6 +414,11 @@ describe('maplibrex.css: the legend of <.legend> (#177)', () => {
     expect(css('legend-title', 'margin')).toBe('0 0 4px');
   });
 
+  it('scrolls its list inside the height the hook gives it, not sideways', () => {
+    expect(css('legend-items', 'overflow-y')).toBe('auto');
+    expect(css('legend-items', 'overflow-x')).toBe('hidden');
+  });
+
   it('lists its entries without bullets or indentation, each a swatch and a label in a row', () => {
     expect(css('legend-items', 'list-style')).toBe('none');
     expect(css('legend-items', 'margin')).toBe('0');
@@ -498,12 +503,13 @@ describe('maplibrex.css: the legend of <.legend> (#177)', () => {
     expect(css('entry-label', 'opacity')).toBe('0.75');
   });
 
-  it('shows a focus ring on an item that hides and shows layers, from the keyboard', () => {
+  it('shows a focus ring on an item that hides and shows layers, from the keyboard, inside it, where the scrolling list does not cut it', () => {
     expect(css('entry', 'outline')).toBeUndefined();
 
     document.getElementById('entry')!.focus();
 
     expect(css('entry', 'outline')).toBe('2px solid #0096ff');
+    expect(css('entry', 'outline-offset')).toBe('-2px');
   });
 
   it('has a border with forced colours, which drop its ring', () => {
@@ -580,10 +586,11 @@ describe('maplibrex.css: the layer switcher of <.layer_switcher> (#206)', () => 
     expect(css('sw-button', 'border-radius')).toBe('var(--maplibrex-control-radius, 8px)');
   });
 
-  it('scrolls a long panel, and writes it in the map font, in a colour that can be changed', () => {
+  it('scrolls a long panel, in the height the hook gives it, and writes it in the map font, in a colour that can be changed', () => {
     switcher();
 
-    expect(css('sw-panel', 'max-height')).toBe('320px');
+    // The room left in the map bounds it (core/control-room.ts): no fixed height of its own.
+    expect(css('sw-panel', 'max-height')).toBeUndefined();
     expect(css('sw-panel', 'overflow-y')).toBe('auto');
     expect(css('sw-panel', 'color')).toBe('var(--maplibrex-layer-switcher-color, #333)');
     expect(css('sw-panel', 'display')).toBeUndefined();

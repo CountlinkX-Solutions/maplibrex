@@ -96,6 +96,24 @@ defmodule MaplibreX.Components.Legend do
   through LiveView patches and on a map rendered again, for as long as the
   component is on the page; it starts open.
 
+  ## A long legend
+
+  The legend takes no more height than the room left in the map: below it
+  in a top corner, above it in a bottom one, under or over the other
+  controls of its corner. A longer list of entries scrolls inside it, its
+  title above it, and an entry reached with the keyboard is scrolled into
+  view. The room is measured again when the map resizes and when a control
+  of the same corner changes size.
+
+  At phone width, MapLibre's attribution control, in the bottom-right
+  corner unless moved, opens on load across the bottom of a map 640px wide
+  or less (also when compact: it closes at the first drag), and can cover
+  the bottom of a control in the bottom-left corner. Put the legend in a
+  top corner, or move the attribution to a corner the legend does not
+  use: `<.map attribution_control={false}>` with an
+  `<.attribution_control position="top-right" />` (see
+  `MaplibreX.Components.AttributionControl`).
+
   ## Hiding and showing layers
 
   An item with `layers`, the ids of layers on the map, hides and shows
