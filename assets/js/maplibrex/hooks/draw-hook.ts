@@ -149,6 +149,10 @@ interface Session {
    * `Drawing.setMode`.
    */
   selectDrag: boolean;
+  /** Terra Draw holds the map still, for a drag: see `Drawing.stop`. */
+  holdsMap: boolean;
+  /** Give the map its dragging back, as Terra Draw's adapter does when a drag ends. */
+  freeMap?: () => void;
 }
 
 class Drawing {
@@ -459,7 +463,7 @@ class Drawing {
   private start(map: MapLibreMap): void {
     const { terraDraw, adapter } = this.modules!;
     const config = this.config;
-    const session: Session = { map, started: false, inserted: new Set(), selectDrag: false };
+    const session: Session = { map, started: false, inserted: new Set(), selectDrag: false, holdsMap: false };
     this.session = session;
     let registered = false;
 
@@ -471,8 +475,10 @@ class Drawing {
       };
       // Terra Draw gives the map's dragging back as a click or a drag ends.
       const setDraggability = mapAdapter.setDraggability.bind(mapAdapter);
+      session.freeMap = () => setDraggability(true);
       mapAdapter.setDraggability = (enabled) => {
         setDraggability(enabled);
+        session.holdsMap = !enabled;
         // The select mode holds the map still for each of its drags, and gives it back as the drag ends.
         if (session.draw?.getMode() === SELECT_MODE) session.selectDrag = !enabled;
         if (enabled) this.pushInserted(session);
@@ -588,6 +594,11 @@ class Drawing {
    * A shape of `features`, kept from them while it was edited, follows them
    * again, as they are now: a change the LiveView made during the drag is
    * the one shown (#164).
+   *
+   * The map, which Terra Draw holds still during a drag, gets its dragging
+   * back: Terra Draw's adapter takes the map's dragging as it finds it when
+   * created for the map's own setting, so a Terra Draw started during the
+   * drag would never let the user drag the map again.
    */
   private stop(lost: boolean): void {
     const session = this.session;
@@ -603,6 +614,7 @@ class Drawing {
       if (lost) logger.debug(`[MaplibreX] Drawing "${this.config.id}" stopped without its sources:`, error);
       else console.error(`[MaplibreX] Error stopping <.draw id="${this.config.id}">:`, error);
     }
+    if (session.holdsMap) session.freeMap?.();
     this.reconcile(givenUp);
   }
 

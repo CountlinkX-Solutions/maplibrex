@@ -404,6 +404,44 @@ describe('<.draw> with Terra Draw (#121)', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  // Terra Draw's adapter takes the map's dragging as it finds it, when created, for the map's own setting.
+  describe('Terra Draw started again during a drag in the select mode, which holds the map still', () => {
+    const square = {
+      type: 'Feature',
+      id: 7,
+      geometry: { type: 'Polygon', coordinates: [[[0.1, -0.1], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.1]]] },
+      properties: {}
+    };
+    const config = (extra: Record<string, unknown> = {}) => ({ id: 'geo', mapId: 'map', mode: 'select', modes: ALL_MODES, events: 'all', ...extra });
+
+    it.each([
+      ['a style change', (_mounted: MountedHook, map: FakeMap) => {
+        changeStyle(map as never, 'https://tiles.example.com/dark.json');
+        map.respondToStyleRequest({ version: 8, sources: {}, layers: [{ id: 'water', type: 'background' }] });
+      }],
+      ['a change of modes', (mounted: MountedHook) => mounted.update(config({ modes: ['polygon', 'select'] }))],
+      ['the select mode back before the release (#163)', (mounted: MountedHook) => {
+        mounted.update(config({ mode: 'polygon' }));
+        mounted.update(config());
+      }]
+    ])('after %s, gives the map its dragging back once the drag is over', async (_what, restart) => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw(config(), [square]);
+      click(map, 200, 200);
+      pointer(map, 'pointerdown', 100, 100);
+      for (const dy of [10, 20, 30]) pointer(map, 'pointermove', 100, 100 - dy);
+      expect(map.dragPan.isEnabled()).toBe(false);
+
+      restart(mounted, map);
+      pointer(map, 'pointerup', 100, 70);
+      await settle();
+
+      expect(map.dragPan.isEnabled()).toBe(true);
+      expect(map.dragRotate.isEnabled()).toBe(true);
+      expect(error).not.toHaveBeenCalled();
+    });
+  });
+
   describe('features, the shapes the LiveView gives', () => {
     const point = { type: 'Feature', id: 42, geometry: { type: 'Point', coordinates: [0.1, -0.2] }, properties: {} };
     const depot = {

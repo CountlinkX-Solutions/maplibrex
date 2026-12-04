@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shape during the drag was left out: the shape came back as it was before
   the drag, and stayed so until `features` changed again. The drag is
   still given up, and pushes nothing.
+- In `<.draw>`, the map can be dragged again after a drag in the select
+  mode during which the drawing was set up again: by a map style change, a
+  new `modes`, or the select mode coming back before the pointer was
+  released. Terra Draw holds the map still during a drag, and the Terra
+  Draw started meanwhile took that for the map's own setting: the map could
+  no longer be panned with the pointer until the drawing was set up again.
 
 ## [0.7.0] - 2026-12-03
 
