@@ -616,5 +616,186 @@ describe('<.draw> with Terra Draw (#121)', () => {
     ]);
     expect(error).not.toHaveBeenCalled();
   });
+
+  /*
+   * A shape under way (#176): Terra Draw adds it to its store, marked
+   * `currentlyDrawing`, at its first point, and it ends with the `finish` of
+   * a shape drawn, or taken out of the store unfinished. Each draw:started is
+   * followed by exactly one draw:created or draw:cancelled.
+   */
+  describe('a shape under way: draw:started, then draw:created or draw:cancelled (#176)', () => {
+    const EVENTS = ['draw:started', 'draw:cancelled', 'draw:created', 'draw:updated', 'draw:deleted'];
+    const config = (extra: Record<string, unknown> = {}) => ({ id: 'geo', mapId: 'map', mode: null, modes: ALL_MODES, events: EVENTS, ...extra });
+
+    /** The events pushed, with the payloads of draw:started and draw:cancelled, the others by name. */
+    const told = (mounted: MountedHook) =>
+      pushes(mounted).map(([event, payload]) => (event === 'draw:started' || event === 'draw:cancelled' ? [event, payload] : [event]));
+
+    type Gesture = (map: FakeMap) => void;
+
+    // Each drawing mode with a shape under way: its first point, and what finishes the shape from there.
+    const MODES: [string, Gesture, Gesture][] = [
+      ['polygon', (map) => click(map, 0, 0), (map) => [[100, 0], [100, 100], [0, 0]].forEach(([x, y]) => click(map, x, y))],
+      ['line', (map) => click(map, 0, 0), (map) => {
+        click(map, 100, 0);
+        key(map, 'Enter');
+      }],
+      ['rectangle', (map) => click(map, 0, 0), (map) => {
+        pointer(map, 'pointermove', 100, 100);
+        click(map, 100, 100);
+      }],
+      ['circle', (map) => click(map, 0, 0), (map) => {
+        pointer(map, 'pointermove', 50, 0);
+        pointer(map, 'pointermove', 100, 0);
+        click(map, 100, 0);
+      }]
+    ];
+
+    // Each way a shape under way ends, other than finishing it.
+    const ENDINGS: [string, (mounted: MountedHook, map: FakeMap, mode: string) => void][] = [
+      ['Escape', (_mounted, map) => key(map, 'Escape')],
+      ['a change of mode', (mounted) => mounted.update(config({ mode: 'select' }))],
+      ['a style change', (_mounted, map) => {
+        changeStyle(map as never, 'https://tiles.example.com/dark.json');
+        map.respondToStyleRequest({ version: 8, sources: {}, layers: [{ id: 'water', type: 'background' }] });
+      }],
+      ['a change of modes', (mounted, _map, mode) => mounted.update(config({ mode, modes: [mode, 'select'] }))],
+      ['its map removed', (_mounted, map) => map.remove()],
+      ['the component removed', (mounted) => mounted.destroy()]
+    ];
+
+    describe.each(MODES)('in the %s mode', (mode, begin, finish) => {
+      it('the first point pushes draw:started with the mode, and finishing the shape draw:created', async () => {
+        const map = mapForDrawing();
+        const mounted = await mountDraw(config({ mode }));
+
+        begin(map);
+        expect(told(mounted)).toEqual([['draw:started', { draw_id: 'geo', mode }]]);
+        finish(map);
+        await settle();
+
+        expect(told(mounted)).toEqual([['draw:started', { draw_id: 'geo', mode }], ['draw:created']]);
+        expect(pushes(mounted)[1][1].feature.properties.mode).toBe(mode);
+        expect(error).not.toHaveBeenCalled();
+      });
+
+      it.each(ENDINGS)('a shape given up by %s pushes draw:cancelled with the mode, once', async (_how, end) => {
+        const map = mapForDrawing();
+        const mounted = await mountDraw(config({ mode }));
+        begin(map);
+
+        end(mounted, map, mode);
+        await settle();
+
+        expect(told(mounted)).toEqual([
+          ['draw:started', { draw_id: 'geo', mode }],
+          ['draw:cancelled', { draw_id: 'geo', mode }]
+        ]);
+        expect(error).not.toHaveBeenCalled();
+      });
+    });
+
+    it('each shape started ends once: one given up, then one finished', async () => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw(config({ mode: 'polygon' }));
+
+      click(map, 0, 0);
+      key(map, 'Escape');
+      click(map, 0, 0);
+      [[100, 0], [100, 100], [0, 0]].forEach(([x, y]) => click(map, x, y));
+      mounted.update(config({ mode: 'select' }));
+      await settle();
+
+      expect(told(mounted)).toEqual([
+        ['draw:started', { draw_id: 'geo', mode: 'polygon' }],
+        ['draw:cancelled', { draw_id: 'geo', mode: 'polygon' }],
+        ['draw:started', { draw_id: 'geo', mode: 'polygon' }],
+        ['draw:created']
+      ]);
+    });
+
+    it('a point, drawn with one click, pushes draw:created alone', async () => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw(config({ mode: 'point' }));
+
+      click(map, 100, 200);
+      mounted.update(config({ mode: 'select' }));
+      await settle();
+
+      expect(told(mounted)).toEqual([['draw:created']]);
+    });
+
+    it('editing shapes in the select mode pushes neither: a drag, a vertex added, a deletion, a drag the mode changes during', async () => {
+      const map = mapForDrawing();
+      // A square from (100, 100) to (300, 300) on the canvas.
+      const square = {
+        type: 'Feature',
+        id: 7,
+        geometry: { type: 'Polygon', coordinates: [[[0.1, -0.1], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.1]]] },
+        properties: {}
+      };
+      const mounted = await mountDraw(config({ mode: 'select' }), [square]);
+
+      click(map, 200, 200);
+      pointer(map, 'pointerdown', 100, 100);
+      for (const dy of [10, 20, 30]) pointer(map, 'pointermove', 100, 100 - dy);
+      pointer(map, 'pointerup', 100, 70);
+      click(map, 200, 100);
+      pointer(map, 'pointerdown', 300, 200);
+      for (const dx of [10, 20, 30]) pointer(map, 'pointermove', 300 + dx, 200);
+      mounted.update(config({ mode: 'polygon' }));
+      pointer(map, 'pointerup', 330, 200);
+      mounted.update(config({ mode: 'select' }));
+      click(map, 200, 200);
+      key(map, 'Delete');
+      await settle();
+
+      expect(told(mounted).map(([event]) => event)).toEqual(['draw:updated', 'draw:updated', 'draw:updated', 'draw:deleted']);
+    });
+
+    it('a shape under way when the select mode comes back after a drag the mode changed during: draw:cancelled once (#163)', async () => {
+      const map = mapForDrawing();
+      const square = {
+        type: 'Feature',
+        id: 7,
+        geometry: { type: 'Polygon', coordinates: [[[0.1, -0.1], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.1]]] },
+        properties: {}
+      };
+      const mounted = await mountDraw(config({ mode: 'select', events: ['draw:started', 'draw:cancelled'] }), [square]);
+      click(map, 200, 200);
+      pointer(map, 'pointerdown', 100, 100);
+      for (const dy of [10, 20, 30]) pointer(map, 'pointermove', 100, 100 - dy);
+      mounted.update(config({ mode: 'polygon', events: ['draw:started', 'draw:cancelled'] }));
+      pointer(map, 'pointerup', 100, 70);
+
+      click(map, 400, 400);
+      mounted.update(config({ mode: 'select', events: ['draw:started', 'draw:cancelled'] }));
+      await settle();
+
+      expect(told(mounted)).toEqual([
+        ['draw:started', { draw_id: 'geo', mode: 'polygon' }],
+        ['draw:cancelled', { draw_id: 'geo', mode: 'polygon' }]
+      ]);
+    });
+
+    it.each([
+      ['events={:all}, as written for 0.7.0', 'all'],
+      ['a list that names neither', ['draw:created', 'draw:updated', 'draw:deleted']],
+      ['no events', []]
+    ])('with %s, pushes neither, and nothing else changes', async (_what, events) => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw(config({ mode: 'polygon', events }));
+
+      click(map, 0, 0);
+      key(map, 'Escape');
+      click(map, 0, 0);
+      [[100, 0], [100, 100], [0, 0]].forEach(([x, y]) => click(map, x, y));
+      click(map, 0, 0);
+      mounted.update(config({ mode: 'select', events }));
+      await settle();
+
+      expect(told(mounted).map(([event]) => event)).toEqual(events.length === 0 ? [] : ['draw:created']);
+    });
+  });
 });
 

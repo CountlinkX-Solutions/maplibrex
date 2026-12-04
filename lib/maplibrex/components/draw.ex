@@ -430,7 +430,7 @@ defmodule MaplibreX.Components.Draw do
   alias MaplibreX.Components.{DrawFeatures, DrawStyles, Events}
 
   # The events this component can push; `events` takes these names (#45).
-  @events ~w(draw:created draw:updated draw:deleted)
+  @events ~w(draw:created draw:updated draw:deleted draw:started draw:cancelled)
 
   # The modes, in the order the component sets them up by default
   # (assets/js/maplibrex/draw/modes.ts).
@@ -478,15 +478,19 @@ defmodule MaplibreX.Components.Draw do
     as it is, and raises an `ArgumentError` for a value that is not a
     non-empty string (colours), a number from 0 to 1 (`fill_opacity`) or a
     number of 0 or more (widths and radii). See Styles in the module docs
-  * `events` - #{Events.doc(@events)}
+  * `events` - #{Events.doc(@events)}. `:all` leaves out `draw:started`
+    and `draw:cancelled`, which a LiveView asks for by name
 
   ## Events
 
   * `draw:created` - The user finished drawing a shape
   * `draw:updated` - The user edited a shape, once the edit ends
   * `draw:deleted` - The user deleted a shape
+  * `draw:started` - The user placed the first point of a new shape
+  * `draw:cancelled` - A shape under way was given up, and is no shape
 
-  Each with `%{"draw_id" => id, "feature" => feature}`; see the module docs.
+  The first three with `%{"draw_id" => id, "feature" => feature}`, the last
+  two with `%{"draw_id" => id, "mode" => mode}`; see the module docs.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true

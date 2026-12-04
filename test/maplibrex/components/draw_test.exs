@@ -78,6 +78,11 @@ defmodule MaplibreX.Components.DrawTest do
       assert %{"events" => ["draw:created", "draw:deleted"]} = config(html)
     end
 
+    test "takes draw:started and draw:cancelled, which events={:all} leaves out (#176)" do
+      html = render_draw(base(%{events: ["draw:started", "draw:cancelled", "draw:created"]}))
+      assert %{"events" => ["draw:started", "draw:cancelled", "draw:created"]} = config(html)
+    end
+
     test "raises for a mode it does not have, naming those it has" do
       error = assert_raise ArgumentError, fn -> render_draw(base(%{mode: :freehand})) end
 
