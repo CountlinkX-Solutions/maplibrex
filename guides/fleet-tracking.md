@@ -797,8 +797,10 @@ And its limits:
 * The route's source is the hook's, not a component's. The hook puts it
   back after each change of the map's style, and on a map rendered again
   under its id (`followMap`, see the [JavaScript API](javascript-api.md)
-  guide); the line layer waits for it. When the hook's element goes, the
-  source stays on the map: render the hook for as long as the map.
+  guide); the line layer waits for it, and says so once in the browser's
+  console while it waits (`Source "route" not found … Layer will be added
+  when source is available`). When the hook's element goes, the source
+  stays on the map: render the hook for as long as the map.
 
 ## Icons, state and alerts
 
@@ -943,6 +945,12 @@ When the fleet layer's source changes:
   them. A change of the map's style also puts a new source on the map:
   each component puts its source or its layer back, each layer sets its
   state again, and the moves in progress end.
+
+The symbol layers of this guide give no `"text-font"`, so MapLibre asks
+the style's glyphs for its default fonts (Open Sans Regular and Arial
+Unicode MS Regular). A style whose glyphs do not serve those logs a failed
+glyph request and draws the text in a font of the browser's: give
+`"text-font"` a font your style serves, as its own label layers do.
 
 ## Vehicle labels over zone names
 
