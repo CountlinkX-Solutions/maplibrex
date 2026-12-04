@@ -427,7 +427,10 @@ map rendered again under its id. `legend` says what the colours and symbols
 of the map mean, in a control in a corner: entries your LiveView lists, a
 colour as a square, a circle or a line, an icon of your own, or a gradient
 for a continuous scale, which LiveView patches as your assigns change; with
-`collapsible`, its title collapses and opens it in the browser.
+`collapsible`, its title collapses and opens it in the browser. An item given
+`layers` hides and shows those layers when it is pressed, in the browser: the
+choice is kept for the map, through re-renders, style changes and a map
+rendered again, until your LiveView gives the layer another `visibility`.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on
@@ -436,7 +439,7 @@ the map.
 ## Events
 
 The events a component is asked for (see below) arrive in your LiveView as
-ordinary `handle_event/3` calls. The map, markers, layers and drawings push these:
+ordinary `handle_event/3` calls. The map, markers, layers, drawings and legends push these:
 
 | Event | Payload |
 | --- | --- |
@@ -453,6 +456,7 @@ ordinary `handle_event/3` calls. The map, markers, layers and drawings push thes
 | `draw:created` / `draw:updated` / `draw:deleted` | `%{"draw_id" => id, "feature" => feature}`: the shape drawn, edited or deleted, under the id `features` gave it (a UUID for a shape the user drew), a circle with its `"center"` and `"radius"` in metres |
 | `draw:started` / `draw:cancelled` | `%{"draw_id" => id, "mode" => mode}`: the user placed the first point of a polygon, line, rectangle or circle, or gave up that shape before finishing it (Escape, a new `mode`, the drawing set up again or removed); each `draw:started` is followed by one `draw:created` or one `draw:cancelled` |
 | `draw:mode_changed` | `%{"draw_id" => id, "mode" => mode}`: a button of the `toolbar` of a `draw` set the mode (without `mode`), or asks your LiveView for it (with `mode`); `"mode"` is `nil` for none |
+| `legend:layer_toggled` | `%{"legend_id" => id, "layers" => layers, "visible" => visible}`: the user pressed an item of a `legend` that hides and shows `layers`, which are shown now, or not |
 
 `map:moved` is debounced by 150 ms so continuous panning does not flood the
 socket.

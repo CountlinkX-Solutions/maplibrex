@@ -20,34 +20,113 @@
  * state for as long as it lives and puts it back after every patch, which
  * renders the legend open again; a legend that is no longer collapsible is
  * shown whole, and starts open when it is collapsible again.
+ *
+ * Items that hide and show layers (`layers`). The server renders such an
+ * item as a `<button data-legend-layers data-legend-visible>` with
+ * `aria-pressed`, from its `layers` and `visible`. The legend is a holder
+ * of the record of the visibility the user chose for the layers of its map
+ * (core/layer-visibility.ts): it holds the layers of its items, and puts
+ * back after every patch, and whenever the record changes (another legend,
+ * a layer switcher, the LiveView's own `visibility` for a layer), whether
+ * each item's layers are shown: `aria-pressed="true"` while one of them
+ * is. A press hides them all, or shows them all, and pushes
+ * `legend:layer_toggled` when `events` names it. An item's `visible` is the
+ * state it starts in: an item the legend has not seen before gives its
+ * layers that visibility, those the user has not chosen one for already;
+ * an item rendered with another `visible` than before (a new statement
+ * from the LiveView) gives it to all of its layers. Items are known by
+ * their layers.
  */
 
 import type { HookContext } from '../types';
 import { renderedChild } from '../core/content-control';
+import { type VisibilityHolder, holdVisibility } from '../core/layer-visibility';
 import type { ManagedControlConfig } from '../core/managed-control';
+import { push } from '../core/push';
 import { SlotContent, type SlotElements } from '../core/slot-content';
 import { SlotControl } from '../core/slot-control';
-import { createControlHook } from './map-control-hook';
+import { createControlHook, readConfig } from './map-control-hook';
 
 /** The elements the legend is shown in on the map, and held at home with. */
 const SLOT_ELEMENTS: SlotElements = { body: 'maplibrex-legend-body', placeholder: 'maplibrex-legend-placeholder' };
 
 const TOGGLE = '[data-legend-toggle]';
+const ENTRY = '[data-legend-layers]';
 const COLLAPSED = 'maplibrex-legend-collapsed';
+const TOGGLED = 'legend:layer_toggled';
 
-/** The legend of one component: its content, where it is shown, and whether it is collapsed. */
+/** An item that hides and shows layers, as rendered. */
+interface Entry {
+  button: HTMLElement;
+  layers: string[];
+  /** Its layers, as one key: how the legend knows the item from one patch to the next. */
+  key: string;
+  /** Its `visible`, as rendered. */
+  visible: string;
+}
+
+/** The items of `slot` that hide and show layers, with their layers; an item whose layers cannot be read is left out. */
+function entriesOf(slot: HTMLElement): Entry[] {
+  return [...slot.querySelectorAll<HTMLElement>(ENTRY)].flatMap((button) => {
+    try {
+      const layers: unknown = JSON.parse(button.dataset.legendLayers ?? '');
+      if (!Array.isArray(layers) || !layers.every((id) => typeof id === 'string')) return [];
+      return [{ button, layers, key: JSON.stringify(layers), visible: button.dataset.legendVisible ?? 'true' }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * The legend of one component: its content, where it is shown, whether it
+ * is collapsed, and its items that hide and show layers.
+ */
 class Legend {
   readonly content: SlotContent;
   private collapsed = false;
+  private readonly visibility: VisibilityHolder;
+  /** The `visible` each item was last rendered with, by its key. */
+  private seen = new Map<string, string>();
 
-  constructor(home: HTMLElement, slot: HTMLElement) {
+  constructor(
+    private readonly hook: HookContext,
+    home: HTMLElement,
+    slot: HTMLElement,
+    config: ManagedControlConfig
+  ) {
     this.content = new SlotContent(home, slot, SLOT_ELEMENTS);
+    this.visibility = holdVisibility(config.mapId, () => this.render());
     // The body holds the legend for as long as the hook lives, whatever
     // LiveView patches inside it.
     this.content.body.addEventListener('click', (event) => this.onClick(event));
   }
 
-  /** Put back what the browser holds, after LiveView rendered the legend afresh. */
+  /**
+   * LiveView rendered the legend afresh: hold the layers of its items now,
+   * give a new item, or one with a new `visible`, its state, and put back
+   * what the browser holds.
+   */
+  sync(): void {
+    const entries = entriesOf(this.content.slot);
+    this.visibility.hold(entries.flatMap((entry) => entry.layers));
+    const seen = new Map<string, string>();
+    for (const entry of entries) {
+      const before = this.seen.get(entry.key);
+      const visible = entry.visible !== 'false';
+      if (before === undefined) {
+        const unchosen = entry.layers.filter((id) => !this.visibility.chosen(id));
+        if (unchosen.length > 0) this.visibility.choose(unchosen, visible);
+      } else if (before !== entry.visible) {
+        this.visibility.choose(entry.layers, visible);
+      }
+      seen.set(entry.key, entry.visible);
+    }
+    this.seen = seen;
+    this.render();
+  }
+
+  /** Put back what the browser holds: whether the legend is collapsed, and whether each item's layers are shown. */
   render(): void {
     const slot = this.content.slot;
     const toggle = slot.querySelector<HTMLElement>(TOGGLE);
@@ -56,14 +135,32 @@ class Legend {
     const list = slot.querySelector<HTMLElement>('.maplibrex-legend-items');
     if (list) list.hidden = this.collapsed;
     slot.classList.toggle(COLLAPSED, this.collapsed);
+
+    for (const entry of entriesOf(slot)) {
+      const shown = entry.layers.some((id) => this.visibility.visible(id));
+      entry.button.setAttribute('aria-pressed', String(shown));
+    }
+  }
+
+  dispose(): void {
+    this.visibility.release();
+    this.content.dispose();
   }
 
   private onClick(event: Event): void {
     const target = event.target instanceof Element ? event.target : null;
     const toggle = target?.closest(TOGGLE);
-    if (!toggle || !this.content.slot.contains(toggle)) return;
-    this.collapsed = !this.collapsed;
-    this.render();
+    if (toggle && this.content.slot.contains(toggle)) {
+      this.collapsed = !this.collapsed;
+      this.render();
+      return;
+    }
+    const button = target?.closest<HTMLElement>(ENTRY);
+    const entry = button && entriesOf(this.content.slot).find((candidate) => candidate.button === button);
+    if (!entry) return;
+    const visible = button.getAttribute('aria-pressed') !== 'true';
+    this.visibility.choose(entry.layers, visible);
+    push(this.hook, TOGGLED, { legend_id: this.hook.el.id, layers: entry.layers, visible });
   }
 }
 
@@ -76,10 +173,11 @@ export const LegendHook = createControlHook<ManagedControlConfig, SlotControl>({
   defaultPosition: 'bottom-left',
   behaviour: (hook: LegendHookContext) => {
     const slot = renderedChild(hook.el, `${hook.el.id}-content`);
-    if (!slot) throw new Error(`Content element not found for legend "${hook.el.id}"`);
-    const legend = new Legend(hook.el, slot);
+    const config = readConfig<ManagedControlConfig>(hook.el);
+    if (!slot || !config) throw new Error(`Content element not found for legend "${hook.el.id}"`);
+    const legend = new Legend(hook, hook.el, slot, config);
     hook._maplibrex_legend = legend;
-    legend.render();
+    legend.sync();
     return { create: () => new SlotControl(legend.content) };
   },
   // LiveView patches the legend where it rendered it.
@@ -89,11 +187,11 @@ export const LegendHook = createControlHook<ManagedControlConfig, SlotControl>({
   afterUpdate(hook: LegendHookContext) {
     const legend = hook._maplibrex_legend;
     legend?.content.release();
-    legend?.render();
+    legend?.sync();
   },
   setUp(hook: LegendHookContext) {
     return () => {
-      hook._maplibrex_legend?.content.dispose();
+      hook._maplibrex_legend?.dispose();
       hook._maplibrex_legend = undefined;
     };
   }

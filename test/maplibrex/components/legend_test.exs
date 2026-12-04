@@ -47,7 +47,12 @@ defmodule MaplibreX.Components.LegendTest do
       assert html =~
                ~r/^<div id="legend" phx-hook="LegendHook" data-config="[^"]*" style="display: none;">/
 
-      assert config(html) == %{"id" => "legend", "mapId" => "map", "position" => "bottom-left"}
+      assert config(html) == %{
+               "id" => "legend",
+               "mapId" => "map",
+               "position" => "bottom-left",
+               "events" => []
+             }
 
       assert html =~
                ~r/style="display: none;">\s*<div id="legend-content" class="maplibrex-legend">/
@@ -199,6 +204,51 @@ defmodule MaplibreX.Components.LegendTest do
     end
   end
 
+  describe "legend/1, entries that hide and show layers (#177)" do
+    test "renders an item with layers as a toggle button, pressed, with its layers and state" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.legend id="legend" map_id="map">
+          <:item color="#ef4444" label="Zones" layers={["zones", "zone-outline"]} />
+          <:item color="#22c55e" label="Routes" layers={["routes"]} visible={false} />
+          <:item color="#000" label="Static" />
+        </.legend>
+        """)
+
+      assert [zones, routes] =
+               Regex.scan(~r/<button type="button" class="maplibrex-legend-entry"[^>]*>/, html)
+               |> List.flatten()
+
+      assert zones =~ ~s(aria-pressed="true")
+      assert zones =~ ~s(data-legend-layers="[&quot;zones&quot;,&quot;zone-outline&quot;]")
+      assert zones =~ ~s(data-legend-visible="true")
+      assert routes =~ ~s(aria-pressed="false")
+      assert routes =~ ~s(data-legend-layers="[&quot;routes&quot;]")
+      assert routes =~ ~s(data-legend-visible="false")
+
+      # The swatch and the label are in the button, which they name.
+      assert html =~
+               ~r/<button type="button" class="maplibrex-legend-entry"[^>]*>\s*<span class="maplibrex-legend-swatch"[^>]*>.*?<\/span>\s*<span class="maplibrex-legend-label">Zones<\/span>\s*<\/button>/s
+
+      assert length(Regex.scan(~r/<button/, html)) == 2
+    end
+
+    test "renders its events in its config" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <.legend id="legend" map_id="map" events={["legend:layer_toggled"]}>
+          <:item color="red" label="Zones" layers={["zones"]} />
+        </.legend>
+        """)
+
+      assert config(html)["events"] == ["legend:layer_toggled"]
+    end
+  end
+
   describe "legend/1 checks its attributes" do
     defp render_legend(assigns) do
       assigns =
@@ -289,6 +339,30 @@ defmodule MaplibreX.Components.LegendTest do
       fails(
         %{gradient: [gradient(%{colors: ["#fff", "#000; color: red"]})]},
         "colors must be a list of two"
+      )
+    end
+
+    test "raises for layers that are not a non-empty list of layer ids" do
+      for layers <- [[], "zones", [""], [:zones]] do
+        error =
+          fails(
+            %{item: [item(%{color: "red", label: "Zones", layers: layers})]},
+            "layers must be a non-empty list of layer ids"
+          )
+
+        assert error.message =~ "got: #{inspect(layers)}"
+      end
+    end
+
+    test "raises for visible that is not a boolean, or without layers" do
+      fails(
+        %{item: [item(%{color: "red", label: "Zones", layers: ["zones"], visible: "no"})]},
+        ~s(visible must be true or false, got: "no")
+      )
+
+      fails(
+        %{item: [item(%{color: "red", label: "Zones", visible: false})]},
+        ~s(the item "Zones" has visible but no layers)
       )
     end
 

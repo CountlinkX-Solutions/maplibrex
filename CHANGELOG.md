@@ -44,6 +44,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to build a layer's `match` or `step` expression and the legend's entries
   from one palette, so that the two say the same. An invalid entry, shape,
   colour or position raises an `ArgumentError` when the legend renders.
+  An `:item` given `layers`, the ids of layers on the map (a layer
+  component's or the map style's), hides and shows them when it is
+  pressed, in the browser with no round trip: a `<button>` with
+  `aria-pressed`, dimmed while its layers are hidden, reached and pressed
+  from the keyboard, starting as its `visible` says (`true` unless given).
+  The choice is MapLibre's `visibility`, kept in the browser for each map:
+  a layer that arrives later gets it, and it holds through re-renders, map
+  style changes, a replaced source, a layer rendered again and a map
+  rendered again, until the LiveView gives the layer another `visibility`
+  in its `layout` (or a `<.geojson_layer>` command does), which replaces
+  it. Two legends over the same layers stay in step. With
+  `events={["legend:layer_toggled"]}`, a press pushes
+  `%{"legend_id" => id, "layers" => layers, "visible" => visible}`.
 
 ### Changed
 

@@ -203,3 +203,197 @@ describe('<.legend collapsible> (#177)', () => {
     expect(corner().contains(content())).toBe(true);
   });
 });
+
+describe('<.legend> items that hide and show layers (#177)', () => {
+  interface Toggle {
+    label: string;
+    layers: string[];
+    visible?: boolean;
+  }
+
+  /** What `<.legend id={id} map_id="map" events={events}>` renders with an item with `layers` for each of `items`. */
+  function toggles(items: Toggle[], { id = 'legend', events = [] as string[] | 'all' } = {}): string {
+    const entries = items
+      .map(
+        ({ label, layers, visible = true }) =>
+          `<li class="maplibrex-legend-item"><button type="button" class="maplibrex-legend-entry" aria-pressed="${visible}" ` +
+          `data-legend-layers="${attr(layers)}" data-legend-visible="${visible}">` +
+          `<span class="maplibrex-legend-swatch" aria-hidden="true"><span class="maplibrex-legend-shape maplibrex-legend-shape-square" style="background-color: #ef4444"></span></span>` +
+          `<span class="maplibrex-legend-label">${label}</span></button></li>`
+      )
+      .join('');
+    return (
+      `<div id="${id}" phx-hook="LegendHook" data-config="${attr({ id, mapId: 'map', position: 'bottom-left', events })}" style="display: none;">` +
+      `<div id="${id}-content" class="maplibrex-legend">` +
+      `<ul id="${id}-items" class="maplibrex-legend-items" role="list">${entries}</ul>` +
+      `</div></div>`
+    );
+  }
+
+  /** What `<.background_layer id={id} map_id="map" layout={layout} />` renders. */
+  const layer = (id: string, layout: Record<string, unknown> = {}) =>
+    `<div id="${id}" phx-hook="BackgroundLayerHook" data-config="${attr({ id, mapId: 'map', paint: {}, layout, events: [] })}" style="display: none;"></div>`;
+
+  const ZONES: Toggle = { label: 'Zones', layers: ['zones', 'zone-outline'] };
+  const ROUTES: Toggle = { label: 'Routes', layers: ['routes'] };
+  const LAYERS = layer('zones') + layer('zone-outline') + layer('routes');
+
+  /** The entry of the legend `id` labelled `label`. */
+  const entry = (label: string, id = 'legend') =>
+    [...document.querySelectorAll<HTMLButtonElement>(`#${id}-content .maplibrex-legend-entry`)].find(
+      (button) => button.textContent === label
+    )!;
+  const pressed = (label: string, id = 'legend') => entry(label, id).getAttribute('aria-pressed');
+  const shown = (id: string) => map().getLayer(id)?.layout?.visibility ?? 'visible';
+
+  let errors: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  it('hides its layers on a press and shows them on the next, saying which with aria-pressed', () => {
+    renderLiveView(MAP + LAYERS + toggles([ZONES, ROUTES]));
+    expect(pressed('Zones')).toBe('true');
+
+    entry('Zones').click();
+
+    expect(shown('zones')).toBe('none');
+    expect(shown('zone-outline')).toBe('none');
+    expect(shown('routes')).toBe('visible');
+    expect(pressed('Zones')).toBe('false');
+
+    entry('Zones').click();
+
+    expect(shown('zones')).toBe('visible');
+    expect(pressed('Zones')).toBe('true');
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('pushes legend:layer_toggled when events names it, and nothing otherwise', () => {
+    const quiet = renderLiveView(MAP + LAYERS + toggles([ZONES]));
+    entry('Zones').click();
+    expect(quiet.pushes).toEqual([]);
+    resetEnvironment();
+
+    const lv = renderLiveView(MAP + LAYERS + toggles([ZONES], { events: ['legend:layer_toggled'] }));
+    entry('Zones').click();
+    entry('Zones').click();
+
+    expect(lv.pushes).toEqual([
+      ['legend:layer_toggled', { legend_id: 'legend', layers: ['zones', 'zone-outline'], visible: false }],
+      ['legend:layer_toggled', { legend_id: 'legend', layers: ['zones', 'zone-outline'], visible: true }]
+    ]);
+  });
+
+  it('starts as visible says: visible={false} hides its layers when the legend mounts', () => {
+    renderLiveView(MAP + LAYERS + toggles([ZONES, { ...ROUTES, visible: false }]));
+
+    expect(shown('routes')).toBe('none');
+    expect(shown('zones')).toBe('visible');
+    expect(pressed('Routes')).toBe('false');
+  });
+
+  it('works for layers not on the map yet, silently, and they arrive hidden', () => {
+    const lv = renderLiveView(MAP + toggles([ROUTES]));
+    const warnings = vi.mocked(console.warn);
+
+    entry('Routes').click();
+    expect(pressed('Routes')).toBe('false');
+
+    lv.render(MAP + layer('routes') + toggles([ROUTES]));
+
+    expect(shown('routes')).toBe('none');
+    expect(map().addLayer.mock.calls.at(-1)![0].layout).toEqual({ visibility: 'none' });
+    expect(errors).not.toHaveBeenCalled();
+    expect(warnings).not.toHaveBeenCalled();
+  });
+
+  it('keeps what the user chose through a LiveView patch, which renders the item pressed, and keeps the focus on it', () => {
+    const lv = renderLiveView(MAP + LAYERS + toggles([ZONES, ROUTES]));
+    entry('Zones').focus();
+    entry('Zones').click();
+
+    lv.render(MAP + LAYERS + toggles([ZONES, ROUTES, { label: 'Depots', layers: ['depots'] }]));
+
+    expect(pressed('Zones')).toBe('false');
+    expect(shown('zones')).toBe('none');
+    expect(document.activeElement).toBe(entry('Zones'));
+  });
+
+  it('shows a new visibility the LiveView gives a layer in place of the choice', () => {
+    const lv = renderLiveView(MAP + layer('routes', { visibility: 'visible' }) + toggles([ROUTES]));
+    entry('Routes').click();
+
+    // The same visibility: the choice stands.
+    lv.render(MAP + layer('routes', { visibility: 'visible' }) + toggles([ROUTES]));
+    expect(shown('routes')).toBe('none');
+
+    lv.render(MAP + layer('routes', { visibility: 'none' }) + toggles([ROUTES]));
+    entry('Routes').click();
+    expect(shown('routes')).toBe('visible');
+
+    lv.render(MAP + layer('routes', { visibility: 'none' }) + toggles([ROUTES]));
+    expect(shown('routes')).toBe('visible');
+
+    lv.render(MAP + layer('routes', { visibility: 'visible' }) + toggles([ROUTES]));
+    lv.render(MAP + layer('routes', {}) + toggles([ROUTES]));
+    expect(shown('routes')).toBe('visible');
+    expect(pressed('Routes')).toBe('true');
+
+    entry('Routes').click();
+    lv.render(MAP + layer('routes', { visibility: 'none' }) + toggles([ROUTES]));
+    expect(pressed('Routes')).toBe('false');
+    lv.render(MAP + layer('routes', { visibility: 'visible' }) + toggles([ROUTES]));
+    expect(shown('routes')).toBe('visible');
+    expect(pressed('Routes')).toBe('true');
+  });
+
+  it('gives its layers a new visible from the LiveView', () => {
+    const lv = renderLiveView(MAP + LAYERS + toggles([ROUTES]));
+
+    lv.render(MAP + LAYERS + toggles([{ ...ROUTES, visible: false }]));
+    expect(shown('routes')).toBe('none');
+    expect(pressed('Routes')).toBe('false');
+
+    // Rendered again as it was: nothing new, and the user's choice stands.
+    entry('Routes').click();
+    lv.render(MAP + LAYERS + toggles([{ ...ROUTES, visible: false }]));
+    expect(shown('routes')).toBe('visible');
+  });
+
+  it('two legends over the same layers stay in step', () => {
+    renderLiveView(MAP + LAYERS + toggles([ZONES]) + toggles([ZONES], { id: 'other' }));
+
+    entry('Zones').click();
+
+    expect(pressed('Zones', 'other')).toBe('false');
+    entry('Zones', 'other').click();
+    expect(pressed('Zones')).toBe('true');
+    expect(shown('zones')).toBe('visible');
+  });
+
+  it('gives a layer back what the LiveView gives it once no item holds it', () => {
+    const lv = renderLiveView(MAP + LAYERS + toggles([ZONES, ROUTES]));
+    entry('Zones').click();
+    entry('Routes').click();
+
+    lv.render(MAP + LAYERS + toggles([ROUTES]));
+    expect(shown('zones')).toBe('visible');
+    expect(shown('routes')).toBe('none');
+
+    lv.render(MAP + LAYERS);
+    expect(shown('routes')).toBe('visible');
+  });
+
+  it('keeps the layers hidden, and the item unpressed, on a map rendered again', () => {
+    const lv = renderLiveView(MAP + LAYERS + toggles([ZONES]));
+    entry('Zones').click();
+
+    lv.render(LAYERS + toggles([ZONES]));
+    lv.render(MAP + LAYERS + toggles([ZONES]));
+
+    expect(shown('zones')).toBe('none');
+    expect(pressed('Zones')).toBe('false');
+  });
+});

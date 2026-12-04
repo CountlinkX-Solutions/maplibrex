@@ -63,6 +63,8 @@ defmodule MaplibreX do
       its first point, or given up before it was finished
     * `draw:mode_changed` - a button of the toolbar of a `<.draw>` set the
       mode, or asks for it
+    * `legend:layer_toggled` - the user pressed an item of a `<.legend>`
+      that hides and shows layers
 
   A component pushes only the events its `events` attribute names, such as
   `events={["map:moved"]}` above, and none without it, so a LiveView needs a

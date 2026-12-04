@@ -95,12 +95,67 @@ defmodule MaplibreX.Components.Legend do
   Enter and Space. Whether the legend is collapsed is kept in the browser,
   through LiveView patches and on a map rendered again, for as long as the
   component is on the page; it starts open.
+
+  ## Hiding and showing layers
+
+  An item with `layers`, the ids of layers on the map, hides and shows
+  them when it is pressed, in the browser, with no round trip:
+
+      <.legend id="legend" map_id="map" title="Operation">
+        <:item color="#ef4444" label="Zones" layers={["zones", "zone-outline"]} />
+        <:item color="#22c55e" label="Routes" layers={["routes"]} visible={false} />
+      </.legend>
+
+  The item is then a `<button>` with `aria-pressed`: pressed while one of
+  its layers is shown, dimmed while they are hidden. It takes the focus in
+  the page's order, with a focus ring, and answers Enter and Space; a
+  press hides all of its layers, or shows them all. `visible` (`true`
+  unless given) is the state the item starts in: when the legend mounts,
+  it gives its layers that visibility, unless the user chose one for them
+  already, with another legend over the same layers, say.
+
+  The layers are any layers of the map with those ids: a layer component's
+  (`<.fill_layer>`, `<.geojson_layer>`, `<.trail>`, `<.custom_layer>`,
+  `<.flow_layer>`, ...) or one of the map's style. What the user chooses is
+  MapLibre's `visibility` layout property, kept in the browser for each
+  map: it applies to a layer that arrives later, and again after a map
+  style change, a replaced source, a layer rendered again and a map
+  rendered again with the same id. A layer component adds its layer with
+  it, so a hidden layer is not drawn in between. An id with no layer on
+  the map is kept without a message, and applies when the layer arrives.
+  The layers of a `<.deckgl_layer>` are drawn by deck.gl, not as layers of
+  the map with those ids: an item does not reach them.
+
+  The choice and the LiveView. The user's choice stands while the LiveView
+  gives the layer the same `visibility` in its `layout` (none given counts
+  as `"visible"`), through every re-render. When the LiveView gives the
+  layer another `visibility`, with a new assign or a command of
+  `<.geojson_layer>` (`show/1`, `hide/1`, `layer:set_layout_property`),
+  that replaces the choice, and the item shows it. A layer no item holds
+  any longer (its item removed, the legend gone) gets back the
+  `visibility` the LiveView gives it, or the one it had in the map's style.
+
+  Two legends over the same layers stay in step: a press on one shows on
+  the other.
+
+  ## Events
+
+  * `legend:layer_toggled` - the user pressed an item with `layers`:
+    `%{"legend_id" => id, "layers" => layers, "visible" => visible}`, the
+    item's layers and whether they are shown now. Pushed only when `events`
+    names it; the layers are hidden or shown in the browser either way.
   """
 
   use Phoenix.Component
 
+  alias MaplibreX.Components.Events
+
   @positions ~w(top-left top-right bottom-left bottom-right)
   @shapes [:square, :circle, :line]
+  @events ~w(legend:layer_toggled)
+
+  @doc false
+  def __events__, do: @events
 
   @doc """
   Renders a legend on the map.
@@ -117,6 +172,7 @@ defmodule MaplibreX.Components.Legend do
   * `collapsible` - Whether the title is a button that collapses and opens
     the legend, in the browser (see "Collapsing" above). Defaults to
     `false`. It needs a `title`.
+  * `events` - #{Events.doc(@events)}.
 
   The legend appears once its map is on the page, whether the map is
   rendered before or after it, and comes back on a map rendered again with
@@ -133,6 +189,11 @@ defmodule MaplibreX.Components.Legend do
       or `:line`.
     * Its inner block, in place of `color`: the swatch, any HEEx (an icon,
       an image, an SVG), drawn as it is.
+    * `layers` - The ids of the layers the item hides and shows when it is
+      pressed (see "Hiding and showing layers" above): a non-empty list.
+    * `visible` - The state an item with `layers` starts in: `true` (the
+      default) or `false`. A new value from the LiveView gives the item's
+      layers that visibility.
   * `gradient` - An entry for a continuous scale: a bar of colours.
     * `colors` (required) - Two or more CSS colours, drawn left to right in
       their order, evenly spaced.
@@ -150,20 +211,24 @@ defmodule MaplibreX.Components.Legend do
   with no `label`, with neither `color` nor an inner block or with both, a
   `shape` other than those above, a colour that is not a non-empty string
   of one CSS value (no `;`, `{` or `}`), a gradient with fewer than two
-  colours, a `position` that is not a corner, or `collapsible` without a
-  `title`.
+  colours, `layers` that are not a non-empty list of ids, `visible` that is
+  not a boolean or on an item without `layers`, a `position` that is not a
+  corner, or `collapsible` without a `title`.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
   attr :position, :string, default: "bottom-left"
   attr :title, :string, default: nil
   attr :collapsible, :boolean, default: false
+  attr :events, :any, default: [], doc: "a list of event names, or `:all`"
   attr :rest, :global
 
   slot :item do
     attr :label, :string, required: true
     attr :color, :string
     attr :shape, :atom, values: @shapes
+    attr :layers, :list
+    attr :visible, :boolean
   end
 
   slot :gradient do
@@ -177,7 +242,12 @@ defmodule MaplibreX.Components.Legend do
     position!(assigns)
     title!(assigns)
 
-    config = %{id: assigns.id, mapId: assigns.map_id, position: assigns.position}
+    config =
+      Events.put(
+        %{id: assigns.id, mapId: assigns.map_id, position: assigns.position},
+        assigns,
+        @events
+      )
 
     assigns =
       assigns
@@ -224,24 +294,19 @@ defmodule MaplibreX.Components.Legend do
           aria-labelledby={@heading? && "#{@id}-title"}
         >
           <li :for={item <- @items} class="maplibrex-legend-item">
-            <span
-              class={
-                if item.slot,
-                  do: "maplibrex-legend-swatch maplibrex-legend-swatch-custom",
-                  else: "maplibrex-legend-swatch"
-              }
-              aria-hidden="true"
-            >
-              <%= if item.slot do %>
-                <%= render_slot(item.slot) %>
-              <% else %>
-                <span
-                  class={"maplibrex-legend-shape maplibrex-legend-shape-#{item.shape}"}
-                  style={"background-color: #{item.color}"}
-                ></span>
-              <% end %>
-            </span>
-            <span class="maplibrex-legend-label"><%= item.label %></span>
+            <%= if item.layers do %>
+              <button
+                type="button"
+                class="maplibrex-legend-entry"
+                aria-pressed={to_string(item.visible)}
+                data-legend-layers={Jason.encode!(item.layers)}
+                data-legend-visible={to_string(item.visible)}
+              >
+                <.entry item={item} />
+              </button>
+            <% else %>
+              <.entry item={item} />
+            <% end %>
           </li>
           <li :for={gradient <- @gradients} class="maplibrex-legend-gradient">
             <span :if={gradient.label} class="maplibrex-legend-label"><%= gradient.label %></span>
@@ -258,6 +323,30 @@ defmodule MaplibreX.Components.Legend do
         </ul>
       </div>
     </div>
+    """
+  end
+
+  # An item's swatch and label, in its list item or in its toggle button.
+  defp entry(assigns) do
+    ~H"""
+    <span
+      class={
+        if @item.slot,
+          do: "maplibrex-legend-swatch maplibrex-legend-swatch-custom",
+          else: "maplibrex-legend-swatch"
+      }
+      aria-hidden="true"
+    >
+      <%= if @item.slot do %>
+        <%= render_slot(@item.slot) %>
+      <% else %>
+        <span
+          class={"maplibrex-legend-shape maplibrex-legend-shape-#{@item.shape}"}
+          style={"background-color: #{@item.color}"}
+        ></span>
+      <% end %>
+    </span>
+    <span class="maplibrex-legend-label"><%= @item.label %></span>
     """
   end
 
@@ -282,7 +371,40 @@ defmodule MaplibreX.Components.Legend do
   # or its slot entry, whose inner block is the swatch.
   defp item!(item, assigns) do
     label = label!(item[:label], assigns)
-    swatch!(item, label, item[:color], item[:shape], assigns)
+
+    item
+    |> swatch!(label, item[:color], item[:shape], assigns)
+    |> Map.merge(toggle!(item, label, assigns))
+  end
+
+  # The layers an item hides and shows, and the state it starts in; none for an item without layers.
+  defp toggle!(%{layers: layers} = item, _label, assigns) when layers != nil do
+    unless is_list(layers) and layers != [] and Enum.all?(layers, &(is_binary(&1) and &1 != "")) do
+      fail!(
+        assigns,
+        "layers must be a non-empty list of layer ids, such as [\"zones\"], got: #{inspect(layers)}"
+      )
+    end
+
+    case Map.get(item, :visible, true) do
+      visible when is_boolean(visible) ->
+        %{layers: layers, visible: visible}
+
+      visible ->
+        fail!(assigns, "visible must be true or false, got: #{inspect(visible)}")
+    end
+  end
+
+  defp toggle!(item, label, assigns) do
+    if Map.get(item, :visible) != nil do
+      fail!(
+        assigns,
+        "the item #{inspect(label)} has visible but no layers: visible is the state " <>
+          "an item that hides and shows layers starts in"
+      )
+    end
+
+    %{layers: nil, visible: true}
   end
 
   defp label!(label, _assigns) when is_binary(label) and label != "", do: label
