@@ -26,8 +26,11 @@ defmodule MaplibreX.Components.LayerSwitcher do
   evenly with a legend's list on the same side, and a longer panel scrolls
   inside, an entry reached with the keyboard scrolled into view. Opening
   and closing it gives a legend on the same side less room, or more. The
-  same section says how to keep MapLibre's attribution, at phone width,
-  off a bottom corner.
+  open panel is drawn over the other controls of the map, and the corner
+  of the switcher above the other corners, so that no control of theirs
+  covers its button; on a small map, a `collapsible` legend keeps the map
+  usable. The same section says how to keep MapLibre's attribution, at
+  phone width, off a bottom corner.
 
   The browser owns the choice: the user picks a base and turns overlays on
   and off with no round trip. The LiveView hears of it through the events

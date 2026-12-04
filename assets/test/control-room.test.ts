@@ -374,3 +374,88 @@ describe('a press outside the open panel does what it was aimed at (#206)', () =
     expect((byId('overlay-3') as HTMLInputElement).checked).toBe(false);
   });
 });
+
+describe("a legend no wider than the map allows next to the controls of the other side (#177)", () => {
+  /** Where `element` is, with its width: from `left` to `right`. */
+  function box(element: Element, top: number, bottom: number, left: number, right: number): void {
+    vi.spyOn(element, 'getBoundingClientRect').mockImplementation(
+      () => ({ top, bottom, left, right, height: bottom - top, width: right - left, x: left, y: top, toJSON: () => ({}) }) as DOMRect
+    );
+  }
+
+  /** A control of the application's in `position`, from `top` to `bottom`, `width` wide. */
+  function other(position: string, top: number, bottom: number, width: number): HTMLElement {
+    const control = document.createElement('div');
+    control.className = 'maplibregl-ctrl';
+    corner(position).appendChild(control);
+    box(control, top, bottom, 375 - 10 - width, 375 - 10);
+    return control;
+  }
+
+  const room = () => byId('legend-content').style.getPropertyValue('--maplibrex-legend-room');
+
+  /** A phone: the map 375 wide and 600 tall, the legend bottom-left from 300 to 590. */
+  function phone(position = 'bottom-left'): LiveViewHarness {
+    const lv = renderLiveView(MAP + legend(position) + switcher('top-right'));
+    mapAt();
+    box(byId('map'), 0, 600, 0, 375);
+    box(byId('legend-content'), 300, 590, 10, 250);
+    listAt(340, 250);
+    return lv;
+  }
+
+  const page = MAP + legend('bottom-left') + switcher('top-right');
+
+  it('takes the width the map has beside a control of the other side next to it', () => {
+    const lv = phone();
+    other('bottom-right', 200, 590, 150);
+
+    patch(lv, page);
+
+    // 375 - 10 - 10 - (150 + 10): its edge, the gap, the other control and its edge.
+    expect(room()).toBe('195px');
+  });
+
+  it('leaves out the controls of the other side above or below it', () => {
+    const lv = phone();
+    other('top-right', 10, 250, 150);
+
+    patch(lv, page);
+
+    expect(room()).toBe('355px');
+  });
+
+  it("counts a switcher's button beside it, and leaves out its open panel, drawn above the legend", () => {
+    const lv = phone('top-left');
+    box(byId('legend-content'), 10, 300, 10, 250);
+    const control = byId('layers-content').closest('.maplibregl-ctrl')!;
+    box(control, 10, 39, 336, 365);
+
+    patch(lv, page.replace('bottom-left', 'top-left'));
+    expect(room()).toBe('316px');
+
+    box(control, 10, 300, 105, 365);
+    byId('layers-button').click();
+    expect(room()).toBe('355px');
+  });
+
+  it('stays at least 120px wide', () => {
+    const lv = phone();
+    other('bottom-right', 200, 590, 330);
+
+    patch(lv, page);
+
+    expect(room()).toBe('120px');
+  });
+
+  it('is left to its stylesheet while the map is not laid out', () => {
+    const lv = phone();
+    other('bottom-right', 200, 590, 150);
+    patch(lv, page);
+    box(byId('map'), 0, 0, 0, 0);
+
+    patch(lv, page);
+
+    expect(room()).toBe('');
+  });
+});

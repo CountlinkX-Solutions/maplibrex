@@ -69,7 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pushed out of it: those of fixed size keep theirs, and a long legend's
   list takes what they leave and scrolls under its title (shared evenly
   with a layer switcher's open panel on the same side), measured on the
-  screen as the map and its corners change. The docs show how
+  screen as the map and its corners change; nor is the legend wider than
+  the map leaves beside the controls of the other side. The docs show how
   to build a layer's `match` or `step` expression and the legend's entries
   from one palette, so that the two say the same. An invalid entry, shape,
   colour or position raises an `ArgumentError` when the legend renders.
@@ -103,7 +104,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overlays with the same `group` come together under a heading, a
   checkbox that turns the whole group off and on and is mixed while they
   differ. The open panel shares the map's height with the other controls
-  of its side, as a long legend does, and scrolls inside. `remember` keeps the user's choice in the browser's
+  of its side, as a long legend does, and scrolls inside; it is drawn over
+  the other controls of the map, and the switcher's corner above the other
+  corners, so that no control of theirs covers its button. A press outside
+  the switcher closes the panel once it is done, and still does what it
+  was aimed at. `remember` keeps the user's choice in the browser's
   `localStorage`, under a key from the switcher's `id`, for the next visit
   (per browser, not per user; without storage it works without
   remembering). Each entry's `key` (its label unless given) names it in

@@ -247,7 +247,9 @@ class Switcher {
     const room = shareRoom(map, {
       control: element,
       min: MIN_PANEL_HEIGHT,
-      scroller: () => (this.open ? (this.panel() ?? undefined) : undefined)
+      scroller: () => (this.open ? (this.panel() ?? undefined) : undefined),
+      // maplibrex.css draws the open panel above the other controls.
+      popover: true
     });
     this.room = room;
     room.measure();

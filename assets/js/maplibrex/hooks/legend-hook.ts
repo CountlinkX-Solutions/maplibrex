@@ -40,8 +40,10 @@
  * A long legend (#177, browser checks). Its list shares the height of the
  * map with the other controls of its side (core/control-room.ts): it takes
  * what the controls of fixed size leave, its title among them, and
- * scrolls inside; measured after every patch, when the map resizes and when
- * a corner of the map changes size. An entry focused from the keyboard is
+ * scrolls inside; and the legend is no wider than the map leaves beside the
+ * controls of the other side next to it (`--maplibrex-legend-room`, at
+ * least 120px). Measured after every patch, when the map resizes and when a
+ * corner of the map changes size. An entry focused from the keyboard is
  * scrolled into view.
  */
 
@@ -67,6 +69,8 @@ const TOGGLED = 'legend:layer_toggled';
 const LIST = '.maplibrex-legend-items';
 /** The least height a list bounded by the room in the map takes: two rows. */
 const MIN_LIST_HEIGHT = 48;
+/** The least width a legend bounded by the room in the map takes. */
+const MIN_WIDTH = 120;
 
 /** An item that hides and shows layers, as rendered. */
 interface Entry {
@@ -123,7 +127,10 @@ class Legend {
     const room = shareRoom(map, {
       control: element,
       min: MIN_LIST_HEIGHT,
-      scroller: () => (this.collapsed ? undefined : (this.content.slot.querySelector<HTMLElement>(LIST) ?? undefined))
+      scroller: () => (this.collapsed ? undefined : (this.content.slot.querySelector<HTMLElement>(LIST) ?? undefined)),
+      widthBox: () => this.content.slot,
+      widthProperty: '--maplibrex-legend-room',
+      minWidth: MIN_WIDTH
     });
     this.room = room;
     room.measure();
