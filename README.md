@@ -402,7 +402,10 @@ the source they name, also set the feature state their `feature_state`
 attribute and their pushes give, such as a selected or alerted feature, and
 set it again after a map style change. A clustered `geojson_layer` opens a
 cluster on a click with `cluster_expand_on_click`, and tells the LiveView
-which points a cluster holds when it asks. A `trail` keeps, in the browser, the last positions of a
+which points a cluster holds when it asks. Given `label_points`, a
+`geojson_layer` keeps a second source, `"<id>-labels"`, with one point well
+inside each of its polygons, so that a `symbol_layer` naming that source
+labels each zone, parcel or district once, inside it. A `trail` keeps, in the browser, the last positions of a
 marker, or of each point of a `geojson_layer`, and draws them as a line that
 grows behind it as it moves, bounded by a number of positions or an age and
 broken where it jumps. All of these

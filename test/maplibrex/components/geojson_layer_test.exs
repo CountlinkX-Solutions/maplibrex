@@ -715,4 +715,78 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
       assert [_ | _] = for({{:function, ^name, _}, _, _, %{"en" => _}, _} <- docs, do: name)
     end
   end
+
+  describe "label_points (#174)" do
+    # The element's data-config, decoded.
+    defp labels_config(attrs) do
+      assigns =
+        %{id: "zones", map_id: "map", data: @sample_geojson, type: "fill"}
+        |> Map.merge(Map.new(attrs))
+        |> Map.put(:__changed__, nil)
+
+      html = rendered_to_string(geojson_layer(assigns))
+      [_, attribute] = Regex.run(~r/data-config="([^"]*)"/, html)
+
+      attribute
+      |> String.replace("&quot;", "\"")
+      |> String.replace("&amp;", "&")
+      |> Jason.decode!()
+    end
+
+    test "is declared as a boolean that defaults to false" do
+      attr =
+        MaplibreX.Components.GeoJSONLayer.__components__()
+        |> Map.fetch!(:geojson_layer)
+        |> Map.fetch!(:attrs)
+        |> Enum.find(&(&1.name == :label_points))
+
+      assert %{type: :boolean, required: false, opts: opts} = attr
+      assert Keyword.fetch!(opts, :default) == false
+    end
+
+    test "puts labelPoints in the config, and leaves the source and the layer as they are" do
+      with_labels = labels_config(label_points: true, promote_id: "code")
+      without = labels_config(promote_id: "code")
+
+      assert with_labels["labelPoints"] == true
+      assert Map.delete(with_labels, "labelPoints") == without
+    end
+
+    test "leaves the config as 0.7.1 rendered it when not given, or false" do
+      for attrs <- [[], [label_points: false], [label_points: nil]] do
+        refute Map.has_key?(labels_config(attrs), "labelPoints"), inspect(attrs)
+      end
+    end
+
+    test "takes cluster, whose clustering the label points do not take" do
+      assert %{"labelPoints" => true, "source" => %{"cluster" => true}} =
+               labels_config(type: "circle", cluster: true, label_points: true)
+    end
+
+    test "raises for anything but a boolean" do
+      for value <- ["true", 1, :yes] do
+        message =
+          assert_raise(ArgumentError, fn -> labels_config(label_points: value) end).message
+
+        assert message =~ ~s(<.geojson_layer id="zones">)
+        assert message =~ "label_points must be true or false", inspect(value)
+      end
+    end
+
+    test "the docs describe it: the two source names, the symbol layer, MultiPolygons, holes and the cost" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
+        Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
+
+      [doc] = for {{:function, :geojson_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
+      assert doc =~ "`label_points`"
+
+      assert moduledoc =~ "## Label points"
+      assert moduledoc =~ ~s("<id>-labels")
+      assert moduledoc =~ ~s("<id>-source")
+      assert moduledoc =~ ~s(source_id="zones-labels")
+      assert moduledoc =~ "MultiPolygon"
+      assert moduledoc =~ "hole"
+      assert moduledoc =~ ~r/1,000\s+polygons/
+    end
+  end
 end
