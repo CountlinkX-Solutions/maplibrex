@@ -660,8 +660,12 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   them near, and a marker is there before it reaches the edge in a pan.
   During a zoom across a whole level, the markers of the old level stay
   until the tiles of the new level have loaded, and then change together
-  (0.2 to 0.3 s on a fly, measured in a browser). A new template, from a
-  re-render, fills the markers shown again. The markers come back after a
+  (0.2 to 0.3 s on a fly, measured in a browser). In the same way, after
+  the data changes (new `data`, `layer:update_data` moving points between
+  clusters), the markers show the previous clustering for a few frames,
+  until MapLibre has clustered the new data and the source has loaded,
+  and then change together. A new template, from a re-render, fills the
+  markers shown again. The markers come back after a
   map style change and on a map rendered again under its id, and go with
   the slot, with `cluster`, and with the layer.
 
@@ -676,8 +680,8 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   the pointer was.
 
   A marker's accessible name is the `aria-label` of the template's root
-  element, in which `{point_count}` and any other `{<property>}` are
-  replaced by the cluster's, such as
+  element, the one element of its top level, in which `{point_count}` and
+  any other `{<property>}` are replaced by the cluster's, such as
   `aria-label="{point_count} vehicles, {alarm} in alarm"`; without one,
   `Cluster of 40 points`. A screen reader reads that name, not the text
   of the template: the marker is an image (`role="img"`), whose content
@@ -686,11 +690,13 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   reaches it, Enter or Space opens the cluster, and, as the cluster's
   marker goes, the focus goes to the map, whose arrow keys then move it,
   and from which the next Tab goes on. A focused marker shows MapLibre's
-  focus ring, blue, around the template's root element, following its
-  rounded corners: `maplibrex.css` draws it, and
-  `--maplibrex-cluster-focus-color` and `--maplibrex-cluster-focus-offset`
-  (`2px`) change its colour and its distance; its shape is the root
-  element's `border-radius`.
+  focus ring, blue, which `maplibrex.css` draws: around the template's
+  root element when the template's top level is that one element,
+  following its rounded corners (its `border-radius`); with bare text,
+  text and elements, or several elements at the top level, around the
+  marker's own box, which holds them all. `--maplibrex-cluster-focus-color`
+  and `--maplibrex-cluster-focus-offset` (`2px`) change its colour and its
+  distance.
 
   Limits:
 

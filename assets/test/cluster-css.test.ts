@@ -23,42 +23,62 @@ const PAGE = ':focus-visible { outline: 3px dashed red; }';
 
 const SHEETS = [CSS, PAGE];
 
-/** A cluster marker as core/html-clusters.ts builds it, a button, with a round template root. */
-function marker(): { element: HTMLElement; root: HTMLElement } {
+/**
+ * A cluster marker as core/html-clusters.ts builds it, a button, holding `html`: marked
+ * `maplibrex-cluster-single-root` when the template's top level is one element, as the hook marks it.
+ */
+function marker(html = '<div class="cluster" style="border-radius: 50%"><span>40</span></div>', singleRoot = true) {
   const element = document.createElement('div');
-  element.className = 'maplibrex-cluster';
+  element.className = singleRoot ? 'maplibrex-cluster maplibrex-cluster-single-root' : 'maplibrex-cluster';
   element.tabIndex = 0;
   element.setAttribute('role', 'button');
-  element.innerHTML = '<div class="cluster" style="border-radius: 50%"><span>40</span></div>';
+  element.innerHTML = html;
   document.body.appendChild(element);
-  return { element, root: element.querySelector<HTMLElement>('.cluster')! };
+  return { element, root: element.firstElementChild as HTMLElement };
 }
+
+/** The ring a focused element shows, as the stylesheets give its outline. */
+const ringOf = (element: Element) =>
+  ['outline-style', 'outline-width', 'outline-color', 'outline-offset'].map((property) => cascaded(element, property, { sheets: SHEETS }));
+
+const RING = ['solid', '2px', 'var(--maplibrex-cluster-focus-color, #0096ff)', 'var(--maplibrex-cluster-focus-offset, 2px)'];
 
 afterEach(() => {
   document.body.innerHTML = '';
 });
 
 describe('the focus ring of a cluster marker (#194)', () => {
-  it("is drawn around the template's root element, in MapLibre's focus colour, adjustable", () => {
+  it("with one element at the template's top level: drawn around that element, in MapLibre's focus colour, adjustable", () => {
     const { element, root } = marker();
     element.focus();
 
-    expect(cascaded(root, 'outline-style', { sheets: SHEETS })).toBe('solid');
-    expect(cascaded(root, 'outline-width', { sheets: SHEETS })).toBe('2px');
-    expect(cascaded(root, 'outline-color', { sheets: SHEETS })).toBe('var(--maplibrex-cluster-focus-color, #0096ff)');
-    expect(cascaded(root, 'outline-offset', { sheets: SHEETS })).toBe('var(--maplibrex-cluster-focus-offset, 2px)');
+    expect(ringOf(root)).toEqual(RING);
   });
 
-  it("leaves no square around the marker's own element, whatever the page gives :focus-visible", () => {
+  it("with one element at the top level: no square around the marker's own box, whatever the page gives :focus-visible", () => {
     const { element } = marker();
     element.focus();
 
-    expect(cascaded(element, 'outline', { sheets: SHEETS })).toBe('none');
+    expect(cascaded(element, 'outline-style', { sheets: SHEETS })).toBe('none');
+  });
+
+  it.each([
+    ['bare text', 'Cluster'],
+    ['text and an element', 'points: <b>40</b>'],
+    ['two elements', '<b>40</b><i>3</i>']
+  ])("with %s at the template's top level: drawn around the marker's own box, and none inside", (_what, html) => {
+    const { element } = marker(html, false);
+    element.focus();
+
+    expect(ringOf(element)).toEqual(RING);
+    for (const inner of element.querySelectorAll('*')) expect(cascaded(inner, 'outline-style', { sheets: SHEETS })).toBeUndefined();
   });
 
   it('is not drawn while the marker does not have the focus', () => {
-    const { root } = marker();
+    const one = marker();
+    const many = marker('points: <b>40</b>', false);
 
-    expect(cascaded(root, 'outline-style', { sheets: SHEETS })).toBeUndefined();
+    expect(cascaded(one.root, 'outline-style', { sheets: SHEETS })).toBeUndefined();
+    expect(cascaded(many.element, 'outline-style', { sheets: SHEETS })).toBeUndefined();
   });
 });

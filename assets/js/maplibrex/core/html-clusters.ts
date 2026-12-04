@@ -22,14 +22,21 @@
  * - an `aria-label` on the template's root element has `{<property>}`
  *   replaced by the property, as text.
  *
+ * The template's root element is its top level when that is one element
+ * (whitespace aside): the marker is then marked `SINGLE_ROOT`, for the
+ * focus ring of `maplibrex.css`, drawn around that element, and the
+ * element's `aria-label` names the marker. With bare text, text and
+ * elements, or several elements at the top level, the ring goes around the
+ * marker's own box, and the marker has the default name.
+ *
  * Interaction. A click on a cluster, anywhere in its element, is the
  * layer's own click on that cluster (`onClick`): the layer pushes
  * `layer:feature_clicked` when its `events` ask for it, and opens the
  * cluster with `clusterExpandOnClick`. The feature is the cluster as
  * GeoJSON (`type`, `id`, `geometry`, `properties`), and `lngLat` and
  * `point` are the cluster's position. The root element is named by the
- * `aria-label` of the template's root element, filled, or `Cluster of
- * <point_count> points`. With `expand`, it is a button: in the tab order
+ * `aria-label` of the template's root element, filled, if it has one, or
+ * `Cluster of <point_count> points`. With `expand`, it is a button: in the tab order
  * (`tabindex="0"`, `role="button"`), opened with Enter or Space. Without,
  * it is an image (`role="img"`), whose name a screen reader reads rather
  * than its content's text. When a marker that has the focus goes (opened,
@@ -120,6 +127,22 @@ const defaultLabel = (properties: Record<string, unknown>) => `Cluster of ${Stri
 
 /** How far past the canvas, in pixels, a cluster still gets a marker (see the module comment). */
 export const VIEW_MARGIN = 100;
+
+/** The class of a marker whose template's top level is one element, around which `maplibrex.css` draws the focus ring. */
+export const SINGLE_ROOT = 'maplibrex-cluster-single-root';
+
+/**
+ * Whether the top level of `template` is one element: no other element,
+ * and no text but whitespace (HEEx renders a slot with whitespace around).
+ */
+function hasSingleRoot(template: HTMLTemplateElement): boolean {
+  let elements = 0;
+  for (const node of template.content.childNodes) {
+    if (node.nodeType === Node.ELEMENT_NODE) elements++;
+    else if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) return false;
+  }
+  return elements === 1;
+}
 
 /**
  * `filter` with the clusters left out, for a layer whose clusters are drawn
@@ -354,6 +377,7 @@ export class HtmlClusters {
     const template = this.template;
     if (!template) return;
     element.replaceChildren(template.content.cloneNode(true));
+    element.classList.toggle(SINGLE_ROOT, hasSingleRoot(template));
 
     for (const target of element.querySelectorAll<HTMLElement>('[data-cluster-text]')) {
       target.textContent = textOf(properties[target.dataset.clusterText ?? '']);
@@ -380,9 +404,10 @@ export class HtmlClusters {
     element.setAttribute('aria-label', this.labelOf(shown));
   }
 
-  /** The accessible name of the cluster of `shown` (see the module comment). */
+  /** The accessible name of the cluster of `shown` (see the module comment): the root element's label, filled, only when that element is the template's whole top level. */
   private labelOf(shown: Shown): string {
-    const label = this.template?.content.firstElementChild?.getAttribute('aria-label');
+    const template = this.template;
+    const label = template && hasSingleRoot(template) ? template.content.firstElementChild?.getAttribute('aria-label') : undefined;
     const { properties } = shown.feature;
     return label ? filled(label, properties) : defaultLabel(properties);
   }
