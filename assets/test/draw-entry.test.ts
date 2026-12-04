@@ -24,6 +24,15 @@ import { DrawHook } from '../js/maplibrex/hooks/draw-hook';
 import type { FakeMap } from './mocks/maplibre-gl';
 import { type MountedHook, mountHook } from './helpers';
 
+// The first drawing mounted here imports Terra Draw, through the built
+// draw.js's own loader. That import is slowed down here as on a busy
+// machine, where it once took longer than the tests waited (#197): they
+// wait for the drawing, however long the import takes.
+vi.mock('terra-draw', async (importOriginal) => {
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  return importOriginal();
+});
+
 const ROOT = join(__dirname, '../..');
 const BUNDLE = join(ROOT, 'priv/static/assets/js/maplibrex.js');
 const BUILT = join(ROOT, 'priv/static/assets/js/draw.js');
@@ -94,11 +103,12 @@ describe('maplibrex/draw with the maplibrex bundle, as an application bundle hol
   const DARK_URL = 'https://tiles.example.com/dark.json';
   const mapConfig = (style: unknown) => ({ id: 'map', center: [0, 0], zoom: 2, style });
 
-  /** Let Terra Draw's import and what waits for it settle, then the next frame, which the adapter renders on. */
-  async function settle(): Promise<void> {
-    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-  }
+  /**
+   * Wait until the draw hook has started Terra Draw on `map`: its sources
+   * are on the style then. The first drawing mounted imports Terra Draw
+   * before, which takes as long as it takes (#197).
+   */
+  const drawingOn = (map: FakeMap) => vi.waitFor(() => expect(map.getSource('geo-polygon')).toBeDefined());
 
   beforeEach(async () => {
     bundle = await import('../../priv/static/assets/js/maplibrex.js');
@@ -129,7 +139,7 @@ describe('maplibrex/draw with the maplibrex bundle, as an application bundle hol
       modes: ['polygon', 'point', 'select']
     });
     mounted.push(mapHook, drawing);
-    await settle();
+    await drawingOn(map);
     return { mapHook, map, drawing };
   }
 
@@ -164,12 +174,14 @@ describe('maplibrex/draw with the maplibrex bundle, as an application bundle hol
     expect(map.getSource('geo-point')).toBeUndefined();
 
     map.respondToStyleRequest(DARK);
-    await settle();
+    // Terra Draw starts again once the style has settled, and draws the shape on the frame after.
+    await vi.waitFor(() =>
+      expect(map.getSource('geo-point')?.data.features).toEqual([
+        expect.objectContaining({ id: feature.id, geometry: feature.geometry })
+      ])
+    );
 
     expect(map.getLayersOrder()[0]).toBe('water');
-    expect(map.getSource('geo-point').data.features).toEqual([
-      expect.objectContaining({ id: feature.id, geometry: feature.geometry })
-    ]);
     expect(error).not.toHaveBeenCalled();
   });
 });
