@@ -3215,6 +3215,32 @@ describe('FakeMap cluster methods (#178)', () => {
       (error) => ['rejected', error]
     );
 
+  describe('querySourceFeatures (#194)', () => {
+    it("gives the data's features, then each cluster, with its clusterProperties results under the four MapLibre gives", () => {
+      const map = clustered();
+      map.defineCluster('s', 103, { position: [-3.5, 40.4], expansionZoom: 9, leaves: [2], properties: { alarm: 1, point_count: 99 } });
+
+      const features = map.querySourceFeatures('s');
+
+      expect(features.slice(0, 3)).toEqual(DATA.features);
+      expect(features.slice(3).map((f: any) => [f.id, f.properties, f.geometry.coordinates])).toEqual([
+        [101, { cluster: true, cluster_id: 101, point_count: 3, point_count_abbreviated: 3 }, [-3.6, 40.4]],
+        [102, { cluster: true, cluster_id: 102, point_count: 2, point_count_abbreviated: 2 }, [-3.55, 40.4]],
+        [103, { alarm: 1, cluster: true, cluster_id: 103, point_count: 1, point_count_abbreviated: 1 }, [-3.5, 40.4]]
+      ]);
+    });
+
+    it('gives a cluster once per tile that holds it, the data alone on a source that does not cluster, and none for a source not on the map', () => {
+      const map = clustered();
+      map.getSource('s').tileCopies = 2;
+
+      expect(map.querySourceFeatures('s').filter((f: any) => f.properties.cluster_id === 101)).toHaveLength(2);
+      map.getSource('s').setClusterOptions({ cluster: false });
+      expect(map.querySourceFeatures('s')).toHaveLength(3);
+      expect(map.querySourceFeatures('nowhere')).toEqual([]);
+    });
+  });
+
   describe('as maplibre-gl 6.5.0 answers them', () => {
     it('return promises', () => {
       const source = clustered().getSource('s');
