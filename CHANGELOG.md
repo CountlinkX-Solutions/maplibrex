@@ -27,6 +27,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   browser console says why; with `cluster`, the points are not clustered.
   The source name `"<id>-labels"` is part of the interface. Without
   `label_points`, nothing changes.
+- `<.geojson_layer cluster>` draws its clusters as HTML of the
+  application's own with a `:cluster_marker` slot ([#194]): a template,
+  rendered once, which the browser copies for each cluster MapLibre shows,
+  as a marker at its position, and fills from the cluster's properties
+  (`point_count`, `point_count_abbreviated` and each `cluster_properties`
+  result): `data-cluster-text="<property>"` sets an element's text, as
+  text; `data-cluster-show="<property>"` shows an element only when the
+  property is there and not zero; every property is a CSS custom property,
+  `--cluster-point-count` and so on, for a pie or a bar drawn with CSS
+  alone. The markers are kept by cluster id, asked for at most once a
+  frame as the map moves and the source changes, and follow new data, new
+  cluster options, a new template, a map style change and a map rendered
+  again. The layer leaves its clusters out while it has the slot, its own
+  `filter` and `paint` kept for the single points. A click on a marker is a
+  click on the cluster: `cluster_expand_on_click` opens it, and
+  `layer:feature_clicked` carries `cluster_id`, `point_count` and the
+  cluster; with `cluster_expand_on_click` the marker is a button the
+  keyboard reaches. `hover`, `feature_state` and `hit_width` do not reach
+  the markers. The slot needs `cluster`. Without it, nothing changes.
 
 - `<.legend>`, a legend on the map: what each colour and symbol of the map
   means, said once, in a control in a corner (`position`, bottom-left
@@ -2680,6 +2699,7 @@ First public release.
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185
 [#193]: https://github.com/CountlinkX-Solutions/maplibrex/issues/193
+[#194]: https://github.com/CountlinkX-Solutions/maplibrex/issues/194
 [#202]: https://github.com/CountlinkX-Solutions/maplibrex/issues/202
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.1...HEAD
 [0.7.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.0...v0.7.1

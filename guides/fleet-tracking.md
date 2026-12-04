@@ -1132,8 +1132,10 @@ reaches the map as the vehicle's `alert`, with its next position.
   visible steps there: leave it off, or accept the steps. The points of a
   clustered layer jump. Trails at this size were not measured. A
   clustered layer opens a cluster on a click with
-  `cluster_expand_on_click`, and `layer:cluster_leaves` lists the vehicles
-  a cluster holds (see "Clusters" in `MaplibreX.Components.GeoJSONLayer`).
+  `cluster_expand_on_click`, `layer:cluster_leaves` lists the vehicles a
+  cluster holds, and a `:cluster_marker` slot draws each cluster as HTML,
+  such as its count with a badge for the vehicles in alarm (see "Clusters"
+  in `MaplibreX.Components.GeoJSONLayer`).
 
 Whatever the size, send positions once per interval, and keep the interval
 and `transition` the same.
