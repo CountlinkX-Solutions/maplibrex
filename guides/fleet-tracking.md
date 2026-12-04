@@ -637,7 +637,9 @@ hooks" in the README).
 
 The LiveView follows one vehicle along its route. `MyApp.Routes.route/1`
 stands for the application's routing: it gives the route as a list of
-`[longitude, latitude]` positions.
+`[longitude, latitude]` positions. The map's `center` is assigned once, at
+mount: a `center` that changed with each report would move the camera to
+it each time.
 
 ```elixir
 defmodule MyAppWeb.DeliveryLive do
@@ -653,6 +655,7 @@ defmodule MyAppWeb.DeliveryLive do
 
     {:ok,
      assign(socket,
+       center: vehicle.lng_lat,
        vehicle: vehicle,
        route: route,
        progress: MyApp.Routes.progress(route, vehicle.lng_lat)
@@ -662,7 +665,7 @@ defmodule MyAppWeb.DeliveryLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.map id="fleet-map" center={@vehicle.lng_lat} zoom={14} class="h-[80vh] w-full">
+    <.map id="fleet-map" center={@center} zoom={14} class="h-[80vh] w-full">
       <div
         id="route"
         phx-hook="RouteSource"
