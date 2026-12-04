@@ -453,6 +453,8 @@ export interface FakeCluster {
   leaves: number[];
   /** Its children on the next zoom: indexes of the data's features, or other clusters defined on the source. */
   children?: (number | { cluster: number })[];
+  /** The results of the source's `clusterProperties` for it, beside the four MapLibre always gives (#194). */
+  properties?: Record<string, unknown>;
 }
 
 /** What a GeoJSON source's cluster methods need of its map. */
@@ -475,7 +477,14 @@ function clusterFeatureOf(source: Record<string, any>, clusterId: number): any {
   return {
     type: 'Feature',
     id: clusterId,
-    properties: { cluster: true, cluster_id: clusterId, point_count: count, point_count_abbreviated: abbreviated(count) },
+    // As MapLibre's `getClusterProperties`: the `clusterProperties` results, then the four it always gives over them.
+    properties: {
+      ...cluster.properties,
+      cluster: true,
+      cluster_id: clusterId,
+      point_count: count,
+      point_count_abbreviated: abbreviated(count)
+    },
     geometry: { type: 'Point', coordinates: [...cluster.position] }
   };
 }
@@ -1495,6 +1504,27 @@ export class FakeMap extends Emitter implements ClusterHost {
     }
     return !this.tilesLoading;
   });
+  /**
+   * MapLibre's `querySourceFeatures(sourceId)`: the features of the source
+   * in the tiles that cover the view. For a GeoJSON source, the features of
+   * its data, then, when it clusters, each cluster a test defined
+   * (`defineCluster`), as a query reports it (`clusterFeature`), once for
+   * each of `tileCopies` tiles that hold it (MapLibre gives a feature once
+   * per tile, and a point near a tile's edge is in its neighbour's buffer
+   * too). None for a source not on the map, as in MapLibre (#194). The
+   * `filter` of the parameters is not applied.
+   */
+  querySourceFeatures = vi.fn((sourceId: string, _parameters?: unknown): any[] => {
+    const source = this.sources.get(sourceId);
+    if (source?.type !== 'geojson') return [];
+    const features = dataFeatures(source.data).map((feature) => clone(feature));
+    if (!source.cluster) return features;
+    const copies = source.tileCopies ?? 1;
+    for (const clusterId of source.clusters.keys()) {
+      for (let copy = 0; copy < copies; copy++) features.push(clusterFeatureOf(source, clusterId));
+    }
+    return features;
+  });
   getCanvas = () => this.canvas;
   getCanvasContainer = () => this.canvasContainer;
   getZoom = () => this.zoom;
@@ -1847,6 +1877,9 @@ export class FakeMap extends Emitter implements ClusterHost {
 
   /** Whose answers the cluster methods of the map's GeoJSON sources give: geojson-vt's (maplibre-gl 6, and 5.24.1), or supercluster's, as older 5 releases, with `useClustersOf5` (#178). */
   clusterMajor: 5 | 6 = 6;
+
+  /** Whether `Marker.addTo` names and gives a role to any marker's element, as maplibre-gl 5.15.0 does (`useMarkersOf5`, #194). */
+  markersOf5 = false;
 
   /** The source of MapLibre's worker for the id `id`: the one on the map under that id, which its cluster methods ask. */
   workerSource(id: string): Record<string, any> | undefined {
@@ -2765,6 +2798,16 @@ export function useClustersOf5(map: FakeMap): void {
   map.clusterMajor = 5;
 }
 
+/**
+ * Give `map` the markers of maplibre-gl 5.15.0, whose `Marker.addTo` gives
+ * any marker's element, one of the application's too, `aria-label="Map
+ * marker"` and `role="button"` when it has none; 6.5.0 and 6.20.0 give them
+ * to the default pin alone (#194).
+ */
+export function useMarkersOf5(map: FakeMap): void {
+  map.markersOf5 = true;
+}
+
 /** The size of a map's canvas, in pixels, as `project` and the canvas's `clientWidth` and `clientHeight` give it. */
 export const CANVAS_SIZE = { width: 800, height: 600 };
 
@@ -3121,6 +3164,10 @@ export class Marker extends Emitter {
     if (this.map) this.remove();
     this.map = map;
     this.removed = false;
+    if (map.markersOf5) {
+      if (!this.element.hasAttribute('aria-label')) this.element.setAttribute('aria-label', 'Map marker');
+      if (!this.element.hasAttribute('role')) this.element.setAttribute('role', 'button');
+    }
     map.getCanvasContainer().appendChild(this.element);
     return this;
   });
