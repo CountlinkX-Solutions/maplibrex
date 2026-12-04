@@ -113,7 +113,7 @@ export function clusterKeys(feature: unknown): { cluster_id?: number; point_coun
 }
 
 /** The position of the Point `feature`, if it is one. */
-function pointOf(feature: unknown): [number, number] | undefined {
+export function pointOf(feature: unknown): [number, number] | undefined {
   const geometry = isObject(feature) ? feature.geometry : undefined;
   if (!isObject(geometry) || geometry.type !== 'Point' || !Array.isArray(geometry.coordinates)) return undefined;
   const [lng, lat] = geometry.coordinates;

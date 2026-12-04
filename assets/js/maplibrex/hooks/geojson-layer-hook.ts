@@ -108,6 +108,15 @@
  * (core/label-source.ts, `syncLabels`): it follows new data, `set_data` and
  * `layer:update_data`, and goes when `labelPoints` does, or the layer.
  *
+ * Clusters drawn as HTML (#194). With `data-cluster-template`, the
+ * component's `:cluster_marker` slot rendered as HTML text, a clustered
+ * layer draws each cluster as a marker filled from that template
+ * (core/html-clusters.ts, `syncClusters`), and its filter leaves the
+ * clusters out (`withoutClusters`), the filter given or commanded kept for
+ * the single points. A click on a marker is the layer's click on the
+ * cluster (`clusterClick`): `layer:feature_clicked` and the expansion, as
+ * for a drawn cluster.
+ *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
  * names, or all with `"all"`):
@@ -137,6 +146,7 @@ import { type FeatureCollection, type FeatureId, indexFeatures } from '../core/f
 import { idPlace, noChanges, readChanges, withChanges } from '../core/feature-changes';
 import { FeatureWriter } from '../core/feature-writer';
 import { LabelSource } from '../core/label-source';
+import { type HtmlClustersOptions, HtmlClusters, withoutClusters } from '../core/html-clusters';
 import { FeatureStateTable, needsPromoteId } from '../core/feature-state-table';
 import { type FeatureStateRules, LayerFeatureState } from '../core/layer-feature-state';
 import { LayerHover } from '../core/layer-hover';
@@ -244,6 +254,12 @@ interface GeoJSONLayerHookState {
   hover?: LayerHover;
   /** The source of label points, `<id>-labels`, while `labelPoints` asks for it (#174). */
   labels?: LabelSource;
+  /** The template of the clusters drawn as HTML, from `data-cluster-template`, while the component has the slot (#194). */
+  clusterTemplate?: string;
+  /** The clusters drawn as HTML, while the layer has a template and clusters (#194). */
+  clusters?: HtmlClusters;
+  /** What a click on a cluster drawn as HTML does: the layer's own click on it (#194). */
+  clusterClick: HtmlClustersOptions['onClick'];
 }
 
 interface GeoJSONLayerHookContext extends HookContext {
@@ -378,7 +394,12 @@ function desiredSource(config: GeoJSONLayerConfig, data: ElementData, commanded:
   return { ...config.source, data: commanded.data ? commanded.data.value : data.value };
 }
 
-function desiredLayer(config: GeoJSONLayerConfig, commanded: Commanded): DesiredLayer {
+/**
+ * The layer as its config and the commands want it. With clusters drawn as
+ * HTML (`htmlClusters`, #194), its filter leaves the clusters out, the
+ * filter given or commanded kept for the single points.
+ */
+function desiredLayer(config: GeoJSONLayerConfig, commanded: Commanded, htmlClusters: boolean): DesiredLayer {
   const { id: _id, ...layer } = config.layer;
   const spec: LayerSpec = {
     ...layer,
@@ -393,7 +414,33 @@ function desiredLayer(config: GeoJSONLayerConfig, commanded: Commanded): Desired
       spec.filter = commanded.filter.value;
     }
   }
+  if (htmlClusters) spec.filter = withoutClusters(spec.filter);
   return { spec, beforeId: config.beforeId ?? undefined };
+}
+
+/** The attribute the component renders the template of its `:cluster` slot in (#194). */
+const CLUSTER_TEMPLATE_ATTRIBUTE = 'data-cluster-template';
+
+/** Whether the layer of `config` draws its clusters as HTML from `template` (#194): it has one, and clusters. */
+const htmlClustersOf = (config: GeoJSONLayerConfig, template: string | undefined): boolean =>
+  template !== undefined && config.source.cluster === true;
+
+/**
+ * Keep the clusters drawn as HTML while the layer has a template and
+ * clusters, with its template and how they answer the pointer, and take
+ * them off otherwise (#194).
+ */
+function syncClusters(state: GeoJSONLayerHookState, hook: HookContext): void {
+  const template = state.clusterTemplate;
+  if (template === undefined || !htmlClustersOf(state.config, template)) {
+    state.clusters?.destroy();
+    state.clusters = undefined;
+    return;
+  }
+  state.clusters ??= new HtmlClusters(state.source.mapId, { sourceId: sourceIdOf(state.config), onClick: state.clusterClick });
+  const expand = expandsClusters(state.config);
+  state.clusters.setSettings({ expand, cursor: cursorFor(hook, state.config.cursor) ?? (expand ? 'pointer' : undefined) });
+  state.clusters.setTemplate(template);
 }
 
 /** Drop the commands whose property the new config renders differently: the re-render is newer. */
@@ -422,13 +469,7 @@ function featureListeners(
     click: (e, map) => {
       if (e.features && e.features.length > 0) {
         const feature = e.features[0];
-        push(hook, 'layer:feature_clicked', {
-          ...ids,
-          feature,
-          lngLat: e.lngLat.toArray(),
-          point: [e.point.x, e.point.y],
-          ...clusterKeys(feature)
-        });
+        pushClick(hook, layerId, feature, e.lngLat.toArray(), [e.point.x, e.point.y]);
         clicked(feature, map);
       }
     },
@@ -441,6 +482,14 @@ function featureListeners(
       push(hook, 'layer:feature_mouseleave', ids);
     }
   };
+}
+
+/**
+ * The layer's `layer:feature_clicked` for a click on `feature` at `lngLat`
+ * and `point`; with a cluster's `cluster_id` and `point_count` (#178).
+ */
+function pushClick(hook: HookContext, layerId: string, feature: unknown, lngLat: number[], point: number[]): void {
+  push(hook, 'layer:feature_clicked', { layer_id: layerId, layerId, feature, lngLat, point, ...clusterKeys(feature) });
 }
 
 /** Whether a click on a cluster of the layer of `config` moves the camera to where it breaks apart (#178). */
@@ -468,6 +517,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       }
       const config: GeoJSONLayerConfig = JSON.parse(configText);
       const data = readData(this.el, DATA_ATTRIBUTE, config.source.data);
+      const clusterTemplate = this.el.getAttribute(CLUSTER_TEMPLATE_ATTRIBUTE) ?? undefined;
 
       const mapId = config.mapId || 'default';
       const layerId = config.id;
@@ -548,7 +598,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       const wants = pointerWants(this, listeners, config);
       const pointer = new LayerPointer(mapId, layerId);
       const kept = pointer.layerOptions(hitWidthOf(config.hitWidth), wants);
-      const layer = new ManagedLayer(mapId, layerId, desiredLayer(config, commanded), {
+      const layer = new ManagedLayer(mapId, layerId, desiredLayer(config, commanded, htmlClustersOf(config, clusterTemplate)), {
         label: `GeoJSON layer "${layerId}"`,
         listeners: kept.listeners,
         cursor: kept.cursor
@@ -570,6 +620,12 @@ export const GeoJSONLayerHook: LiveViewHook = {
         pointer,
         stopCommands: () => {},
         stopTaking: () => {},
+        clusterTemplate,
+        // A cluster drawn as HTML is clicked as a drawn one is (#194).
+        clusterClick: (feature, map, at) => {
+          pushClick(this, layerId, feature, at.lngLat, at.point);
+          clicked(feature, map);
+        },
         featureState: readData(this.el, FEATURE_STATE_ATTRIBUTE, undefined),
         featureStates: new LayerFeatureState(
           `<.geojson_layer id="${layerId}">`,
@@ -592,8 +648,10 @@ export const GeoJSONLayerHook: LiveViewHook = {
       state.hover.setHitWidth(hitWidthOf(config.hitWidth));
       state.hover.setEnabled(config.hover === true);
       syncLabels(state);
+      syncClusters(state, this);
 
-      const updateLayer = () => layer.update(desiredLayer(state.config, commanded));
+      const updateLayer = () =>
+        layer.update(desiredLayer(state.config, commanded, htmlClustersOf(state.config, state.clusterTemplate)));
       const commands: [string, (payload: any) => void][] = [
         ['set_paint_property', (payload) => {
           commanded.paint[payload.property] = payload.value;
@@ -698,12 +756,13 @@ export const GeoJSONLayerHook: LiveViewHook = {
       const config: GeoJSONLayerConfig = configText === state.configText ? state.config : JSON.parse(configText);
       const data = readData(this.el, DATA_ATTRIBUTE, config.source.data, state.data);
       const featureState = readData(this.el, FEATURE_STATE_ATTRIBUTE, undefined, state.featureState);
+      const clusterTemplate = this.el.getAttribute(CLUSTER_TEMPLATE_ATTRIBUTE) ?? undefined;
       const previous = { config: state.config, featureState: state.featureState };
 
       dropOutdated(state.commanded, previous.config, config);
       // New data from the server is newer than data a command set.
       if (data !== state.data) state.commanded.data = undefined;
-      Object.assign(state, { config, configText, data, featureState });
+      Object.assign(state, { config, configText, data, featureState, clusterTemplate });
       // Before the source changes, the one it adds getting what the layer holds: with generate_id
       // turned on, the ids held address other features, and go; a new promote_id, or none, decides
       // whether the ids held are drawn.
@@ -715,7 +774,8 @@ export const GeoJSONLayerHook: LiveViewHook = {
       noteIds(state);
       state.source.update(desiredSource(config, data, state.commanded));
       syncLabels(state);
-      state.layer.update(desiredLayer(config, state.commanded));
+      state.layer.update(desiredLayer(config, state.commanded, htmlClustersOf(config, clusterTemplate)));
+      syncClusters(state, this);
       // On the source as it is now; again when generate_id changes, which decides whether the layer takes it.
       if (featureState !== previous.featureState || numbered(config) !== numbered(previous.config)) {
         state.featureStates.attribute(featureState.value);
@@ -750,6 +810,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       state.layer.destroy();
       state.source.destroy();
       state.labels?.destroy();
+      state.clusters?.destroy();
       logger.debug(`[MaplibreX] GeoJSON Layer "${state.layer.id}" destroyed`);
     } catch (error) {
       console.error('[MaplibreX] Error destroying GeoJSON layer:', error);
