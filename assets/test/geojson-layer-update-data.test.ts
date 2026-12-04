@@ -221,6 +221,51 @@ describe('layer:update_data', () => {
   });
 });
 
+/*
+ * MapLibre reports a GeoJSON source idle during the `metadata` event of a
+ * write, before the `content` event that marks its tiles to reload; in
+ * maplibre-gl 6.20.0 a write sent then reaches the worker before those
+ * tiles are marked, and the map keeps drawing the write before it (the
+ * mock's `answerWorker`). A write that waited for the source goes on a
+ * later event of the source, never during `metadata`.
+ */
+describe('writes that wait for MapLibre, which answers as maplibre-gl 6.20.0 does', () => {
+  /** Answer every write the worker holds for the layer's source. */
+  const answerAll = (map: FakeMap) => {
+    while (map.getSource(SOURCE_ID).held.length > 0) map.answerWorker(SOURCE_ID);
+  };
+
+  it.each([
+    ['a layer', {}],
+    ['a clustered layer', { cluster: true, clusterRadius: 50, clusterMaxZoom: 14 }]
+  ])('%s: ten layer:update_data pushes back to back, and the map draws the last', (_what, options) => {
+    const map = register();
+    const m = mountLayer(collection(fleet(20)), options);
+    const source = map.getSource(SOURCE_ID);
+    map.holdWorker(SOURCE_ID);
+
+    for (let x = 1; x <= 10; x++) push(m, { update: [vehicle('v1', 100 + x)] });
+    answerAll(map);
+
+    expect(byId(source.data)['"v1"']).toEqual(vehicle('v1', 110));
+    expect(byId(source.drawn)['"v1"']).toEqual(vehicle('v1', 110));
+    expect(source.writtenInMetadata).toBe(0);
+  });
+
+  it('new data rendered while MapLibre works on the last: the map draws the newest', () => {
+    const map = register();
+    const m = mountLayer(collection(fleet(20)));
+    const source = map.getSource(SOURCE_ID);
+    map.holdWorker(SOURCE_ID);
+
+    for (let x = 1; x <= 3; x++) rerender(m, collection([vehicle('v0', 100 + x), ...fleet(20).slice(1)]));
+    answerAll(map);
+
+    expect(byId(source.drawn)['"v0"']).toEqual(vehicle('v0', 103));
+    expect(source.writtenInMetadata).toBe(0);
+  });
+});
+
 describe('a layer:update_data that is refused', () => {
   /** What the layer logged, one line per refusal. */
   const logged = () => consoleError.mock.calls.map((call) => call.join(' '));

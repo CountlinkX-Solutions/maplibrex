@@ -239,6 +239,22 @@ describe('<.geojson_layer label_points> (#174)', () => {
     expect(Object.keys(labelsOf(labels.data)).sort()).toEqual(['0', '1', '10', '2', '4', '5', '6', '7', '8', '9']);
   });
 
+  it('ten layer:update_data pushes back to back, MapLibre 6.20 answering: the map draws the label where the data has it', () => {
+    // MapLibre 6.20 reports the source idle during the `metadata` event of a write, before the `content`
+    // event that marks its tiles to reload: a write sent then is not drawn (see the mock's `answerWorker`).
+    const map = register();
+    const m = mountLayer(collection(zones(3)));
+    const labels = map.getSource(LABELS_ID);
+    map.holdWorker(LABELS_ID);
+
+    for (let x = 1; x <= 10; x++) m.pushFromServer('layer:update_data', { layer_id: ID, update: [zone(1, 10 + x)] });
+    while (labels.held.length > 0) map.answerWorker(LABELS_ID);
+
+    expect(labelsOf(labels.data)['1']).toEqual([centre(20), { name: 'zone 1' }]);
+    expect(labelsOf(labels.drawn)['1']).toEqual([centre(20), { name: 'zone 1' }]);
+    expect(labels.writtenInMetadata).toBe(0);
+  });
+
   it('set_data: the labels follow the data the command gives', () => {
     const map = register();
     const m = mountLayer(collection(zones(3)));

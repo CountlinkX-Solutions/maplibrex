@@ -310,6 +310,25 @@ describe("writes paced by MapLibre's renders (#181)", () => {
   /** New data for `fleet(5)`: `v0` goes to `x`, and its other properties change, which the source gets at once. */
   const v0To = (x: number) => collection([vehicle('v0', x, { speed: x }), ...fleet(5).slice(1)]);
 
+  it("writes nothing during MapLibre's metadata event of the last write: the next waits for a render", () => {
+    // MapLibre reports the source idle during `metadata`, before `content` marks its tiles to reload; a
+    // write sent then is not drawn by maplibre-gl 6.20.0 (the mock's `answerWorker`). The pacing holds it.
+    const m = mountLayer(collection(fleet(5)));
+    const source = map.getSource(SOURCE_ID);
+    map.holdWorker(SOURCE_ID);
+    rerender(m, v0To(10));
+
+    for (const time of [100, 200, 300, 400, 500]) {
+      frame(time);
+      m.pushFromServer('layer:update_data', { layer_id: ID, update: [vehicle('v1', 20 + time / 100)] });
+      if (source.held.length > 0) map.answerWorker(SOURCE_ID);
+      render();
+    }
+
+    expect(source.updateData.mock.calls.length).toBeGreaterThan(3);
+    expect(source.writtenInMetadata).toBe(0);
+  });
+
   it("after a write, writes a moving layer's source only after a render, never on the frame loop before MapLibre renders", () => {
     const m = mountLayer(collection(fleet(5)));
     const source = map.getSource(SOURCE_ID);

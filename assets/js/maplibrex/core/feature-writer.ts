@@ -28,9 +28,18 @@
  * applies over the added feature; and it throws for an update that removes
  * properties after one that changed none (6.20.0 merges right). So a write
  * by id never goes to a busy source: it waits until the source says it is
- * done (its `sourcedata`, `flush`), and the writes made meanwhile go as one
- * difference. Data without ids goes at once, as before 0.6.0: MapLibre
- * keeps the last one given.
+ * done (its `sourcedata`, `sourceData`), and the writes made meanwhile go
+ * as one difference. Data without ids goes at once, as before 0.6.0:
+ * MapLibre keeps the last one given.
+ *
+ * Not during `metadata`. Once its worker is done with a write, the source
+ * fires `metadata`, then `content`, on which the tile manager marks the
+ * write's tiles to reload (`GeoJSONSource._dispatchWorkerUpdate`,
+ * maplibre-gl 5.15.0 and 6.5.0; `_onWorkerUpdateResult`, 6.20.0), and
+ * reports itself done during both. A write sent during `metadata` reaches
+ * the worker before those tiles are marked: maplibre-gl 6.20.0 then kept
+ * drawing the write before it, until the next one. What waits goes on
+ * `content`, or any later event of the source (`sourceData`).
  *
  * Writes of others. The JavaScript API guide lets an application's code give
  * a component's source data of its own, which then lasts until the next
@@ -352,9 +361,20 @@ export class FeatureWriter {
   }
 
   /**
+   * The source fired `event`, a `sourcedata` of its own: what waits for it
+   * to be done goes now (`flush`), unless `event` is a write's `metadata`,
+   * which comes before the write's tiles are marked to reload (see the
+   * module comment).
+   */
+  sourceData(event: { sourceDataType?: unknown } | undefined): void {
+    if (event?.sourceDataType === 'metadata') return;
+    this.flush();
+  }
+
+  /**
    * Send what waits, if the source is there and done, and its pacing, if
-   * any, lets it go; for each `sourcedata` of the source, after each change,
-   * and when the pacing lets it go.
+   * any, lets it go; for `sourceData`, after each change, and when the
+   * pacing lets it go.
    */
   flush(): void {
     if (this.telling || (!this.dataWaits && this.drawnWaits.size === 0)) return;
