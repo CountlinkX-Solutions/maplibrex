@@ -61,10 +61,11 @@ export class LabelSource {
       inPlace: { data: { method: 'setData', args: (spec) => [spec.data], apply: (source, spec) => writer.write(source, spec) } },
       onAdd: (added, spec) => writer.added(added, spec),
       listeners: {
-        sourcedata: () => {
+        sourcedata: (e) => {
           try {
-            // Labels that waited for MapLibre to be done with the last write go now.
-            writer.flush();
+            // Labels that waited for MapLibre to be done with the last write go now; not during
+            // `metadata`, before that write's tiles are marked to reload (`FeatureWriter.sourceData`).
+            writer.sourceData(e);
           } catch (error) {
             console.error(`[MaplibreX] Error updating GeoJSON source "${this.id}":`, error);
           }

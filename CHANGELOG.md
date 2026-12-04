@@ -48,6 +48,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ArgumentError`: it asks for `draw:mode_changed`, which the toolbar's
   buttons push.
 
+### Fixed
+
+- A `<.geojson_layer>` whose features have ids could go on drawing an
+  earlier version of its data after changes that came in quick
+  succession: new `data`, `set_data/2` or `layer:update_data` while
+  MapLibre was still working on the previous change. The source held the
+  latest data, and the map drew an earlier one until the next change. What
+  waited for MapLibre was written during the source's `metadata` event,
+  which MapLibre fires before the `content` event on which it marks the
+  tiles of the previous change to reload; it is now written on `content`
+  or a later event of the source. A layer with `transition`, unless it is
+  clustered, was not affected: its writes wait for a render.
+
 ## [0.7.1] - 2026-12-04
 
 Drawing, and touch while following. `<.draw>` tells the LiveView when a

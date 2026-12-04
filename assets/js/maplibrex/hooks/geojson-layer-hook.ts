@@ -518,8 +518,9 @@ export const GeoJSONLayerHook: LiveViewHook = {
               // `content`, on which the tiles start reloading, so it finds the source settled before the
               // tiles have the write (`GeoJSONSource._dispatchWorkerUpdate`, maplibre-gl 5.15.0 and 6.5.0).
               if (e?.sourceDataType !== 'metadata') writer.shownIf(() => sourceSettled(map, sourceId));
-              // Data that waited for MapLibre to be done with the last goes now.
-              writer.flush();
+              // Data that waited for MapLibre to be done with the last goes now; not during `metadata`,
+              // before the last write's tiles are marked to reload (`FeatureWriter.sourceData`).
+              writer.sourceData(e);
             } catch (error) {
               console.error(`[MaplibreX] Error updating GeoJSON source "${sourceId}":`, error);
             }
