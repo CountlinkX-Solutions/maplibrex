@@ -34,8 +34,8 @@ end
   into `handle_event/3`.
 - **Small** — the published bundle is about 120 KB (37 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
-- **Complete** — 37 components covering layers, sources, your own icons for
-  symbol layers, controls, a legend, drawing and editing shapes, 3D terrain and sky,
+- **Complete** — 38 components covering layers, sources, your own icons for
+  symbol layers, controls, a legend and a layer switcher, drawing and editing shapes, 3D terrain and sky,
   deck.gl, custom WebGL layers and flows (wind, ocean currents). A map
   can also open with a camera flight (`fly`), stay behind a loading curtain
   (`curtain`) until its first render is complete, and be drawn as a globe
@@ -147,8 +147,9 @@ in its `phx-hook` attribute:
 `DeckGlLayerHook`, `FillExtrusionLayerHook`, `FillLayerHook`,
 `FlowLayerHook`, `FullscreenControlHook`, `GeoJSONLayerHook`,
 `GeolocateControlHook`, `HeatmapLayerHook`, `HillshadeLayerHook`,
-`ImageHook`, `ImageSourceHook`, `LegendHook`, `LineLayerHook`, `MapHook`,
-`MarkerHook`, `NavigationControlHook`, `PopupHook`, `RasterDEMSourceHook`,
+`ImageHook`, `ImageSourceHook`, `LayerSwitcherHook`, `LegendHook`,
+`LineLayerHook`, `MapHook`, `MarkerHook`, `NavigationControlHook`,
+`PopupHook`, `RasterDEMSourceHook`,
 `RasterLayerHook`, `RasterTileSourceHook`, `ScaleControlHook`, `SkyHook`,
 `SymbolLayerHook`, `TerrainControlHook`, `TerrainHook`, `TrailHook`,
 `VectorTileSourceHook`, `VideoSourceHook`, `ZoomRangeHook`.
@@ -370,8 +371,9 @@ to draw
 
 **Controls** — `navigation_control`, `scale_control`, `fullscreen_control`,
 `geolocate_control`, `attribution_control`, `terrain_control`, `control`,
-`control_button`, `control_group`, `zoom_range`, and `legend`, what the
-colours and symbols of the map mean
+`control_button`, `control_group`, `zoom_range`, `legend`, what the
+colours and symbols of the map mean, and `layer_switcher`, which lets the user
+choose the base map and the layers shown
 
 **3D & terrain** — `terrain`, `sky`
 
@@ -439,6 +441,11 @@ for a continuous scale, which LiveView patches as your assigns change; with
 `layers` hides and shows those layers when it is pressed, in the browser: the
 choice is kept for the map, through re-renders, style changes and a map
 rendered again, until your LiveView gives the layer another `visibility`.
+`layer_switcher` puts a button on the map that opens a panel of bases, each a
+style of the map, of which one is shown, and overlays, layers the user turns on
+and off, in groups that turn off as a whole; the browser owns the choice, your
+LiveView hears of it when it asks, and `remember` gives it back on the next
+visit. A legend and a switcher over the same layers stay in step.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on
@@ -447,7 +454,7 @@ the map.
 ## Events
 
 The events a component is asked for (see below) arrive in your LiveView as
-ordinary `handle_event/3` calls. The map, markers, layers, drawings and legends push these:
+ordinary `handle_event/3` calls. The map, markers, layers, drawings, legends and layer switchers push these:
 
 | Event | Payload |
 | --- | --- |
@@ -465,6 +472,8 @@ ordinary `handle_event/3` calls. The map, markers, layers, drawings and legends 
 | `draw:started` / `draw:cancelled` | `%{"draw_id" => id, "mode" => mode}`: the user placed the first point of a polygon, line, rectangle or circle, or gave up that shape before finishing it (Escape, a new `mode`, the drawing set up again or removed); each `draw:started` is followed by one `draw:created` or one `draw:cancelled` |
 | `draw:mode_changed` | `%{"draw_id" => id, "mode" => mode}`: a button of the `toolbar` of a `draw` set the mode (without `mode`), or asks your LiveView for it (with `mode`); `"mode"` is `nil` for none |
 | `legend:layer_toggled` | `%{"legend_id" => id, "layers" => layers, "visible" => visible}`: the user pressed an item of a `legend` that hides and shows `layers`, which are shown now, or not |
+| `layer_switcher:base_changed` | `%{"switcher_id" => id, "key" => key}`, with `"style"` when the base's style is a URL: the user chose a base of a `layer_switcher` |
+| `layer_switcher:overlay_toggled` | `%{"switcher_id" => id, "key" => key, "layers" => layers, "visible" => visible}`: the user turned an overlay of a `layer_switcher` on or off, one event for each overlay its group's checkbox changed |
 
 `map:moved` is debounced by 150 ms so continuous panning does not flood the
 socket.

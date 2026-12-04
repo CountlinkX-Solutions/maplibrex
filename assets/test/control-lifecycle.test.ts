@@ -20,6 +20,7 @@ import {
   ControlHook,
   FullscreenControlHook,
   GeolocateControlHook,
+  LayerSwitcherHook,
   LegendHook,
   NavigationControlHook,
   ScaleControlHook,
@@ -81,6 +82,17 @@ const CASES: [string, ControlCase][] = [
       hook: LegendHook,
       config: {},
       inner: (id) => `<div id="${id}-content" class="maplibrex-legend"><ul id="${id}-items" role="list"></ul></div>`
+    }
+  ],
+  [
+    'LayerSwitcherHook',
+    {
+      hook: LayerSwitcherHook,
+      config: { remember: false, bases: [] },
+      inner: (id) =>
+        `<div id="${id}-content" class="maplibrex-layer-switcher" data-layer-switcher-open="false">` +
+        `<button type="button" id="${id}-button" class="maplibrex-layer-switcher-button" aria-expanded="false" data-layer-switcher-button></button>` +
+        `<div id="${id}-panel" class="maplibrex-layer-switcher-panel" hidden></div></div>`
     }
   ]
 ];

@@ -58,5 +58,6 @@ defmodule MaplibreX.Components do
   defdelegate control_button(assigns), to: MaplibreX.Components.ControlButton
   defdelegate control_group(assigns), to: MaplibreX.Components.ControlGroup
   defdelegate legend(assigns), to: MaplibreX.Components.Legend
+  defdelegate layer_switcher(assigns), to: MaplibreX.Components.LayerSwitcher
   defdelegate image(assigns), to: MaplibreX.Components.Image
 end

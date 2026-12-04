@@ -143,6 +143,25 @@ const { asked, changes, announcers, followers, preparers } = sharedState<StyleCh
 }));
 
 /**
+ * The style each map was last given, as it was given: a URL or a style
+ * object, at its creation (`noteStyle`, by the map hook) or by
+ * `changeStyle`. The layer switcher (#206) shows the base whose style this
+ * is. This copy's own, not shared: only the map hook, in the `maplibrex`
+ * bundle, gives a map its style.
+ */
+const given = new WeakMap<Map, StyleSpecification | string>();
+
+/** Note that `map` was created with `style`. */
+export function noteStyle(map: Map, style: StyleSpecification | string): void {
+  given.set(map, style);
+}
+
+/** The style `map` was last given, by its creation or `changeStyle`, as given; undefined if none was noted. */
+export function styleOf(map: Map): StyleSpecification | string | undefined {
+  return given.get(map);
+}
+
+/**
  * Change the style of `map` to `style` with `map.setStyle(style)`, and hold
  * managed items back until the change has settled. What `beforeStyleChanges`
  * registered runs first, once the change is in progress; the map's
@@ -161,6 +180,7 @@ export function changeStyle(map: Map, style: StyleSpecification | string): void 
   const number = (asked.get(map) ?? 0) + 1;
   asked.set(map, number);
   change.arrived = false;
+  given.set(map, style);
   tell(preparers, map, 'preparing for a style change');
 
   try {

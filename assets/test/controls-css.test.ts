@@ -511,3 +511,111 @@ describe('maplibrex.css: the legend of <.legend> (#177)', () => {
     expect(css('legend-content', 'border', ['(forced-colors:active)'])).toBe('1px solid CanvasText');
   });
 });
+
+describe('maplibrex.css: the layer switcher of <.layer_switcher> (#206)', () => {
+  /** The switcher as the component renders it, in its control (a group) in the corner `corner` of a map. */
+  function switcher(corner = 'top-right'): HTMLElement {
+    const cornerElement = document.createElement('div');
+    cornerElement.className = `maplibregl-ctrl-${corner}`;
+    cornerElement.innerHTML =
+      '<div class="maplibregl-ctrl maplibregl-ctrl-group">' +
+      '<div id="sw" class="maplibrex-layer-switcher" data-layer-switcher-open="true">' +
+      '<button type="button" id="sw-button" class="maplibrex-layer-switcher-button" aria-expanded="true" data-layer-switcher-button><svg id="sw-icon" aria-hidden="true"></svg></button>' +
+      '<div id="sw-panel" class="maplibrex-layer-switcher-panel">' +
+      '<fieldset id="bases" class="maplibrex-layer-switcher-bases"><label id="base" class="maplibrex-layer-switcher-option"><input id="radio" type="radio" name="sw-base"><span>Streets</span></label></fieldset>' +
+      '<fieldset id="group" class="maplibrex-layer-switcher-group"><legend id="heading" class="maplibrex-layer-switcher-heading">' +
+      '<label id="heading-option" class="maplibrex-layer-switcher-option"><input type="checkbox" data-layer-switcher-group="Operation"><span>Operation</span></label></legend>' +
+      '<label id="member" class="maplibrex-layer-switcher-option"><input type="checkbox" data-layer-switcher-overlay="Zones"><span>Zones</span></label></fieldset>' +
+      '<label id="loose" class="maplibrex-layer-switcher-option"><input type="checkbox" data-layer-switcher-overlay="Traffic"><span>Traffic</span></label>' +
+      '</div></div></div>';
+    document.body.appendChild(cornerElement);
+    return document.getElementById('sw')!;
+  }
+
+  const css = (id: string, property: string, media: string[] = []) =>
+    cascaded(document.getElementById(id)!, property, { sheets: SHEETS, media, keepInherit: true });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('lays its button and panel in a column, on the side of its corner, the panel away from the edge of the map', () => {
+    switcher('top-left');
+    expect(css('sw', 'display')).toBe('flex');
+    expect(css('sw', 'flex-direction')).toBe('column');
+    expect(css('sw', 'align-items')).toBe('flex-start');
+    document.body.innerHTML = '';
+
+    switcher('top-right');
+    expect(css('sw', 'align-items')).toBe('flex-end');
+    expect(css('sw', 'flex-direction')).toBe('column');
+    document.body.innerHTML = '';
+
+    switcher('bottom-right');
+    expect(css('sw', 'align-items')).toBe('flex-end');
+    expect(css('sw', 'flex-direction')).toBe('column-reverse');
+    document.body.innerHTML = '';
+
+    switcher('bottom-left');
+    expect(css('sw', 'align-items')).toBe('flex-start');
+    expect(css('sw', 'flex-direction')).toBe('column-reverse');
+  });
+
+  it("draws its button as one of MapLibre's icon buttons, its icon in MapLibre's grey, centred", () => {
+    switcher();
+
+    expect(css('sw-button', 'width')).toBe('29px');
+    expect(css('sw-button', 'height')).toBe('29px');
+    expect(css('sw-button', 'color')).toBe('var(--maplibrex-control-icon-color, #333)');
+    expect(css('sw-icon', 'display')).toBe('block');
+    expect(css('sw-icon', 'margin')).toBe('auto');
+  });
+
+  it("rounds its button with the control's corners, also with the focus, which MapLibre's rules square at the bottom", () => {
+    switcher();
+    const button = document.getElementById('sw-button')!;
+
+    expect(css('sw-button', 'border-radius')).toBe('var(--maplibrex-control-radius, 8px)');
+    button.focus();
+    expect(css('sw-button', 'border-radius')).toBe('var(--maplibrex-control-radius, 8px)');
+  });
+
+  it('scrolls a long panel, and writes it in the map font, in a colour that can be changed', () => {
+    switcher();
+
+    expect(css('sw-panel', 'max-height')).toBe('320px');
+    expect(css('sw-panel', 'overflow-y')).toBe('auto');
+    expect(css('sw-panel', 'color')).toBe('var(--maplibrex-layer-switcher-color, #333)');
+    expect(css('sw-panel', 'display')).toBeUndefined();
+  });
+
+  it('draws its fieldsets without a frame, a line under the bases, and each entry a row of its input and label', () => {
+    switcher();
+
+    for (const id of ['bases', 'group']) {
+      expect(css(id, 'border')).toBe('0');
+      expect(css(id, 'margin')).toBe('0');
+      expect(css(id, 'padding')).toBe('0');
+    }
+    expect(css('heading', 'padding')).toBe('0');
+    expect(css('bases', 'border-bottom')).toBe('1px solid #ddd');
+    expect(css('base', 'display')).toBe('flex');
+    expect(css('base', 'align-items')).toBe('center');
+    expect(css('base', 'cursor')).toBe('pointer');
+  });
+
+  it("indents the overlays of a group under its heading, and not the heading's own checkbox or an overlay without a group", () => {
+    switcher();
+
+    expect(css('member', 'padding-left')).toBe('18px');
+    expect(css('heading-option', 'padding-left')).toBeUndefined();
+    expect(css('loose', 'padding-left')).toBeUndefined();
+    expect(css('heading', 'font-weight')).toBe('600');
+  });
+
+  it('draws its icon in ButtonText with forced colours', () => {
+    switcher();
+
+    expect(css('sw-button', 'color', ['(forced-colors:active)'])).toBe('ButtonText');
+  });
+});

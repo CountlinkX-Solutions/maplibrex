@@ -13,7 +13,7 @@ import { createEventDispatcher } from '../core/event-dispatcher';
 import { isEqual } from '../core/managed-item';
 import { CAMERA_FIELDS, type CameraField, cameraOf, centreMayChangeZoom, sameCameraValue } from '../core/camera-reports';
 import { commandMovesCentre, FollowCamera } from '../core/follow-camera';
-import { announceStyleChanges, changeStyle } from '../core/style-change';
+import { announceStyleChanges, changeStyle, noteStyle } from '../core/style-change';
 import { InitialFlight } from '../core/initial-flight';
 import { MapProjection } from '../core/map-projection';
 import { Curtain } from '../core/curtain';
@@ -338,6 +338,8 @@ export const MapHook: LiveViewHook = {
         // remove it again (#26).
         attributionControl: false
       });
+      // The style the map was given, which a layer switcher shows the base of (#206).
+      noteStyle(map, config.style as any);
 
       // With `fly`, the map now goes to its starting camera, before anything
       // reports the camera to the LiveView, and flies back on its first idle
