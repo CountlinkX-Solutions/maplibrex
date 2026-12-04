@@ -18,7 +18,8 @@ import {
   REMOVED_TWICE,
   ScaleControl,
   type StyleSpec,
-  resetMocks
+  resetMocks,
+  useClustersOf5
 } from './mocks/maplibre-gl';
 import type { FakeProgram, FakeWebGL } from './mocks/webgl';
 import { registerMap, resetEnvironment } from './helpers';
@@ -2911,6 +2912,217 @@ describe('FakeMap feature state', () => {
       'The sourceLayer parameter must be provided for vector source types.',
       'A feature id is required to remove its specific state property.'
     ]);
+  });
+});
+
+// MapLibre answers the cluster methods of a GeoJSON source from its worker,
+// with a promise on both majors (maplibre-gl 6.5.0 and 5.15.0
+// `src/source/geojson_source.ts`): from @maplibre/geojson-vt 6.1.1's
+// `ClusterTileIndex` on 6, from supercluster 8.0.1 on 5 (#178).
+describe('FakeMap cluster methods (#178)', () => {
+  afterEach(resetEnvironment);
+
+  const feature = (id: unknown, lng: number, properties: Record<string, unknown> | null = {}) => ({
+    type: 'Feature',
+    ...(id === undefined ? {} : { id }),
+    geometry: { type: 'Point', coordinates: [lng, 40.4, 650] },
+    properties
+  });
+  const DATA = {
+    type: 'FeatureCollection',
+    features: [feature(1, -3.7, { code: 'A' }), feature('two', -3.6, { code: 'B' }), feature(3, -3.5, { code: 'C' })]
+  };
+
+  /** A map with the clustered source `s`, of `DATA`, and the cluster 101 of its three points; with `spec` over it. */
+  function clustered(spec: Record<string, unknown> = {}, of5 = false): FakeMap {
+    const map = new FakeMap();
+    if (of5) useClustersOf5(map);
+    map.addSource('s', { type: 'geojson', cluster: true, data: DATA, ...spec });
+    map.defineCluster('s', 101, { position: [-3.6, 40.4], expansionZoom: 7, leaves: [0, 1, 2], children: [0, { cluster: 102 }] });
+    map.defineCluster('s', 102, { position: [-3.55, 40.4], expansionZoom: 8, leaves: [1, 2] });
+    return map;
+  }
+
+  /** What `promise` settles with: `['resolved', value]` or `['rejected', error]`. */
+  const settled = (promise: Promise<unknown>) =>
+    promise.then(
+      (value) => ['resolved', value],
+      (error) => ['rejected', error]
+    );
+
+  describe('as maplibre-gl 6.5.0 answers them', () => {
+    it('return promises', () => {
+      const source = clustered().getSource('s');
+
+      expect(source.getClusterExpansionZoom(101)).toBeInstanceOf(Promise);
+      expect(source.getClusterLeaves(101, 10, 0)).toBeInstanceOf(Promise);
+      expect(source.getClusterChildren(101)).toBeInstanceOf(Promise);
+    });
+
+    it('gives the expansion zoom of a cluster', async () => {
+      await expect(clustered().getSource('s').getClusterExpansionZoom(101)).resolves.toBe(7);
+    });
+
+    it('gives the leaves remade from its index: Point geometry through its projection, the properties, the id as MapLibre takes it', async () => {
+      const leaves = await clustered().getSource('s').getClusterLeaves(101, 10, 0);
+
+      expect(leaves.map((leaf: any) => leaf.id)).toEqual([1, 'two', 3]);
+      expect(leaves[0]).toEqual({
+        type: 'Feature',
+        id: 1,
+        properties: { code: 'A' },
+        // `unprojectX(projectX(lng))`, `unprojectY(projectY(lat))`, and no altitude.
+        geometry: { type: 'Point', coordinates: [expect.closeTo(-3.7, 10), expect.closeTo(40.4, 10)] }
+      });
+      expect(leaves[0].geometry.coordinates).toHaveLength(2);
+    });
+
+    it('gives a leaf the promoteId property as its id, and with generateId its place in the data', async () => {
+      const promoted = await clustered({ promoteId: 'code' }).getSource('s').getClusterLeaves(101, 10, 0);
+      const numbered = await clustered({ generateId: true }).getSource('s').getClusterLeaves(101, 10, 0);
+
+      expect(promoted.map((leaf: any) => leaf.id)).toEqual(['A', 'B', 'C']);
+      expect(numbered.map((leaf: any) => leaf.id)).toEqual([0, 1, 2]);
+    });
+
+    it('takes limit and offset as `limit || 10` and `offset || 0`', async () => {
+      const source = clustered().getSource('s');
+      const ids = async (limit: number, offset: number) =>
+        (await source.getClusterLeaves(101, limit, offset)).map((leaf: any) => leaf.id);
+
+      expect(await ids(2, 0)).toEqual([1, 'two']);
+      expect(await ids(2, 1)).toEqual(['two', 3]);
+      expect(await ids(0, 0)).toEqual([1, 'two', 3]);
+      expect(await ids(10, 5)).toEqual([]);
+    });
+
+    it('gives the children: points as leaves, clusters as cluster features', async () => {
+      const children = await clustered().getSource('s').getClusterChildren(101);
+
+      expect(children.map((child: any) => child.id)).toEqual([1, 102]);
+      expect(children[1]).toEqual({
+        type: 'Feature',
+        id: 102,
+        properties: { cluster: true, cluster_id: 102, point_count: 2, point_count_abbreviated: 2 },
+        geometry: { type: 'Point', coordinates: [-3.55, 40.4] }
+      });
+    });
+
+    it('for an id it has no cluster of: a zoom worked out from the id, and no leaves or children', async () => {
+      const source = clustered().getSource('s');
+
+      // `(clusterId - points.length) % 32`, with three points.
+      await expect(source.getClusterExpansionZoom(40)).resolves.toBe(5);
+      expect(await settled(source.getClusterLeaves(40, 10, 0))).toEqual([
+        'rejected',
+        new Error('No cluster with the specified id: 40')
+      ]);
+      expect(await settled(source.getClusterChildren(40))).toEqual([
+        'rejected',
+        new Error('No cluster with the specified id: 40')
+      ]);
+    });
+
+    it('on a source that does not cluster: null', async () => {
+      const map = new FakeMap();
+      map.addSource('s', { type: 'geojson', data: DATA });
+      const source = map.getSource('s');
+
+      await expect(source.getClusterExpansionZoom(101)).resolves.toBeNull();
+      await expect(source.getClusterLeaves(101, 10, 0)).resolves.toBeNull();
+      await expect(source.getClusterChildren(101)).resolves.toBeNull();
+    });
+  });
+
+  describe('as maplibre-gl 5.15.0 answers them (useClustersOf5)', () => {
+    it('gives the leaves as the data has them, the id its own whatever promoteId says', async () => {
+      const leaves = await clustered({ promoteId: 'code' }, true).getSource('s').getClusterLeaves(101, 2, 1);
+
+      expect(leaves).toEqual([DATA.features[1], DATA.features[2]]);
+      expect(leaves[0]).not.toBe(DATA.features[1]);
+    });
+
+    it('gives the expansion zoom of a cluster', async () => {
+      await expect(clustered({}, true).getSource('s').getClusterExpansionZoom(101)).resolves.toBe(7);
+    });
+
+    it('for an id it has no cluster of: an error from each', async () => {
+      const source = clustered({}, true).getSource('s');
+      const error = new Error('No cluster with the specified id.');
+
+      expect(await settled(source.getClusterExpansionZoom(40))).toEqual(['rejected', error]);
+      expect(await settled(source.getClusterLeaves(40, 10, 0))).toEqual(['rejected', error]);
+      expect(await settled(source.getClusterChildren(40))).toEqual(['rejected', error]);
+    });
+
+    it('on a source that does not cluster: a TypeError, its index having no cluster methods', async () => {
+      const map = new FakeMap();
+      useClustersOf5(map);
+      map.addSource('s', { type: 'geojson', data: DATA });
+
+      const [outcome, error] = await settled(map.getSource('s').getClusterLeaves(101, 10, 0));
+      expect(outcome).toBe('rejected');
+      expect(error).toBeInstanceOf(TypeError);
+    });
+  });
+
+  describe('on both', () => {
+    it.each([
+      ['new data', (map: FakeMap) => map.getSource('s').setData(DATA)],
+      ['part of the data', (map: FakeMap) => map.getSource('s').updateData({ remove: [3] })],
+      ['new cluster options', (map: FakeMap) => map.getSource('s').setClusterOptions({ clusterRadius: 20 })]
+    ])('%s clusters the points again: the clusters defined are gone', async (_what, change) => {
+      const map = clustered();
+      change(map);
+
+      expect(await settled(map.getSource('s').getClusterLeaves(101, 10, 0))).toEqual([
+        'rejected',
+        new Error('No cluster with the specified id: 101')
+      ]);
+    });
+
+    it('a source object no longer on the map asks the worker source of its id: the new one, or none', async () => {
+      const map = clustered();
+      const old = map.getSource('s');
+      map.removeSource('s');
+
+      const [outcome, error] = await settled(old.getClusterLeaves(101, 10, 0));
+      expect(outcome).toBe('rejected');
+      expect(error).toBeInstanceOf(TypeError);
+
+      map.addSource('s', { type: 'geojson', cluster: true, data: DATA });
+      map.defineCluster('s', 101, { position: [0, 0], expansionZoom: 3, leaves: [2] });
+      expect((await old.getClusterLeaves(101, 10, 0)).map((leaf: any) => leaf.id)).toEqual([3]);
+    });
+
+    it('draws a cluster as a query reports it, its id its cluster_id, with or without promoteId', () => {
+      for (const spec of [{}, { promoteId: 'code' }]) {
+        const map = clustered(spec);
+        map.addLayer({ id: 'l', type: 'circle', source: 's' });
+        map.drawFeatures('l', [map.clusterFeature('s', 101)]);
+
+        expect(map.queryRenderedFeatures([0, 0], { layers: ['l'] })).toEqual([
+          {
+            type: 'Feature',
+            id: 101,
+            properties: { cluster: true, cluster_id: 101, point_count: 3, point_count_abbreviated: 3 },
+            geometry: { type: 'Point', coordinates: [-3.6, 40.4] }
+          }
+        ]);
+        resetEnvironment();
+      }
+    });
+
+    it('abbreviates a large point count as MapLibre does', () => {
+      const map = new FakeMap();
+      map.addSource('s', { type: 'geojson', cluster: true, data: DATA });
+      const counts = [999, 1250, 12_600].map((count) => {
+        map.defineCluster('s', count, { position: [0, 0], expansionZoom: 1, leaves: Array.from({ length: count }, () => 0) });
+        return map.clusterFeature('s', count).properties.point_count_abbreviated;
+      });
+
+      expect(counts).toEqual([999, '1.3k', '13k']);
+    });
   });
 });
 
