@@ -326,4 +326,120 @@ defmodule MaplibreX.Components.DrawTest do
       end
     end
   end
+
+  describe "draw/1 toolbar (#175)" do
+    # `toolbar` puts a toolbar on the map, in the corner it names: a button
+    # for each mode of `modes`, and one that cancels the shape under way.
+    # Its labels are rendered in the config, in English unless
+    # `toolbar_labels` gives others. Without `mode`, the toolbar sets the
+    # mode in the browser (`setsMode`); with it, the LiveView does, and the
+    # toolbar asks it with draw:mode_changed.
+
+    @english %{
+      "polygon" => "Draw a polygon",
+      "rectangle" => "Draw a rectangle",
+      "circle" => "Draw a circle",
+      "line" => "Draw a line",
+      "point" => "Draw a point",
+      "select" => "Select, move and delete shapes",
+      "cancel" => "Cancel the shape being drawn"
+    }
+
+    test "renders no toolbar by default: the config is as before" do
+      refute Map.has_key?(config(render_draw(base())), "toolbar")
+      refute Map.has_key?(config(render_draw(base(%{mode: :polygon}))), "toolbar")
+    end
+
+    test "renders its corner, the labels of its modes and of cancel, in English, and that it sets the mode" do
+      html = render_draw(base(%{modes: [:polygon, :circle, :select], toolbar: "top-left"}))
+
+      assert config(html)["mode"] == nil
+
+      assert config(html)["toolbar"] == %{
+               "position" => "top-left",
+               "setsMode" => true,
+               "labels" => Map.take(@english, ~w(polygon circle select cancel))
+             }
+    end
+
+    test "takes each of the four corners" do
+      for corner <- ~w(top-left top-right bottom-left bottom-right) do
+        assert %{"position" => ^corner} = config(render_draw(base(%{toolbar: corner})))["toolbar"]
+      end
+    end
+
+    test "has an English label for every mode" do
+      assert config(render_draw(base(%{toolbar: "top-right"})))["toolbar"]["labels"] == @english
+    end
+
+    test "takes other labels, by mode or cancel, as atoms or strings: the others stay English" do
+      labels = %{:polygon => "Dibujar un polígono", "cancel" => "Cancelar", select: "Seleccionar"}
+
+      html =
+        render_draw(
+          base(%{modes: [:polygon, :select], toolbar: "top-left", toolbar_labels: labels})
+        )
+
+      assert config(html)["toolbar"]["labels"] == %{
+               "polygon" => "Dibujar un polígono",
+               "select" => "Seleccionar",
+               "cancel" => "Cancelar"
+             }
+    end
+
+    test "with mode, even nil, leaves the mode to the LiveView: the toolbar asks for it" do
+      for mode <- [nil, :polygon] do
+        html =
+          render_draw(base(%{mode: mode, toolbar: "top-left", events: ["draw:mode_changed"]}))
+
+        assert %{"setsMode" => false} = config(html)["toolbar"]
+      end
+    end
+
+    test "takes draw:mode_changed in events, which events={:all} leaves out" do
+      html = render_draw(base(%{events: ["draw:mode_changed", "draw:created"]}))
+      assert %{"events" => ["draw:mode_changed", "draw:created"]} = config(html)
+    end
+
+    test "raises with mode and a toolbar when events does not name draw:mode_changed, :all included" do
+      for events <- [nil, [], ["draw:created"], :all] do
+        error =
+          assert_raise ArgumentError, fn ->
+            render_draw(base(%{mode: nil, toolbar: "top-left", events: events}))
+          end
+
+        assert error.message =~ ~s(<.draw id="geofences">)
+        assert error.message =~ ~s(add "draw:mode_changed" to events)
+        assert error.message =~ "leave mode out"
+      end
+    end
+
+    test "raises for a toolbar that is not one of the four corners" do
+      for value <- ["middle", :top_left, true, ""] do
+        error = assert_raise ArgumentError, fn -> render_draw(base(%{toolbar: value})) end
+        assert error.message =~ ~s(<.draw id="geofences">: toolbar must be nil or one of)
+        assert error.message =~ ~s("top-left", "top-right", "bottom-left", "bottom-right")
+      end
+    end
+
+    test "raises for labels of something it has no button for, or that are not non-empty strings" do
+      error =
+        assert_raise ArgumentError, fn ->
+          render_draw(base(%{toolbar: "top-left", toolbar_labels: %{freehand: "Freehand"}}))
+        end
+
+      assert error.message =~ ~s(<.draw id="geofences">: toolbar_labels has :freehand)
+      assert error.message =~ ":polygon, :rectangle, :circle, :line, :point, :select, :cancel"
+
+      for labels <- [%{polygon: ""}, %{cancel: :cancel}, [polygon: "Polygon"]] do
+        error =
+          assert_raise ArgumentError, fn ->
+            render_draw(base(%{toolbar: "top-left", toolbar_labels: labels}))
+          end
+
+        assert error.message =~
+                 "toolbar_labels must be a map of mode, or :cancel, to a non-empty string"
+      end
+    end
+  end
 end
