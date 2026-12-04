@@ -789,4 +789,23 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
       assert moduledoc =~ ~r/1,000\s+polygons/
     end
   end
+
+  # Other layer components draw the layer's source by its name (#179): the
+  # docs promise the name, as they promise "<id>-labels", and say what such
+  # a layer draws.
+  test "the docs make the source's name part of the interface, for other layers on it (#179)" do
+    {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
+      Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
+
+    assert moduledoc =~ "## Other layers on its source"
+    assert moduledoc =~ ~s(The layer's source is `"<id>-source"`)
+    assert moduledoc =~ ~r/That name is part\s+of the component's interface/
+    assert moduledoc =~ ~r/stays the same\s+from\s+one\s+release\s+to\s+the\s+next/
+    assert moduledoc =~ ~s(source_id="fleet-source")
+    assert moduledoc =~ "`transition_heading`"
+    assert moduledoc =~ "fleet-tracking.md"
+
+    [doc] = for {{:function, :geojson_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
+    assert doc =~ ~r/see\s+"Other layers on its source"/
+  end
 end

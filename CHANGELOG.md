@@ -64,6 +64,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   clustered, and a trail while what it follows moves were not affected:
   their writes wait for a render.
 
+### Documentation
+
+- The source of a `<.geojson_layer>`, `"<id>-source"`, is part of the
+  component's interface, as `"<id>-labels"` is ([#179]): other layer
+  components can draw it with `source_id`, and the name stays the same
+  from one release to the next. A new section of its docs, "Other layers
+  on its source", says what such a layer draws during a `transition` and
+  with `cluster`, that the two layers share feature state, and what
+  happens to it when the source is replaced.
+
 ## [0.7.1] - 2026-12-04
 
 Drawing, and touch while following. `<.draw>` tells the LiveView when a
@@ -2604,6 +2614,7 @@ First public release.
 [#175]: https://github.com/CountlinkX-Solutions/maplibrex/issues/175
 [#176]: https://github.com/CountlinkX-Solutions/maplibrex/issues/176
 [#178]: https://github.com/CountlinkX-Solutions/maplibrex/issues/178
+[#179]: https://github.com/CountlinkX-Solutions/maplibrex/issues/179
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185
