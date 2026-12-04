@@ -30,7 +30,10 @@
  * - after a change to `modes`, which Terra Draw takes only when it is
  *   created (draw/modes.ts). Every drawing mode is set up, so a shape of a
  *   mode `modes` does not have is shown, and the select mode does not edit
- *   it.
+ *   it;
+ * - when the select mode comes back after `mode` changed during one of its
+ *   drags, which Terra Draw's select mode keeps and would carry on in its
+ *   next drag (#163, `setMode`).
  *
  * A shape the user is drawing when Terra Draw starts again is not finished,
  * and is lost; a selected shape comes back unselected.
@@ -126,6 +129,9 @@ const EDITS = new Set(['dragFeature', 'dragCoordinate', 'dragCoordinateResize', 
 /** Terra Draw's `finish` action for a vertex added at the midpoint of an edge: see `Drawing.pushInserted`. */
 const INSERT_MIDPOINT = 'insertMidpoint';
 
+/** The mode that edits the shapes. */
+const SELECT_MODE: DrawModeName = 'select';
+
 /** One Terra Draw running on a map, from its start to its stop. */
 interface Session {
   map: MapLibreMap;
@@ -134,6 +140,13 @@ interface Session {
   started: boolean;
   /** The shapes a vertex was added to at the midpoint of an edge, not pushed yet: see `Drawing.pushInserted`. */
   inserted: Set<FeatureId>;
+  /**
+   * The select mode has a drag under way, or had one when the mode changed:
+   * from the start of the drag, when the select mode holds the map still,
+   * to its end in the select mode, when it gives the map back. See
+   * `Drawing.setMode`.
+   */
+  selectDrag: boolean;
 }
 
 class Drawing {
@@ -444,7 +457,7 @@ class Drawing {
   private start(map: MapLibreMap): void {
     const { terraDraw, adapter } = this.modules!;
     const config = this.config;
-    const session: Session = { map, started: false, inserted: new Set() };
+    const session: Session = { map, started: false, inserted: new Set(), selectDrag: false };
     this.session = session;
     let registered = false;
 
@@ -458,6 +471,8 @@ class Drawing {
       const setDraggability = mapAdapter.setDraggability.bind(mapAdapter);
       mapAdapter.setDraggability = (enabled) => {
         setDraggability(enabled);
+        // The select mode holds the map still for each of its drags, and gives it back as the drag ends.
+        if (session.draw?.getMode() === SELECT_MODE) session.selectDrag = !enabled;
         if (enabled) this.pushInserted(session);
       };
 
@@ -501,10 +516,32 @@ class Drawing {
     }
   }
 
+  /**
+   * Set the component's mode on the running Terra Draw.
+   *
+   * Terra Draw's select mode ends its drags on the pointer's release only
+   * (`onDragEnd`): stopped during one by a change of mode, it deselects the
+   * shape and keeps the drag, and the release goes to the new mode. Its next
+   * drag would carry on with that one: the vertex dragged before follows the
+   * pointer, or the shape does from where the drag left it (#163). Terra Draw
+   * has no way to end that drag but the release, so when the select mode
+   * comes back after such a drag, Terra Draw starts again instead, with the
+   * shapes the drawing holds, the dragged one as the change of mode pushed
+   * it (`endEdits`). Nothing is lost: the shape being drawn in the mode left
+   * is given up by the change of mode anyway, and the select mode comes
+   * back with nothing selected, as after any change of mode.
+   */
   private setMode(session: Session): void {
     const { mode, modes } = this.config;
+    const name = mode && modes.includes(mode) ? mode : STATIC_MODE;
+    if (name === SELECT_MODE && session.selectDrag && session.draw?.getMode() !== SELECT_MODE) {
+      this.stop(false);
+      this.startWhenReady(session.map);
+      return;
+    }
+
     try {
-      session.draw?.setMode(mode && modes.includes(mode) ? mode : STATIC_MODE);
+      session.draw?.setMode(name);
     } catch (error) {
       console.error(`[MaplibreX] <.draw id="${this.config.id}"> cannot draw in mode ${JSON.stringify(mode)}:`, error);
       return;

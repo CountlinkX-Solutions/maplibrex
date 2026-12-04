@@ -598,6 +598,51 @@ describe('<.draw> events (#121)', () => {
     });
   });
 
+  // Terra Draw's select mode keeps a drag it is stopped during: the next drag would carry it on (#163).
+  describe('the select mode back after a drag the mode changed during (#163)', () => {
+    /** `drawnPolygon()` with its first corner dragged up. */
+    const moved = { type: 'Polygon', coordinates: [[[-3.71, 40.43], [-3.69, 40.41], [-3.69, 40.39], [-3.71, 40.43]]] };
+
+    /** The user starts to drag in the select mode, which holds the map still, or lets go: the map's dragging comes back. */
+    const hold = () => terraDraw().adapter.setDraggability(false);
+    const release = () => terraDraw().adapter.setDraggability(true);
+
+    it('starts Terra Draw again, with the shape as the drag left it, in the select mode, and pushes nothing more', async () => {
+      registerMap();
+      const mounted = await mountDraw({ mode: 'select' });
+      const first = terraDraw();
+      first.finishDrawing(drawnPolygon());
+
+      hold();
+      first.drag(drawnPolygon().id, moved);
+      mounted.update(drawConfig({ mode: 'polygon' }));
+      release();
+      expect(FakeTerraDraw.instances).toHaveLength(1);
+      mounted.update(drawConfig({ mode: 'select' }));
+
+      expect(FakeTerraDraw.instances).toHaveLength(2);
+      expect(first.enabled).toBe(false);
+      expect(terraDraw().added).toEqual([[polygonShape(undefined, moved)]]);
+      expect(terraDraw().getMode()).toBe('select');
+      expect(pushes(mounted).map(([event]) => event)).toEqual(['draw:created', 'draw:updated']);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it('leaves Terra Draw as it is after a drag that ended in the select mode', async () => {
+      registerMap();
+      const mounted = await mountDraw({ mode: 'select' });
+      terraDraw().finishDrawing(drawnPolygon());
+
+      hold();
+      terraDraw().endDrag(drawnPolygon().id, moved);
+      mounted.update(drawConfig({ mode: 'polygon' }));
+      mounted.update(drawConfig({ mode: 'select' }));
+
+      expect(FakeTerraDraw.instances).toHaveLength(1);
+      expect(terraDraw().getMode()).toBe('select');
+    });
+  });
+
   it('pushes draw:deleted with the shape as it was last pushed, for a shape the user deletes', async () => {
     registerMap();
     const mounted = await mountDraw({ mode: 'select' });
