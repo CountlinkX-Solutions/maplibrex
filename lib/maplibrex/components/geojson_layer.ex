@@ -445,6 +445,52 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   `hover/2` is refused there, with an error in the browser console.
 
   #{MaplibreX.Components.HitWidth.section("geojson_layer")}
+  ## Clusters
+
+  With `cluster`, MapLibre draws the points that are close together on
+  the screen as one cluster: a Point of its own, whose properties are
+  `"cluster"` (`true`), `"cluster_id"`, `"point_count"` and
+  `"point_count_abbreviated"` (such as `"1.2k"`), with the results of
+  `cluster_properties` beside them. Paint properties tell the clusters
+  from the points by them, such as
+  `["case", ["has", "point_count"], 18, 6]` for a radius.
+
+  `cluster_expand_on_click` opens a cluster on a click: the camera moves
+  to the cluster at the zoom at which MapLibre breaks it apart, in the
+  browser, with no round trip, as MapLibre's own example of clusters does.
+
+      <.geojson_layer
+        id="places"
+        map_id="my-map"
+        type="circle"
+        data={@places}
+        cluster
+        cluster_expand_on_click
+        paint={%{"circle-radius" => ["case", ["has", "point_count"], 18, 6]}}
+      />
+
+  * The camera eases there, and jumps for visitors who ask their system
+    for less motion (`prefers-reduced-motion: reduce`), as the map's
+    `fly_to/4` does.
+  * A click on a single point does nothing new. `layer:feature_clicked`
+    is pushed as before when `events` names it, for a cluster too.
+  * The cursor is as without it: give `cursor="pointer"` for a pointer
+    over the layer's features.
+  * MapLibre is asked for the zoom when the click comes, and its answer is
+    dropped when, by the time it comes, the layer is gone, the attribute
+    is off, or the layer's source has changed (a map style change, a
+    source replaced); a cluster MapLibre no longer has, after new data,
+    moves nothing.
+  * While the map follows a marker or a feature (`follow` on `<.map>`),
+    the camera keeps it at the centre: the click zooms in about it.
+
+  It needs `cluster`: given without it, it raises an `ArgumentError`.
+
+  The click on a cluster tells the LiveView which cluster it is: the
+  payload of `layer:feature_clicked` gains two keys, `"cluster_id"` and
+  `"point_count"`, when the feature clicked is a cluster, and only then.
+  Its `"feature"` is the cluster, whose `"id"` is its cluster id too, with
+  `promote_id` as well. The payload of a click on a point is as it was.
   """
 
   use Phoenix.Component
@@ -503,6 +549,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     such a map, it raises an `ArgumentError`
   #{Hover.attribute_doc()}
   #{HitWidth.attribute_doc()}
+  * `cluster_expand_on_click` - Whether a click on a cluster moves the
+    camera to the cluster, at the zoom at which MapLibre breaks it apart,
+    in the browser (see "Clusters" in the module docs). Defaults to
+    `false`. It needs `cluster`: without it, it raises an `ArgumentError`
   * `transition` - How long a Point feature with an id takes to move to a
     new position, in milliseconds: instead of jumping, it goes from where
     it is drawn to the new position in a straight line over that time (see
@@ -528,7 +578,9 @@ defmodule MaplibreX.Components.GeoJSONLayer do
 
   The layer emits the following events:
 
-  * `layer:feature_clicked` - Fired when a feature is clicked
+  * `layer:feature_clicked` - Fired when a feature is clicked; for a
+    cluster, with `"cluster_id"` and `"point_count"` too (see "Clusters"
+    in the module docs)
   * `layer:feature_mouseenter` - Fired when mouse enters a feature
   * `layer:feature_mouseleave` - Fired when mouse leaves a feature
   * `layer:source_loaded` - Fired once, with `sourceId`, the first time the
@@ -665,6 +717,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     default: false,
     doc: "whether the feature under the pointer has the feature state `hover`, set in the browser"
 
+  attr :cluster_expand_on_click, :boolean,
+    default: false,
+    doc: "whether a click on a cluster moves the camera to where it breaks apart, in the browser"
+
   def geojson_layer(assigns) do
     # Validate layer type
     unless assigns.type in @valid_types do
@@ -712,6 +768,7 @@ defmodule MaplibreX.Components.GeoJSONLayer do
       |> maybe_put(:transition, transition!(assigns))
       |> maybe_put(:transitionHeading, transition_heading!(assigns))
       |> maybe_put(:transitionMaxDistance, transition_max_distance!(assigns))
+      |> maybe_put(:clusterExpandOnClick, cluster_expand_on_click!(assigns))
 
     config =
       config
@@ -859,6 +916,25 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     raise ArgumentError,
           ~s(<.geojson_layer id="#{assigns.id}">: transition_max_distance must be a positive number of metres, ) <>
             "or nil, got: #{inspect(assigns.transition_max_distance)}"
+  end
+
+  # `cluster_expand_on_click` (#178): true for a clustered layer; false for
+  # none, which leaves the config as 0.6.3 rendered it.
+  defp cluster_expand_on_click!(%{cluster_expand_on_click: expand}) when expand in [false, nil],
+    do: nil
+
+  defp cluster_expand_on_click!(%{cluster_expand_on_click: true, cluster: true}), do: true
+
+  defp cluster_expand_on_click!(%{cluster_expand_on_click: true} = assigns) do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: cluster_expand_on_click needs cluster={true}: ) <>
+            "only a clustered layer has clusters to expand, got: cluster=#{inspect(assigns.cluster)}"
+  end
+
+  defp cluster_expand_on_click!(assigns) do
+    raise ArgumentError,
+          ~s(<.geojson_layer id="#{assigns.id}">: cluster_expand_on_click must be true or false, ) <>
+            "got: #{inspect(assigns.cluster_expand_on_click)}"
   end
 
   # Private helper to conditionally add keys to a map

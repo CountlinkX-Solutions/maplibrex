@@ -110,6 +110,7 @@
  * it does nothing once the source has loaded.
  */
 
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { HookContext, LiveViewHook } from '../types';
 import { type DesiredLayer, type LayerListener, type LayerSpec, ManagedLayer } from '../core/managed-layer';
 import { type InPlaceUpdate, type InPlaceUpdates, ManagedSource, type SourceSpec } from '../core/managed-source';
@@ -123,6 +124,7 @@ import { FeatureStateTable, needsPromoteId } from '../core/feature-state-table';
 import { type FeatureStateRules, LayerFeatureState } from '../core/layer-feature-state';
 import { LayerHover } from '../core/layer-hover';
 import { LayerPointer, type PointerWants, hitWidthOf } from '../core/layer-pointer';
+import { type ClusterSource, clusterKeys, expandCluster } from '../core/layer-clusters';
 import { FEATURE_STATE_COMMANDS, UPDATE_DATA, listenForUnmountedLayerUpdates, refuse, takePushes } from '../core/layer-pushes';
 import { PointTransitions, type TransitionOptions, positionOf } from '../core/point-transitions';
 import { type PublishedPoints, publishPoints } from '../core/point-positions';
@@ -164,6 +166,8 @@ interface GeoJSONLayerConfig {
   hover?: boolean;
   /** How many pixels around what the layer draws answer the pointer (#173); only when set. */
   hitWidth?: number;
+  /** Whether a click on a cluster moves the camera to where it breaks apart (#178); only `true` when set. */
+  clusterExpandOnClick?: boolean;
   /** How long a point takes to move to a new position, in milliseconds (#138). */
   transition?: number | null;
   /** The property holding a point's heading, which turns during a move (#138). */
@@ -357,18 +361,30 @@ function dropOutdated(commanded: Commanded, previous: GeoJSONLayerConfig, next: 
   if (!isEqual(previous.layer.filter, next.layer.filter)) commanded.filter = undefined;
 }
 
-function featureListeners(hook: HookContext, layerId: string): Record<string, LayerListener> {
+/**
+ * The layer's click and hover listeners. A click on a cluster adds its
+ * `cluster_id` and `point_count` to the payload (#178), and `clicked` gets
+ * the feature clicked, for the layer to expand a cluster.
+ */
+function featureListeners(
+  hook: HookContext,
+  layerId: string,
+  clicked: (feature: unknown, map: MapLibreMap) => void
+): Record<string, LayerListener> {
   const ids = { layer_id: layerId, layerId };
 
   return {
-    click: (e) => {
+    click: (e, map) => {
       if (e.features && e.features.length > 0) {
+        const feature = e.features[0];
         push(hook, 'layer:feature_clicked', {
           ...ids,
-          feature: e.features[0],
+          feature,
           lngLat: e.lngLat.toArray(),
-          point: [e.point.x, e.point.y]
+          point: [e.point.x, e.point.y],
+          ...clusterKeys(feature)
         });
+        clicked(feature, map);
       }
     },
     mouseenter: (e) => {
@@ -380,6 +396,21 @@ function featureListeners(hook: HookContext, layerId: string): Record<string, La
       push(hook, 'layer:feature_mouseleave', ids);
     }
   };
+}
+
+/** Whether a click on a cluster of the layer of `config` moves the camera to where it breaks apart (#178). */
+const expandsClusters = (config: GeoJSONLayerConfig): boolean =>
+  config.clusterExpandOnClick === true && config.source.cluster === true;
+
+/**
+ * The pointer listeners and cursor the layer wants: those of the events its
+ * component asks for, and the click for a layer that expands its clusters
+ * (#178), which changes neither the events nor the cursor.
+ */
+function pointerWants(hook: HookContext, listeners: Record<string, LayerListener>, config: GeoJSONLayerConfig): PointerWants {
+  const wanted = featureListenersFor(hook, listeners);
+  if (expandsClusters(config)) wanted.click = listeners.click;
+  return { listeners: wanted, cursor: cursorFor(hook, config.cursor) };
 }
 
 export const GeoJSONLayerHook: LiveViewHook = {
@@ -456,8 +487,19 @@ export const GeoJSONLayerHook: LiveViewHook = {
         }
       });
       managed = source;
-      const listeners = featureListeners(this, layerId);
-      const wants: PointerWants = { listeners: featureListenersFor(this, listeners), cursor: cursorFor(this, config.cursor) };
+      // A click on a cluster of a layer that expands them: the camera goes where it breaks apart, unless
+      // the layer, the setting or the source is not the same by the time MapLibre answers (#178).
+      const clicked = (feature: unknown, map: MapLibreMap) => {
+        const layerState = hook._maplibrex_geojson_layer;
+        const asked = source.ownSource();
+        if (!layerState || !asked || !expandsClusters(layerState.config)) return;
+        expandCluster(map, asked as ClusterSource, feature, () => {
+          const now = hook._maplibrex_geojson_layer;
+          return now === layerState && expandsClusters(now.config) && source.ownSource() === asked;
+        });
+      };
+      const listeners = featureListeners(this, layerId, clicked);
+      const wants = pointerWants(this, listeners, config);
       const pointer = new LayerPointer(mapId, layerId);
       const kept = pointer.layerOptions(hitWidthOf(config.hitWidth), wants);
       const layer = new ManagedLayer(mapId, layerId, desiredLayer(config, commanded), {
@@ -610,10 +652,7 @@ export const GeoJSONLayerHook: LiveViewHook = {
       if (featureState !== previous.featureState || numbered(config) !== numbered(previous.config)) {
         state.featureStates.attribute(featureState.value);
       }
-      state.pointer.set(state.layer, hitWidthOf(config.hitWidth), {
-        listeners: featureListenersFor(this, state.listeners),
-        cursor: cursorFor(this, config.cursor)
-      });
+      state.pointer.set(state.layer, hitWidthOf(config.hitWidth), pointerWants(this, state.listeners, config));
       state.hover?.setHitWidth(hitWidthOf(config.hitWidth));
       state.hover?.setEnabled(config.hover === true);
     } catch (error) {
