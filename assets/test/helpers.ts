@@ -6,6 +6,7 @@ import { Attribution } from '../js/maplibrex/core/attribution';
 import { resetDebug } from '../js/maplibrex/core/logger';
 import { stopAllMoves } from '../js/maplibrex/core/movement';
 import { forgetFeatureStateRecords } from '../js/maplibrex/core/feature-state-table';
+import { forgetLayerVisibility } from '../js/maplibrex/core/layer-visibility';
 import { MapHooks } from '../js/maplibrex';
 import { FakeMap, type FakeMapOptions, resetMocks } from './mocks/maplibre-gl';
 
@@ -314,6 +315,8 @@ export function resetEnvironment(): void {
   stopAllMoves();
   // The feature state records follow maps through the registry (#170).
   forgetFeatureStateRecords();
+  // The visibility the user chose is kept by map id (#177).
+  forgetLayerVisibility();
   MapManager.clear();
   Attribution.clear();
   resetDebug();

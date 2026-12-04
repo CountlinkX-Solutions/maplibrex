@@ -2073,6 +2073,19 @@ export class FakeMap extends Emitter implements ClusterHost {
     if (layer) layer.layout = withProperty(layer.layout, name, value);
     return this;
   });
+  /**
+   * MapLibre's `getLayoutProperty`: the value the layer's layout has, or
+   * `undefined` (`visibility` too, when none was given); an error event for
+   * a layer that is not on the map.
+   */
+  getLayoutProperty = vi.fn((id: string, name: string): unknown => {
+    const layer = this.layers.get(id);
+    if (!layer) {
+      this.fireError(`Cannot get style of non-existing layer "${id}".`);
+      return undefined;
+    }
+    return layer.layout?.[name];
+  });
   setFilter = vi.fn((id: string, filter?: unknown) => {
     this.logStyleCall(`setFilter ${id}`);
     const layer = this.styledLayer(id, `Cannot filter non-existing layer "${id}".`);

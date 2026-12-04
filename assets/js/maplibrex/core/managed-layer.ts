@@ -70,6 +70,15 @@
  * change, or re-added by `update()`) goes under the first of them added after
  * it that is in place, whatever order they come back in.
  *
+ * The visibility the user chose (#177; core/layer-visibility.ts). A legend
+ * entry or a layer switcher overlay may hide or show the layer in the
+ * browser. The layer is added with that choice in its layout (a custom
+ * layer gets it as it is added), so it is never drawn otherwise in
+ * between; `update()` tells the record the `visibility` the LiveView gives
+ * the layer, and a new one replaces the choice before it applies; while a
+ * choice stands, a change of `visibility` that says the same as before
+ * (none given, then `"visible"`) is not applied over it.
+ *
  * A custom layer and style changes (#27). A style diff does not see custom
  * layers (MapLibre leaves them out of the style it diffs): it neither removes
  * one nor puts it back, and the new style's layers go above it, so it ends up
@@ -85,6 +94,7 @@ import type { AddLayerObject, CustomLayerInterface, FilterSpecification, Map } f
 import type { LayoutPropertyName, PaintPropertyName } from '../types';
 
 import { claimCursor, releaseCursor } from './canvas-cursor';
+import { type KeptLayer, chosenVisibility, keepVisibility } from './layer-visibility';
 import { logger } from './logger';
 import { ManagedItem, isEqual, sameListeners } from './managed-item';
 import { ManagedSource } from './managed-source';
@@ -195,6 +205,11 @@ export function diffLayer(previous: DesiredLayer, next: DesiredLayer): LayerChan
   return changes;
 }
 
+/** The `visibility` the LiveView gives the layer `desired` describes, in its layout; none for a custom layer. */
+function statedVisibility(desired: DesiredLayer): unknown {
+  return desired.custom ? undefined : desired.spec.layout?.visibility;
+}
+
 /**
  * Whether `a` and `b` are the same desired layer: equal specs and `beforeId`,
  * and the same custom layer object, if any (compared by identity: it holds
@@ -241,6 +256,8 @@ export class ManagedLayer extends ManagedItem {
   /** The layer listeners as attached at the first add to the map, kept for `destroy()` to detach. */
   private attachedListeners: [string, (event: any) => void][] = [];
   private listenersAttached = false;
+  /** The layer in the record of the visibility the user chose (core/layer-visibility.ts). */
+  private readonly visibility: KeptLayer;
 
   /**
    * Start keeping layer `id` on map `mapId`: it is added as soon as the map is
@@ -259,6 +276,7 @@ export class ManagedLayer extends ManagedItem {
     this.label = options.label ?? `layer "${id}"`;
     this.listeners = { ...options.listeners };
     this.cursor = options.cursor;
+    this.visibility = keepVisibility(mapId, id, statedVisibility(desired));
     this.start();
   }
 
@@ -276,6 +294,8 @@ export class ManagedLayer extends ManagedItem {
    */
   update(desired: DesiredLayer): void {
     if (this.destroyed || sameLayer(this.desired, desired)) return;
+    // A new `visibility` from the LiveView replaces the one the user chose, before it applies.
+    this.visibility.stated(statedVisibility(desired));
     this.desired = desired;
     this.refused = false;
     this.whenStyleSettles(() => this.sync());
@@ -357,6 +377,7 @@ export class ManagedLayer extends ManagedItem {
     this.destroyed = true;
     this.stopWatching();
 
+    this.visibility.release();
     const map = this.map;
     if (!map) return;
     this.detachListeners(map);
@@ -452,12 +473,17 @@ export class ManagedLayer extends ManagedItem {
 
   private add(map: Map): void {
     const { spec, custom } = this.desired;
-    map.addLayer(custom ?? ({ id: this.id, ...spec } as AddLayerObject), this.placeBefore(map));
+    // With the visibility the user chose, so that it is never drawn otherwise.
+    const chosen = chosenVisibility(this.mapId, this.id);
+    const layout = chosen && !custom ? { ...spec.layout, visibility: chosen } : spec.layout;
+    map.addLayer(custom ?? ({ id: this.id, ...spec, ...(layout && { layout }) } as AddLayerObject), this.placeBefore(map));
     const layer = map.getLayer(this.id);
     if (!layer) {
       this.refused = true;
       return;
     }
+    // A custom layer object has no layout: its visibility is set once it is on the map.
+    if (chosen && custom) map.setLayoutProperty(this.id, 'visibility', chosen);
     this.claim(layer);
     this.applied = this.desired;
     this.displaced = false;
@@ -532,6 +558,8 @@ export class ManagedLayer extends ManagedItem {
           map.setPaintProperty(this.id, change.name as PaintPropertyName, change.value as never);
           break;
         case 'layout':
+          // The LiveView gives the same visibility as before (see `update`): the user's choice stands.
+          if (change.name === 'visibility' && chosenVisibility(this.mapId, this.id)) break;
           map.setLayoutProperty(this.id, change.name as LayoutPropertyName, change.value as never);
           break;
         case 'filter':
