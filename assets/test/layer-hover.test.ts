@@ -535,11 +535,13 @@ describe('how a hover ends', () => {
     expect(details().at(-1)).toEqual({ layer_id: 'zones', feature_id: null });
   });
 
-  it('the hovered feature leaving the data ends the pointer hover once the source has the new data', () => {
+  it('the hovered feature leaving the data ends the pointer hover once the source has the new data', async () => {
     const { map } = hoveredZones();
 
     DRAWN[1] = [];
     map.emit('sourcedata', { type: 'sourcedata', dataType: 'source', sourceId: 'zones-source', isSourceLoaded: true });
+    // Asked once the event's other listeners have had it.
+    await Promise.resolve();
     DRAWN[1] = [A];
 
     expect(map.getFeatureState(zone('A'))).toEqual({});
@@ -654,7 +656,7 @@ describe('string ids that MapLibre reports as 0', () => {
     expect(logged(consoleWarn)[2]).toMatch(/feature state for "Z-1": MapLibre draws the state of a feature by its "id" only/);
   });
 
-  it('ids that are numbers, or strings of one, are lit; data that brings such a string ends a hover', () => {
+  it('ids that are numbers, or strings of one, are lit; data that brings such a string ends a hover', async () => {
     const { map, m } = mountPlain([21, '7']);
     let under = [point(21, 0)];
     map.drawFeatures('zones', () => under);
@@ -669,6 +671,7 @@ describe('string ids that MapLibre reports as 0', () => {
     );
     under = [point('Z-1', 1)];
     map.emit('sourcedata', { type: 'sourcedata', dataType: 'source', sourceId: 'zones-source', isSourceLoaded: true });
+    await Promise.resolve();
 
     expect(map.getFeatureState({ source: 'zones-source', id: 7 })).toEqual({});
     expect(details()).toEqual([

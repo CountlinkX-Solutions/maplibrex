@@ -621,3 +621,111 @@ describe('the camera update function', () => {
     expect(map.transformCameraUpdate).toBeNull();
   });
 });
+
+describe('hover on a followed layer (#171)', () => {
+  /** The pointer rests at the centre of the canvas, where the camera keeps the followed point. */
+  const pointerRests = (map: FakeMap) =>
+    map.emit('mousemove', { type: 'mousemove', point: { x: 400, y: 300 }, originalEvent: { timeStamp: 1e9 } });
+  const v1 = (at: [number, number]) => vehicle(undefined, at, { vid: 'V-1' });
+  const byVid = { source: { promoteId: 'vid' } };
+  const hovering = { ...byVid, options: { hover: true } };
+
+  /** The `feature_id` of each `maplibrex:feature_hovered` the window heard. */
+  let heard: unknown[];
+  const onHovered = (event: Event) => heard.push((event as CustomEvent).detail.feature_id);
+  /** Where the tiles of the source hold V-1: MapLibre draws it there, wherever the camera is. */
+  let tiles: [number, number];
+
+  beforeEach(() => {
+    heard = [];
+    window.addEventListener('maplibrex:feature_hovered', onHovered);
+  });
+
+  afterEach(() => window.removeEventListener('maplibrex:feature_hovered', onHovered));
+
+  /** Layer `layerId` draws V-1 under the pointer while the camera is on V-1 as the tiles hold it. */
+  function drawnUnderPointer(map: FakeMap, layerId: string): void {
+    map.drawFeatures(layerId, () =>
+      tiles[0] === map.center[0] && tiles[1] === map.center[1] ? [{ type: 'Feature', properties: { vid: 'V-1' }, geometry: null }] : []
+    );
+  }
+
+  /**
+   * MapLibre takes the last write of the source as maplibre-gl 5 and 6 do
+   * (see `mapLibreDrawsTheWrite`): `metadata`; `content`, on which the
+   * tiles take the write, the one under the pointer first; a tile, still
+   * loading the others; the last tile, the source settled, on which the
+   * follow camera moves. `between` runs after each event but the last.
+   */
+  function drawsTheWrite(map: FakeMap, between: () => void = () => {}): void {
+    const sourceId = `${FLEET}-source`;
+    const event = (extra: Record<string, unknown>) => map.emit('sourcedata', { type: 'sourcedata', sourceId, dataType: 'source', ...extra });
+    map.getSource(sourceId).workerBusy = false;
+    event({ sourceDataType: 'metadata', isSourceLoaded: true });
+    between();
+    map.setTilesLoading(true);
+    tiles = map.getSource(sourceId).data.features[0].geometry.coordinates;
+    event({ sourceDataType: 'content', isSourceLoaded: false });
+    between();
+    event({ tile: {}, isSourceLoaded: false });
+    between();
+    map.setTilesLoading(false);
+    event({ tile: {}, isSourceLoaded: true });
+  }
+
+  it('the pointer resting on the followed point keeps it lit as MapLibre draws each write: no null in between', async () => {
+    const { map } = mountMap({ follow: feature('V-1') });
+    const layer = mountLayer([v1(FAR)], hovering);
+    tiles = FAR;
+    drawnUnderPointer(map, FLEET);
+    settle(map);
+    pointerRests(map);
+    expect(heard).toEqual(['V-1']);
+
+    for (const x of [1.5, 2, 2.5]) {
+      rerenderLayer(layer, [v1([x, 0])], hovering);
+      drawsTheWrite(map);
+      await Promise.resolve();
+      expect(map.center).toEqual([x, 0]);
+    }
+
+    expect(heard).toEqual(['V-1']);
+    expect(map.getFeatureState({ source: `${FLEET}-source`, id: 'V-1' })).toEqual({ hover: true });
+  });
+
+  it('a layer whose listeners come before the camera’s, hovering the followed point: no null either', async () => {
+    const { map } = mountMap({ follow: feature('V-1') });
+    // Mounted before the layer that owns the source: its listeners go on the map before the camera's.
+    track(mountHook(CircleLayerHook, { id: 'rings', mapId: 'map', sourceId: `${FLEET}-source`, paint: {}, layout: {}, hover: true }));
+    const layer = mountLayer([v1(FAR)], byVid);
+    tiles = FAR;
+    drawnUnderPointer(map, 'rings');
+    settle(map);
+    pointerRests(map);
+    expect(heard).toEqual(['V-1']);
+
+    for (const x of [1.5, 2, 2.5]) {
+      rerenderLayer(layer, [v1([x, 0])], byVid);
+      drawsTheWrite(map);
+      await Promise.resolve();
+    }
+
+    expect(heard).toEqual(['V-1']);
+  });
+
+  it('not followed: the point leaving the still pointer ends the hover once MapLibre has drawn the write, not before', async () => {
+    const { map } = mountMap({ center: FAR });
+    const layer = mountLayer([v1(FAR)], hovering);
+    tiles = FAR;
+    drawnUnderPointer(map, FLEET);
+    settle(map);
+    pointerRests(map);
+
+    rerenderLayer(layer, [v1([1.5, 0])], hovering);
+    drawsTheWrite(map, () => expect(heard).toEqual(['V-1']));
+    await Promise.resolve();
+
+    expect(heard).toEqual(['V-1', null]);
+    expect(map.getFeatureState({ source: `${FLEET}-source`, id: 'V-1' })).toEqual({});
+  });
+});
