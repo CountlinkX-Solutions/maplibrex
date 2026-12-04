@@ -90,6 +90,9 @@ defmodule MaplibreX.Components.Draw do
   shape still being drawn is given up. A shape being dragged in the select
   mode stays where the drag left it, and its edit is pushed (see Events);
   that drag is over, and the next drag in the select mode starts afresh.
+  When the select mode comes back after a drag that a change of mode
+  interrupted, the drawing is started again and the shapes are redrawn,
+  absent for a frame or two.
   The shapes also stay through a map style change and on a map rendered
   again under the same id. They are kept in the browser: to keep them
   across reloads, the LiveView stores them from the events below, and gives
@@ -106,11 +109,18 @@ defmodule MaplibreX.Components.Draw do
     midpoint of an edge, which adds a corner and moves it. A new `mode`
     during a drag ends it: the shape is pushed then, if the drag changed it
   * `draw:deleted` - The user deleted a shape
+  * `draw:started` - The user placed the first point of a new polygon,
+    line, rectangle or circle. A point, finished by the click that places
+    it, has none
+  * `draw:cancelled` - A shape under way was given up, and is no shape:
+    Escape, a new `mode`, or the drawing set up again (a new `modes`, a map
+    style change) or removed before the shape was finished
 
-  Each payload is `%{"draw_id" => id, "feature" => feature}`: the component's
-  id, and the shape as a GeoJSON feature, as it is after the edit, or as it
-  was when it was deleted. Its `"id"` is the id `features` gave it,
-  unchanged, an integer or a string; a shape the user drew has a UUID, which
+  The payload of the first three is
+  `%{"draw_id" => id, "feature" => feature}`: the component's id, and the
+  shape as a GeoJSON feature, as it is after the edit, or as it was when it
+  was deleted. Its `"id"` is the id `features` gave it, unchanged, an
+  integer or a string; a shape the user drew has a UUID, which
   stays the same through its edits, until the LiveView replies to its
   `draw:created` with an id of its own (see Features). Its `"properties"` hold `"mode"`,
   the mode it was drawn in (`"polygon"`, `"rectangle"`, `"circle"`,
@@ -132,6 +142,37 @@ defmodule MaplibreX.Components.Draw do
   points, in metres, to the centimetre. A rectangle is a polygon of 4
   corners, a line a `LineString` and a point a `Point`. The other properties
   of a feature given in `features` come back as they were given.
+
+  `draw:started` and `draw:cancelled` carry
+  `%{"draw_id" => id, "mode" => mode}`, the mode the shape is drawn in
+  (`"polygon"`, `"rectangle"`, `"circle"` or `"line"`). Each
+  `draw:started` is followed by exactly one `draw:created`, when the user
+  finishes the shape, or one `draw:cancelled`; editing a shape in the
+  select mode pushes neither. A component removed with a shape under way
+  pushes `draw:cancelled` as it goes, which is dropped when its LiveView is
+  going too. These two are pushed only when `events` names them:
+  `events={:all}` leaves them out, as a LiveView written for it before
+  0.7.1 has no clause for them. A form beside the map can follow the shape
+  being drawn:
+
+      <.draw
+        id="geofences"
+        map_id="map"
+        mode={@mode}
+        events={["draw:started", "draw:cancelled", "draw:created"]}
+      />
+
+      def handle_event("draw:started", %{"mode" => mode}, socket) do
+        {:noreply, assign(socket, :form, %{mode: mode})}
+      end
+
+      def handle_event("draw:cancelled", %{"mode" => _mode}, socket) do
+        {:noreply, assign(socket, :form, nil)}
+      end
+
+      def handle_event("draw:created", %{"feature" => feature}, socket) do
+        {:noreply, socket |> assign(:form, nil) |> update(:geofences, &[feature | &1])}
+      end
 
   ## Features
 
