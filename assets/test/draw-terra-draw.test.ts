@@ -315,6 +315,70 @@ describe('<.draw> with Terra Draw (#121)', () => {
       expect(drawn(map, 'polygon')['7'].geometry).toEqual(square.geometry);
       expect(error).not.toHaveBeenCalled();
     });
+
+    // Terra Draw's select mode, stopped by the mode change, keeps the drag: the release goes to the new mode (#163).
+    describe('the next drag in the select mode starts afresh (#163)', () => {
+      /** The square once its first corner is dragged 30 pixels up. */
+      const cornerUp = [[[0.1, -0.07], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.07]]];
+      /** The square moved 30 pixels up. */
+      const squareUp = [[[0.1, -0.07], [0.3, -0.07], [0.3, -0.27], [0.1, -0.27], [0.1, -0.07]]];
+
+      /** `rings`, to the micro-degree: Terra Draw moves a whole shape in Web Mercator. */
+      const near = (rings: number[][][]) => rings.map((ring) => ring.map((position) => position.map((n) => expect.closeTo(n, 6))));
+
+      /** The user presses at (x, y), drags the pointer to (x + dx, y) in five moves, and lets go. */
+      function dragRight(map: FakeMap, x: number, y: number, dx: number): void {
+        pointer(map, 'pointerdown', x, y);
+        for (const step of [1, 2, 3, 4, 5]) pointer(map, 'pointermove', x + (dx * step) / 5, y);
+        pointer(map, 'pointerup', x + dx, y);
+      }
+
+      it('after a corner: dragging the shape moves the shape, not that corner', async () => {
+        const map = mapForDrawing();
+        const mounted = await mountDraw({ mode: 'select', events: 'all' }, [square]);
+        click(map, 200, 200);
+        pointer(map, 'pointerdown', 100, 100);
+        for (const dy of [10, 20, 30]) pointer(map, 'pointermove', 100, 100 - dy);
+        setMode(mounted, 'polygon');
+        pointer(map, 'pointerup', 100, 70);
+
+        setMode(mounted, 'select');
+        click(map, 200, 200);
+        // The drag starts at the first move, 10 pixels on: the shape follows the pointer from there.
+        dragRight(map, 200, 200, 50);
+        await settle();
+
+        const moved = near([[[0.14, -0.07], [0.34, -0.1], [0.34, -0.3], [0.14, -0.3], [0.14, -0.07]]]);
+        expect(pushes(mounted)).toEqual([
+          ['draw:updated', { draw_id: 'geo', feature: expect.objectContaining({ id: 7, geometry: { type: 'Polygon', coordinates: cornerUp } }) }],
+          ['draw:updated', { draw_id: 'geo', feature: expect.objectContaining({ id: 7, geometry: { type: 'Polygon', coordinates: moved } }) }]
+        ]);
+        expect(drawn(map, 'polygon')['7'].geometry.coordinates).toEqual(moved);
+        expect(error).not.toHaveBeenCalled();
+      });
+
+      it('after the shape: a drag away from it leaves it where it is', async () => {
+        const map = mapForDrawing();
+        const mounted = await mountDraw({ mode: 'select', events: 'all' }, [square]);
+        click(map, 200, 200);
+        pointer(map, 'pointerdown', 200, 200);
+        for (const dy of [10, 20, 30, 40]) pointer(map, 'pointermove', 200, 200 - dy);
+        setMode(mounted, 'polygon');
+        pointer(map, 'pointerup', 200, 160);
+
+        setMode(mounted, 'select');
+        click(map, 200, 150);
+        // Off the shape, which stays selected: the map pans, in a browser.
+        dragRight(map, 500, 500, 50);
+        await settle();
+
+        expect(pushes(mounted)).toEqual([
+          ['draw:updated', { draw_id: 'geo', feature: expect.objectContaining({ id: 7, geometry: { type: 'Polygon', coordinates: near(squareUp) } }) }]
+        ]);
+        expect(drawn(map, 'polygon')['7'].geometry.coordinates).toEqual(near(squareUp));
+        expect(error).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it('after a style change, Terra Draw takes the shapes back: a point drawn before can be selected and deleted', async () => {

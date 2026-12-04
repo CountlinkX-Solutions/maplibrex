@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- In the select mode of `<.draw>`, the first drag after `mode` changed
+  during a drag starts afresh ([#163]). Terra Draw's select mode kept the
+  drag the change of mode stopped, and its next drag carried it on:
+  dragging the shape moved the corner dragged before to the pointer, and
+  the shape stayed; after a drag of the whole shape, a drag elsewhere on
+  the map moved the shape. When the select mode comes back after such a
+  drag, Terra Draw is now started again, with the shapes as they are.
+
 ## [0.7.0] - 2026-12-03
 
 The features of a layer answer the pointer and the LiveView. A layer
@@ -2459,6 +2469,7 @@ First public release.
 [#156]: https://github.com/CountlinkX-Solutions/maplibrex/issues/156
 [#157]: https://github.com/CountlinkX-Solutions/maplibrex/issues/157
 [#161]: https://github.com/CountlinkX-Solutions/maplibrex/issues/161
+[#163]: https://github.com/CountlinkX-Solutions/maplibrex/issues/163
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
 [#170]: https://github.com/CountlinkX-Solutions/maplibrex/issues/170
 [#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171

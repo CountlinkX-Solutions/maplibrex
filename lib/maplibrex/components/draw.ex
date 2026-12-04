@@ -88,7 +88,8 @@ defmodule MaplibreX.Components.Draw do
 
   A new `mode` applies to the drawing as it is: the shapes stay, and only a
   shape still being drawn is given up. A shape being dragged in the select
-  mode stays where the drag left it, and its edit is pushed (see Events).
+  mode stays where the drag left it, and its edit is pushed (see Events);
+  that drag is over, and the next drag in the select mode starts afresh.
   The shapes also stay through a map style change and on a map rendered
   again under the same id. They are kept in the browser: to keep them
   across reloads, the LiveView stores them from the events below, and gives
