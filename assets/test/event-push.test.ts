@@ -49,7 +49,7 @@ vi.mock('../js/maplibrex/utils/deckgl-layer-factory', () => ({
 }));
 
 import { MapManager } from '../js/maplibrex/core/map-manager';
-import { push, pushAnswer, pushNamed } from '../js/maplibrex/core/push';
+import { push, pushAnswer } from '../js/maplibrex/core/push';
 import {
   BackgroundLayerHook,
   CircleLayerHook,
@@ -729,45 +729,6 @@ describe('pushAnswer sends an answer the application asked for, whatever the eve
       {}
     );
     const rejected = pushAnswer(hook(() => Promise.reject(new Error('push timeout'))), 'layer:cluster_leaves_loaded', {});
-
-    expect(thrown).toBe(false);
-    await expect(rejected).resolves.toBeUndefined();
-  });
-});
-
-describe('pushNamed sends an event only when the events list names it: "all" leaves it out (#176)', () => {
-  const hook = (pushEvent: (...args: any[]) => unknown, config?: Record<string, unknown>) => {
-    const el = document.createElement('div');
-    if (config) el.dataset.config = JSON.stringify(config);
-    return { el, pushEvent: pushEvent as any };
-  };
-
-  it('sends it for a list that names it, as push does', () => {
-    const pushEvent = vi.fn();
-
-    expect(pushNamed(hook(pushEvent, { events: ['draw:started'] }), 'draw:started', { a: 1 })).toBe(true);
-    expect(pushEvent.mock.calls).toEqual([['draw:started', { a: 1 }]]);
-  });
-
-  it('sends nothing for "all", a list without it, an empty list or no config', () => {
-    const pushEvent = vi.fn();
-
-    for (const config of [{ events: 'all' }, { events: ['draw:created'] }, { events: [] }, undefined]) {
-      expect(pushNamed(hook(pushEvent, config), 'draw:started', {})).toBe(false);
-    }
-    expect(pushEvent).not.toHaveBeenCalled();
-  });
-
-  it('drops one that cannot be delivered quietly', async () => {
-    const named = { events: ['draw:started'] };
-    const thrown = pushNamed(
-      hook(() => {
-        throw new Error('view gone');
-      }, named),
-      'draw:started',
-      {}
-    );
-    const rejected = pushNamed(hook(() => Promise.reject(new Error('push timeout')), named), 'draw:started', {});
 
     expect(thrown).toBe(false);
     await expect(rejected).resolves.toBeUndefined();

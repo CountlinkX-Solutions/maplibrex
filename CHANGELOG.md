@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `<.draw events={:all}>` pushes every event of the component, including
+  `draw:started`, `draw:cancelled` and `draw:mode_changed`, which 0.7.1
+  added and left out of `:all` ([#202]). This breaks an application with
+  `<.draw events={:all}>`: its LiveView crashes on the first of these
+  events it has no `handle_event/3` clause for. Such an application adds
+  the three clauses, which may do nothing:
+
+  ```elixir
+  def handle_event("draw:started", %{"draw_id" => _, "mode" => _}, socket), do: {:noreply, socket}
+  def handle_event("draw:cancelled", %{"draw_id" => _, "mode" => _}, socket), do: {:noreply, socket}
+  def handle_event("draw:mode_changed", %{"draw_id" => _, "mode" => _}, socket), do: {:noreply, socket}
+  ```
+
+  An application that names its events in a list sees no change. With
+  `mode` and a `toolbar`, `events={:all}` no longer raises an
+  `ArgumentError`: it asks for `draw:mode_changed`, which the toolbar's
+  buttons push.
+
 ## [0.7.1] - 2026-12-04
 
 Drawing, and touch while following. `<.draw>` tells the LiveView when a
@@ -2550,6 +2570,7 @@ First public release.
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185
 [#193]: https://github.com/CountlinkX-Solutions/maplibrex/issues/193
+[#202]: https://github.com/CountlinkX-Solutions/maplibrex/issues/202
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.1...HEAD
 [0.7.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.3...v0.7.0

@@ -78,7 +78,7 @@ defmodule MaplibreX.Components.DrawTest do
       assert %{"events" => ["draw:created", "draw:deleted"]} = config(html)
     end
 
-    test "takes draw:started and draw:cancelled, which events={:all} leaves out (#176)" do
+    test "takes draw:started and draw:cancelled in a list (#176)" do
       html = render_draw(base(%{events: ["draw:started", "draw:cancelled", "draw:created"]}))
       assert %{"events" => ["draw:started", "draw:cancelled", "draw:created"]} = config(html)
     end
@@ -396,13 +396,19 @@ defmodule MaplibreX.Components.DrawTest do
       end
     end
 
-    test "takes draw:mode_changed in events, which events={:all} leaves out" do
+    test "takes draw:mode_changed in events" do
       html = render_draw(base(%{events: ["draw:mode_changed", "draw:created"]}))
       assert %{"events" => ["draw:mode_changed", "draw:created"]} = config(html)
     end
 
-    test "raises with mode and a toolbar when events does not name draw:mode_changed, :all included" do
-      for events <- [nil, [], ["draw:created"], :all] do
+    test "with mode, a toolbar and events={:all}, renders: :all pushes draw:mode_changed (#202)" do
+      html = render_draw(base(%{mode: :polygon, toolbar: "top-left", events: :all}))
+
+      assert %{"events" => "all", "toolbar" => %{"setsMode" => false}} = config(html)
+    end
+
+    test "raises with mode and a toolbar when events does not name draw:mode_changed" do
+      for events <- [nil, [], ["draw:created"]] do
         error =
           assert_raise ArgumentError, fn ->
             render_draw(base(%{mode: nil, toolbar: "top-left", events: events}))

@@ -12,7 +12,8 @@
  *   with `draw:mode_changed`; with `mode`, the mode is the LiveView's: a
  *   button asks for its mode with `draw:mode_changed`, and the toolbar shows
  *   the mode the LiveView gives. A second press of the active mode's button
- *   asks for none. Either way, `events={:all}` leaves `draw:mode_changed` out.
+ *   asks for none. Either way, `events={:all}` pushes `draw:mode_changed`,
+ *   as it does every event of the component (#202).
  * - A press while a shape is being dragged in the select mode does nothing:
  *   the drag ends first (#163).
  * - It follows `modes`, `toolbar` and its labels, and stays right through a
@@ -218,14 +219,14 @@ describe('<.draw toolbar> (#175)', () => {
       expect(told(mounted)).toEqual(['draw:mode_changed polygon', 'draw:mode_changed circle', 'draw:mode_changed null']);
     });
 
-    it('with events={:all}, sets the mode and pushes no draw:mode_changed', async () => {
+    it('with events={:all}, sets the mode and pushes draw:mode_changed, as every event (#202)', async () => {
       const map = mapForDrawing();
       const mounted = await mountDraw({ events: 'all' });
 
       press(map, 'Draw a polygon');
       drawPolygon(map);
 
-      expect(told(mounted)).toEqual(['draw:created']);
+      expect(told(mounted)).toEqual(['draw:mode_changed polygon', 'draw:started', 'draw:created']);
     });
 
     it('keeps its mode through a style change and on a map rendered again', async () => {
@@ -277,6 +278,16 @@ describe('<.draw toolbar> (#175)', () => {
       expect(buttons(map).map(([, pressed]) => pressed)).toEqual(['true', 'false', 'false', null]);
       drawPolygon(map);
       expect(told(mounted)).toEqual(['draw:mode_changed circle', 'draw:started', 'draw:created']);
+    });
+
+    it('with events={:all}, a button asks for its mode with draw:mode_changed (#202)', async () => {
+      const map = mapForDrawing();
+      const mounted = await mountDraw({ mode: 'polygon', events: 'all' });
+
+      press(map, 'Draw a circle');
+
+      expect(told(mounted)).toEqual(['draw:mode_changed circle']);
+      expect(buttons(map).map(([, pressed]) => pressed)).toEqual(['true', 'false', 'false', null]);
     });
 
     it('shows the mode the LiveView gives, and a press of its button asks for none', async () => {
