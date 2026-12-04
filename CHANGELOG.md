@@ -37,15 +37,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   property is there and not zero; every property is a CSS custom property,
   `--cluster-point-count` and so on, for a pie or a bar drawn with CSS
   alone. The markers are kept by cluster id, asked for at most once a
-  frame as the map moves and the source changes, and follow new data, new
-  cluster options, a new template, a map style change and a map rendered
-  again. The layer leaves its clusters out while it has the slot, its own
+  frame as the map moves and the source changes, only for the clusters in
+  the view or within 100 pixels of it, and follow new data, new cluster
+  options, a new template, a map style change and a map rendered again.
+  Each marker costs work on every frame the map moves: a few hundred on
+  screen is the practical limit. The layer leaves its clusters out while it has the slot, its own
   `filter` and `paint` kept for the single points. A click on a marker is a
   click on the cluster: `cluster_expand_on_click` opens it, and
   `layer:feature_clicked` carries `cluster_id`, `point_count` and the
-  cluster; with `cluster_expand_on_click` the marker is a button the
-  keyboard reaches. `hover`, `feature_state` and `hit_width` do not reach
-  the markers. The slot needs `cluster`. Without it, nothing changes.
+  cluster. A marker is named for screen readers from the template's
+  `aria-label`, or `Cluster of 40 points`, as an image; with
+  `cluster_expand_on_click`, as a button the keyboard reaches and opens,
+  the focus then going to the map, with a focus ring of `maplibrex.css`
+  around the template's root element. `hover`, `feature_state` and
+  `hit_width` do not reach the markers. The slot needs `cluster`. Without it, nothing changes.
 
 - `<.legend>`, a legend on the map: what each colour and symbol of the map
   means, said once, in a control in a corner (`position`, bottom-left

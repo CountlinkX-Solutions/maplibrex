@@ -654,7 +654,13 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   layer's source changes (new data, new tiles, new `cluster_radius` or
   `cluster_max_zoom`), once the source has loaded. A cluster that stays
   keeps its marker, filled again only when its properties change; one
-  gone loses its marker, one new gets one. A new template, from a
+  gone loses its marker, one new gets one. A cluster has a marker only
+  while it is in the view or within 100 pixels of it, so that the
+  clusters MapLibre holds past the edges cost nothing until the map moves
+  them near, and a marker is there before it reaches the edge in a pan.
+  During a zoom across a whole level, the markers of the old level stay
+  until the tiles of the new level have loaded, and then change together
+  (0.2 to 0.3 s on a fly, measured in a browser). A new template, from a
   re-render, fills the markers shown again. The markers come back after a
   map style change and on a map rendered again under its id, and go with
   the slot, with `cluster`, and with the layer.
@@ -662,14 +668,29 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   A click on a cluster's marker is a click on the cluster:
   `cluster_expand_on_click` opens it, and `layer:feature_clicked` is
   pushed, when `events` names it, with `"cluster_id"`, `"point_count"`
-  and `"feature"`, the cluster as GeoJSON (`"type"`, `"id"`, its cluster
-  id, `"geometry"`, `"properties"`); `"lngLat"` and `"point"` are the
-  cluster's position. With `cluster_expand_on_click`, the marker is a
-  button: Tab reaches it, and Enter or Space opens the cluster. Its
-  accessible name is the `aria-label` of the template's root element, in
-  which `{point_count}` and any other `{<property>}` are replaced by the
-  cluster's, such as `aria-label="{point_count} vehicles, {alarm} in alarm"`;
-  without one, `Cluster of 40 points`.
+  and `"feature"`. The payload differs from a drawn cluster's in two
+  things: its `"feature"` is the cluster as GeoJSON alone (`"type"`,
+  `"id"`, its cluster id, `"geometry"`, `"properties"`), without the
+  `"layer"`, `"source"` and `"state"` MapLibre adds to a drawn feature;
+  and its `"lngLat"` and `"point"` are the cluster's position, not where
+  the pointer was.
+
+  A marker's accessible name is the `aria-label` of the template's root
+  element, in which `{point_count}` and any other `{<property>}` are
+  replaced by the cluster's, such as
+  `aria-label="{point_count} vehicles, {alarm} in alarm"`; without one,
+  `Cluster of 40 points`. A screen reader reads that name, not the text
+  of the template: the marker is an image (`role="img"`), whose content
+  is presentational, so give the template no links or buttons of its own.
+  With `cluster_expand_on_click`, the marker is a button instead: Tab
+  reaches it, Enter or Space opens the cluster, and, as the cluster's
+  marker goes, the focus goes to the map, whose arrow keys then move it,
+  and from which the next Tab goes on. A focused marker shows MapLibre's
+  focus ring, blue, around the template's root element, following its
+  rounded corners: `maplibrex.css` draws it, and
+  `--maplibrex-cluster-focus-color` and `--maplibrex-cluster-focus-offset`
+  (`2px`) change its colour and its distance; its shape is the root
+  element's `border-radius`.
 
   Limits:
 
@@ -681,11 +702,15 @@ defmodule MaplibreX.Components.GeoJSONLayer do
     from the properties. It is copied for each cluster: give it no `id`
     and no `phx-hook`, and no `:let`, as the server does not know the
     clusters.
-  * Each marker is an element on the page. In the library's tests (jsdom
-    on Node 24), 200 clusters on screen took 110 to 175 ms to show, and
-    following them took 0.2 to 0.6 ms a frame while nothing changed; a
-    browser also lays out and paints each one. Many hundreds of clusters
-    on screen cost that much more: a larger `cluster_radius` makes fewer.
+  * Each marker is an element on the page, which MapLibre moves, and the
+    browser restyles, on every frame the map moves. Measured in a browser
+    over a 3-second pan: 34 markers cost about what clusters drawn with
+    paint do; 212 markers, 972 ms of work against 287 ms; 733 markers,
+    2,056 ms against 319 ms, about 28 ms a frame against 4, too much for a
+    smooth pan. The library's own work was 3 to 23 ms of those. So a few
+    hundred HTML clusters on screen is the practical limit: beyond that,
+    raise `cluster_radius`, which makes fewer, larger clusters, or draw
+    the clusters with paint.
 
   ## Label points
 
