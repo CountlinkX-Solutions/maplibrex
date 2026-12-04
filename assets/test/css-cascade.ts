@@ -14,7 +14,9 @@
  * shorthand and its longhands are not merged (ask for the property as the
  * sheets write it); an `@media` rule counts only when its condition, written
  * without spaces (`(hover:hover)`), is in `media`; custom properties are not
- * resolved; `:nth-child(... of S)` counts as one pseudo-class.
+ * resolved; `:nth-child(... of S)` counts as one pseudo-class; a property
+ * no rule sets is undefined, not inherited (`inherit` is followed, unless
+ * `keepInherit`).
  */
 
 /** [ids, classes and the like, types and pseudo-elements] */
@@ -29,6 +31,8 @@ export interface CascadeOptions {
   hovered?: Element;
   /** The element being pressed: it and its ancestors match `:active`. */
   pressed?: Element;
+  /** Answer `inherit` as it is, instead of the parent's value. */
+  keepInherit?: boolean;
 }
 
 /** The selectors of a selector list, split at its top-level commas. */
@@ -197,7 +201,7 @@ interface Declaration {
  */
 export function cascaded(element: Element, property: string, options: CascadeOptions): string | undefined {
   const value = cascadedHere(element, property, options);
-  if (value !== 'inherit') return value;
+  if (value !== 'inherit' || options.keepInherit) return value;
   return element.parentElement ? cascaded(element.parentElement, property, options) : undefined;
 }
 

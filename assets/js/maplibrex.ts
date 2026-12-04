@@ -55,7 +55,8 @@ import {
   ControlButtonHook,
   ControlGroupHook,
   ZoomRangeHook,
-  ImageHook
+  ImageHook,
+  LegendHook
 } from './maplibrex/hooks';
 import { explainMissingHooks } from './maplibrex/core/missing-hooks';
 import { listenForUnmountedLayerUpdates } from './maplibrex/core/layer-pushes';
@@ -107,7 +108,8 @@ export const MapHooks = {
   ControlButtonHook,
   ControlGroupHook,
   ZoomRangeHook,
-  ImageHook
+  ImageHook,
+  LegendHook
 };
 
 // Export individual hooks for advanced usage
@@ -146,7 +148,8 @@ export {
   ControlButtonHook,
   ControlGroupHook,
   ZoomRangeHook,
-  ImageHook
+  ImageHook,
+  LegendHook
 } from './maplibrex/hooks';
 
 // The JavaScript API for application code (guides/javascript-api.md, #101):

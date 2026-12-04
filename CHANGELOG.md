@@ -28,6 +28,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The source name `"<id>-labels"` is part of the interface. Without
   `label_points`, nothing changes.
 
+- `<.legend>`, a legend on the map: what each colour and symbol of the map
+  means, said once, in a control in a corner (`position`, bottom-left
+  unless given) ([#177]). Its entries are written in the template: an
+  `:item` with a `label` and a `color`, drawn as a square, a circle or a
+  line (`shape`), or with its inner block as the swatch (an icon, an
+  image, an SVG); a `:gradient` with two or more `colors`, drawn left to
+  right, and the text under its ends (`from`, `to`) and a `label`, for a
+  continuous scale. The legend is HTML the server renders, a list under an
+  optional `title`, which LiveView patches when the assigns it comes from
+  change, shown on the map as a popup's slot is, and it looks like
+  MapLibre's own controls with `maplibrex.css`. With `collapsible`, the
+  title is a button that collapses and opens the legend in the browser,
+  through LiveView patches and on a map rendered again. The docs show how
+  to build a layer's `match` or `step` expression and the legend's entries
+  from one palette, so that the two say the same. An invalid entry, shape,
+  colour or position raises an `ArgumentError` when the legend renders.
+
 ### Changed
 
 - `<.draw events={:all}>` pushes every event of the component, including
@@ -2603,6 +2620,7 @@ First public release.
 [#174]: https://github.com/CountlinkX-Solutions/maplibrex/issues/174
 [#175]: https://github.com/CountlinkX-Solutions/maplibrex/issues/175
 [#176]: https://github.com/CountlinkX-Solutions/maplibrex/issues/176
+[#177]: https://github.com/CountlinkX-Solutions/maplibrex/issues/177
 [#178]: https://github.com/CountlinkX-Solutions/maplibrex/issues/178
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181

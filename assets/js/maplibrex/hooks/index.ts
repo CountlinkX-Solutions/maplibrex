@@ -39,3 +39,4 @@ export { ZoomRangeHook } from './zoom-range-hook';
 export { ControlButtonHook } from './control-button-hook';
 export { ControlGroupHook } from './control-group-hook';
 export { ImageHook } from './image-hook';
+export { LegendHook } from './legend-hook';

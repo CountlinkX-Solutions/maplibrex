@@ -34,8 +34,8 @@ end
   into `handle_event/3`.
 - **Small** — the published bundle is about 120 KB (37 KB gzipped). MapLibre GL is a
   peer dependency, so there is never a second copy of it on the page.
-- **Complete** — 36 components covering layers, sources, your own icons for
-  symbol layers, controls, drawing and editing shapes, 3D terrain and sky,
+- **Complete** — 37 components covering layers, sources, your own icons for
+  symbol layers, controls, a legend, drawing and editing shapes, 3D terrain and sky,
   deck.gl, custom WebGL layers and flows (wind, ocean currents). A map
   can also open with a camera flight (`fly`), stay behind a loading curtain
   (`curtain`) until its first render is complete, and be drawn as a globe
@@ -142,8 +142,8 @@ in its `phx-hook` attribute:
 `DeckGlLayerHook`, `FillExtrusionLayerHook`, `FillLayerHook`,
 `FlowLayerHook`, `FullscreenControlHook`, `GeoJSONLayerHook`,
 `GeolocateControlHook`, `HeatmapLayerHook`, `HillshadeLayerHook`,
-`ImageHook`, `ImageSourceHook`, `LineLayerHook`, `MapHook`, `MarkerHook`,
-`NavigationControlHook`, `PopupHook`, `RasterDEMSourceHook`,
+`ImageHook`, `ImageSourceHook`, `LegendHook`, `LineLayerHook`, `MapHook`,
+`MarkerHook`, `NavigationControlHook`, `PopupHook`, `RasterDEMSourceHook`,
 `RasterLayerHook`, `RasterTileSourceHook`, `ScaleControlHook`, `SkyHook`,
 `SymbolLayerHook`, `TerrainControlHook`, `TerrainHook`, `TrailHook`,
 `VectorTileSourceHook`, `VideoSourceHook`, `ZoomRangeHook`.
@@ -365,7 +365,8 @@ to draw
 
 **Controls** — `navigation_control`, `scale_control`, `fullscreen_control`,
 `geolocate_control`, `attribution_control`, `terrain_control`, `control`,
-`control_button`, `control_group`, `zoom_range`
+`control_button`, `control_group`, `zoom_range`, and `legend`, what the
+colours and symbols of the map mean
 
 **3D & terrain** — `terrain`, `sky`
 
@@ -422,7 +423,11 @@ MapLibre's own controls look: a button for each of its `modes` and one that
 cancels the shape being drawn, which set the mode in the browser, or ask your
 LiveView for it when you give `mode`. It too can come before or
 after its map, and its shapes come back after a map style change and on a
-map rendered again under its id.
+map rendered again under its id. `legend` says what the colours and symbols
+of the map mean, in a control in a corner: entries your LiveView lists, a
+colour as a square, a circle or a line, an icon of your own, or a gradient
+for a continuous scale, which LiveView patches as your assigns change; with
+`collapsible`, its title collapses and opens it in the browser.
 
 Content nested in `<.map>` is rendered right after the map element, not
 inside it; see `MaplibreX.Components.Map` for how to put your own content on

@@ -13,10 +13,17 @@ const CSS = readFileSync(join(__dirname, '../css/maplibrex.css'), 'utf8');
 /** The stylesheet without its comments. */
 const RULES = CSS.replace(/\/\*[\s\S]*?\*\//g, '');
 
-/** The body of the `@media` block whose query is `query`. */
+/** The bodies of the `@media` blocks whose query is `query`, one after the other. */
 function mediaBlock(query: string): string {
-  const start = RULES.indexOf(`@media ${query}`);
-  expect(start, `@media ${query}`).toBeGreaterThanOrEqual(0);
+  const blocks: string[] = [];
+  for (let start = RULES.indexOf(`@media ${query}`); start >= 0; start = RULES.indexOf(`@media ${query}`, start + 1)) {
+    blocks.push(blockAt(query, start));
+  }
+  expect(blocks.length, `@media ${query}`).toBeGreaterThan(0);
+  return blocks.join('\n');
+}
+
+function blockAt(query: string, start: number): string {
   let depth = 0;
   for (let i = RULES.indexOf('{', start); i < RULES.length; i++) {
     if (RULES[i] === '{') depth++;

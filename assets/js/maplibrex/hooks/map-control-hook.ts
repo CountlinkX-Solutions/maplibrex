@@ -31,6 +31,12 @@ export interface ControlHookDefinition<C extends ManagedControlConfig, K extends
   /** What the control does for the component on `hook`. */
   behaviour(hook: HookContext): ControlBehaviour<C, K>;
   /**
+   * Runs in `beforeUpdate()`, as LiveView is about to patch the component's
+   * element; for the components that bring their slot home for the patch
+   * (core/slot-control.ts).
+   */
+  beforeUpdate?(hook: HookContext): void;
+  /**
    * Runs at the end of each `updated()`, with the control on the map, if
    * any; for the components whose content LiveView patches back into their
    * element.
@@ -58,7 +64,19 @@ export function readConfig<C>(el: HTMLElement): C | undefined {
 export function createControlHook<C extends ManagedControlConfig, K extends IControl>(
   definition: ControlHookDefinition<C, K>
 ): LiveViewHook {
+  const beforeUpdate = definition.beforeUpdate;
   return {
+    ...(beforeUpdate && {
+      beforeUpdate(this: ControlHookContext<C, K>) {
+        if (!this._maplibrex_control) return;
+        try {
+          beforeUpdate(this);
+        } catch (error) {
+          console.error(`[MaplibreX] Error updating ${definition.name}:`, error);
+        }
+      }
+    }),
+
     mounted(this: ControlHookContext<C, K>) {
       try {
         const config = readConfig<C>(this.el);
