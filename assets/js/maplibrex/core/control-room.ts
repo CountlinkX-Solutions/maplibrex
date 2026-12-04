@@ -38,6 +38,15 @@
  * while the map's element has no height (not laid out, as in a tab not
  * shown).
  *
+ * Width. A part may also bound the width of its control (`widthBox`): no
+ * wider than the map leaves beside the controls of the other side next to
+ * it (those whose height overlaps its own), less MapLibre's 10px at each
+ * edge and between them, at least `minWidth`; given to its stylesheet as a
+ * custom property (`widthProperty`), which takes the smaller of it and its
+ * own width. A control whose part is a popover (`popover`), the open panel
+ * of a layer switcher, which maplibrex.css draws above the other controls,
+ * is left out of that while it is shown.
+ *
  * `reveal` scrolls a part the least that shows an element of it, as the
  * browser does for a focused element inside a scroller, here done for the
  * row of an entry focused from the keyboard.
@@ -56,6 +65,14 @@ export interface RoomPart {
   scroller(): HTMLElement | undefined;
   /** The least height it is given, in pixels. */
   readonly min: number;
+  /** The element whose width the room bounds, if any, through `widthProperty`. */
+  widthBox?(): HTMLElement | undefined;
+  /** The custom property its stylesheet reads the width from, such as `--maplibrex-legend-room`. */
+  readonly widthProperty?: string;
+  /** The least width it is given, in pixels. */
+  readonly minWidth?: number;
+  /** Whether the scroller is drawn above the other controls while it is shown: see the module comment. */
+  readonly popover?: boolean;
 }
 
 /** What a part does with the room of its map. */
@@ -169,10 +186,16 @@ class MapRoom {
       const scroller = part.scroller();
       return scroller && part.control.contains(scroller) && part.control.isConnected ? [{ part, scroller }] : [];
     });
-    if (box.height <= 0) {
+    if (box.height <= 0 || box.width <= 0) {
       for (const { scroller } of shown) scroller.style.maxHeight = '';
+      for (const part of this.parts) {
+        if (part.widthProperty) part.widthBox?.()?.style.removeProperty(part.widthProperty);
+      }
       return;
     }
+    // The width first: the height of a part's content follows it.
+    const popovers = new Set(shown.filter(({ part }) => part.popover).map(({ part }) => part.control));
+    for (const part of this.parts) this.bindWidth(part, box, popovers);
     for (const side of SIDES) {
       const top = this.corner(`top-${side}`);
       const bottom = this.corner(`bottom-${side}`);
@@ -193,6 +216,32 @@ class MapRoom {
         scroller.style.maxHeight = `${Math.max(part.min, Math.floor(given[index]))}px`;
       });
     }
+  }
+
+  /**
+   * Give `part` the width the map leaves beside the controls of the other
+   * side next to it, `popovers` left out; see the module comment.
+   */
+  private bindWidth(part: RoomPart, box: DOMRect, popovers: Set<HTMLElement>): void {
+    const element = part.widthBox?.();
+    const property = part.widthProperty;
+    const corner = part.control.parentElement;
+    if (!element || !property || !corner || !part.control.isConnected || !part.control.contains(element)) return;
+    const side = SIDES.find((name) => corner === this.corner(`top-${name}`) || corner === this.corner(`bottom-${name}`));
+    if (!side) return;
+    const other = side === 'left' ? 'right' : 'left';
+    const own = element.getBoundingClientRect();
+    let beside = 0;
+    for (const opposite of [this.corner(`top-${other}`), this.corner(`bottom-${other}`)]) {
+      for (const control of Array.from(opposite?.children ?? [])) {
+        if (!(control instanceof HTMLElement) || popovers.has(control)) continue;
+        const rect = control.getBoundingClientRect();
+        if (rect.bottom <= own.top || rect.top >= own.bottom) continue;
+        beside = Math.max(beside, rect.width + MAP_MARGIN);
+      }
+    }
+    const width = Math.floor(box.width - 2 * MAP_MARGIN - beside);
+    element.style.setProperty(property, `${Math.max(part.minWidth ?? 0, width)}px`);
   }
 
   /** The corner `name` of this map, not of a map inside one of its controls. */

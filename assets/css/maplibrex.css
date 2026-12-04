@@ -248,7 +248,8 @@
  */
 .maplibrex-legend {
   box-sizing: border-box;
-  max-width: 240px;
+  /* `--maplibrex-legend-room`: the width the hook measures next to the controls of the other side. */
+  max-width: min(240px, var(--maplibrex-legend-room, 240px));
   padding: 6px 10px;
   background: var(--maplibrex-legend-background, #fff);
   color: var(--maplibrex-legend-color, #333);
@@ -464,6 +465,32 @@
 }
 
 /*
+ * The corner that holds a layer switcher is drawn above the other corners
+ * of the map (MapLibre's are all at z-index 2, each drawn over those before
+ * it), so that no control of theirs covers the switcher's button, and
+ * higher still while its panel is open, a popover the user asked for,
+ * above every other control. In its own corner, the controls are stacked
+ * and do not cover one another. What CSS cannot do: on a map lower than
+ * the controls of fixed size of its side, the button can be pushed past the
+ * edge of the map, which clips it; and elements of the application laid
+ * over the map with a higher z-index cover it. The loading curtain stays
+ * above it (z-index 5).
+ */
+.maplibregl-ctrl-top-left:has(.maplibrex-layer-switcher),
+.maplibregl-ctrl-top-right:has(.maplibrex-layer-switcher),
+.maplibregl-ctrl-bottom-left:has(.maplibrex-layer-switcher),
+.maplibregl-ctrl-bottom-right:has(.maplibrex-layer-switcher) {
+  z-index: 3;
+}
+
+.maplibregl-ctrl-top-left:has(.maplibrex-layer-switcher-open),
+.maplibregl-ctrl-top-right:has(.maplibrex-layer-switcher-open),
+.maplibregl-ctrl-bottom-left:has(.maplibrex-layer-switcher-open),
+.maplibregl-ctrl-bottom-right:has(.maplibrex-layer-switcher-open) {
+  z-index: 4;
+}
+
+/*
  * Rounded with the control's corners, also with the focus: MapLibre's
  * focus rule for the first button of a group squares its bottom corners,
  * and this one is as specific and comes after it.
@@ -564,12 +591,12 @@
 /*
  * In the flow at first: before MapLibre runs, the map element may have only
  * the application's classes and no positioning, and `position: relative`
- * needs no positioned ancestor. `z-index: 3` is above MapLibre's control
- * corners (2).
+ * needs no positioned ancestor. `z-index: 5` is above MapLibre's control
+ * corners (2) and the corner of a layer switcher (3, 4 while open).
  */
 .maplibrex-curtain {
   position: relative;
-  z-index: 3;
+  z-index: 5;
   box-sizing: border-box;
   height: 100%;
   display: flex;

@@ -109,7 +109,12 @@ defmodule MaplibreX.Components.Legend do
   gives the rest to the other. An entry reached with the keyboard is
   scrolled into view. The room is measured again after each patch, when
   the map resizes and when a corner of the map changes size (a switcher
-  opening, a legend collapsing, a control added).
+  opening, a legend collapsing, a control added). The legend is also no
+  wider than the map leaves beside the controls of the other side next to
+  it, and at least 120px wide. On a small map, a phone's say, give the
+  legend `collapsible`, so that the user can fold it away and use the map;
+  a layer switcher's open panel is drawn over the other controls, the
+  legend among them.
 
   At phone width, MapLibre's attribution control, in the bottom-right
   corner unless moved, opens on load across the bottom of a map 640px wide

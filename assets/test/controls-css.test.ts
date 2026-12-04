@@ -38,6 +38,7 @@ const MAPLIBRE = `
 .maplibregl-ctrl-group button:focus:first-child{border-radius:4px 4px 0 0}
 .maplibregl-ctrl-group button:focus:last-child{border-radius:0 0 4px 4px}
 .maplibregl-ctrl-group button:focus:only-child{border-radius:inherit}
+.maplibregl-ctrl-bottom-left,.maplibregl-ctrl-bottom-right,.maplibregl-ctrl-top-left,.maplibregl-ctrl-top-right{pointer-events:none;position:absolute;z-index:2}
 `;
 
 /** The stylesheets of a page that imports both, in the documented order. */
@@ -399,6 +400,10 @@ describe('maplibrex.css: the legend of <.legend> (#177)', () => {
     document.body.innerHTML = '';
   });
 
+  it('is no wider than 240px, nor than the room its hook measures next to the controls of the other side of the map', () => {
+    expect(css('legend-content', 'max-width')).toBe('min(240px, var(--maplibrex-legend-room, 240px))');
+  });
+
   it("is a box like MapLibre's control groups: white, with their ring and the controls' rounded corners", () => {
     expect(css('legend-content', 'background')).toBe('var(--maplibrex-legend-background, #fff)');
     expect(css('legend-content', 'color')).toBe('var(--maplibrex-legend-color, #333)');
@@ -624,5 +629,53 @@ describe('maplibrex.css: the layer switcher of <.layer_switcher> (#206)', () => 
     switcher();
 
     expect(css('sw-button', 'color', ['(forced-colors:active)'])).toBe('ButtonText');
+  });
+});
+
+describe('maplibrex.css: the corner of a layer switcher is drawn above the others (#206)', () => {
+  /** A map's control container, as MapLibre builds it, with `switcher` in the top-right corner and a legend bottom-left. */
+  function corners(switcher: 'closed' | 'open' | 'none'): void {
+    const swatch = switcher === 'none' ? '' :
+      `<div class="maplibregl-ctrl maplibregl-ctrl-group"><div class="maplibrex-layer-switcher${switcher === 'open' ? ' maplibrex-layer-switcher-open' : ''}"></div></div>`;
+    document.body.innerHTML =
+      '<div class="maplibregl-map"><div id="curtain" class="maplibrex-curtain"></div><div class="maplibregl-control-container">' +
+      '<div id="top-left" class="maplibregl-ctrl-top-left"></div>' +
+      `<div id="top-right" class="maplibregl-ctrl-top-right">${swatch}</div>` +
+      '<div id="bottom-left" class="maplibregl-ctrl-bottom-left"><div class="maplibregl-ctrl"><div class="maplibrex-legend"></div></div></div>' +
+      '<div id="bottom-right" class="maplibregl-ctrl-bottom-right"></div>' +
+      '</div></div>';
+  }
+
+  const zIndex = (id: string) => Number(cascaded(document.getElementById(id)!, 'z-index', { sheets: SHEETS }));
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it("leaves the corners at MapLibre's z-index without a switcher", () => {
+    corners('none');
+
+    for (const id of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) expect(zIndex(id)).toBe(2);
+  });
+
+  it('draws the corner of a switcher above the other corners, so that no control of theirs covers its button', () => {
+    corners('closed');
+
+    expect(zIndex('top-right')).toBe(3);
+    // A later corner, drawn over it at the same z-index.
+    expect(zIndex('bottom-left')).toBe(2);
+  });
+
+  it('draws it higher still while its panel is open, a popover above every other control', () => {
+    corners('open');
+
+    expect(zIndex('top-right')).toBe(4);
+    expect(zIndex('bottom-left')).toBe(2);
+  });
+
+  it('keeps the loading curtain above it', () => {
+    corners('open');
+
+    expect(zIndex('curtain')).toBeGreaterThan(4);
   });
 });
