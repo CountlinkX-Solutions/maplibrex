@@ -1,20 +1,27 @@
 /**
- * A tall control stays inside its map (#177, #206, browser check): the
- * legend's list of entries and the layer switcher's open panel take no more
- * height than the room left in the map, below them in a top corner and above
- * them in a bottom one, less MapLibre's 10px margin, and scroll inside; the
- * legend's title stays above its list. The room is measured when the panel
- * opens, after a LiveView patch, when the map resizes and when a control in
- * the same corner changes size, and a focused entry is scrolled into view.
+ * The controls of a map share its height (#177, #206, browser checks).
  *
- * jsdom lays nothing out: each test says where the map and the control are
- * (`at`), as a browser would measure them.
+ * Nothing in a corner is pushed out of the map. The controls of the two
+ * corners of one side (top-left and bottom-left, top-right and
+ * bottom-right) share the map's height: the controls of fixed size
+ * (MapLibre's own, buttons, the layer switcher's button, the legend's title)
+ * keep theirs, and the parts that scroll, a legend's list and the switcher's
+ * open panel, take what is left, less MapLibre's 10px margin, each down to
+ * its minimum (two rows of a list, three of a panel). Two of them on one
+ * side split what is left evenly, and one that needs less than its share
+ * gives the rest to the other. The room is measured after a patch, when
+ * the switcher opens, when the map resizes and, on the next frame, when a
+ * corner changes size; a focused entry is scrolled into view.
+ *
+ * jsdom lays nothing out: each test says where the map, its corners and the
+ * scrolling parts are, and how tall their content is, as a browser would
+ * measure them.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapManager } from '../js/maplibrex/core/map-manager';
 import type { FakeMap } from './mocks/maplibre-gl';
 import { useFrameClock } from './frame-clock';
-import { renderLiveView, resetEnvironment } from './helpers';
+import { type LiveViewHarness, renderLiveView, resetEnvironment } from './helpers';
 
 const attr = (value: unknown) => JSON.stringify(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
@@ -52,16 +59,52 @@ function switcher(position: string, count = 12): string {
 
 const map = () => MapManager.get('map') as unknown as FakeMap;
 const byId = (id: string) => document.getElementById(id)!;
+const corner = (position: string) => (map().controlPositions as Record<string, HTMLElement>)[position];
+const list = () => byId('legend-items');
+const panel = () => byId('layers-panel');
 
-/** Where `element` is on the screen, as the browser would measure it: from `top` to `bottom`. */
-function at(element: Element, top: number, bottom: number): void {
-  vi.spyOn(element, 'getBoundingClientRect').mockImplementation(
-    () => ({ top, bottom, height: bottom - top, left: 0, right: 200, width: 200, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
-  );
+/** Where `element` is on the screen, as the browser would measure it: from `top` to `bottom`, each read when asked. */
+function at(element: Element, top: number | (() => number), bottom: number | (() => number)): void {
+  const read = (value: number | (() => number)) => (typeof value === 'function' ? value() : value);
+  vi.spyOn(element, 'getBoundingClientRect').mockImplementation(() => {
+    const [t, b] = [read(top), read(bottom)];
+    return { top: t, bottom: b, height: b - t, left: 0, right: 200, width: 200, x: 0, y: t, toJSON: () => ({}) } as DOMRect;
+  });
 }
 
-/** The map's element: 600 px tall, at the top of the page. */
-const mapAt = (top = 0, bottom = 600) => at(byId('map'), top, bottom);
+/** How tall the content of `element` is, scrolled or not. */
+function content(element: Element, height: number | (() => number)): void {
+  Object.defineProperty(element, 'scrollHeight', {
+    configurable: true,
+    get: () => (typeof height === 'function' ? height() : height)
+  });
+}
+
+/** The map's element: 600 px tall, at the top of the page, with its four corners empty unless a test places them. */
+function mapAt(top = 0, bottom = 600): void {
+  at(byId('map'), top, bottom);
+  at(corner('top-left'), top, top);
+  at(corner('top-right'), top, top);
+  at(corner('bottom-left'), bottom, bottom);
+  at(corner('bottom-right'), bottom, bottom);
+}
+
+/** The legend's list: from `top`, as tall as its content, `natural`, unless bounded. */
+function listAt(top: number, natural: number): void {
+  content(list(), natural);
+  at(list(), top, () => top + Math.min(natural, parseFloat(list().style.maxHeight) || Infinity));
+}
+
+/** The switcher's panel: from `top`, as tall as its content, `natural`, unless bounded; nothing while closed. */
+function panelAt(top: number, natural: number): void {
+  content(panel(), () => (panel().hidden ? 0 : natural));
+  at(panel(), top, () => (panel().hidden ? top : top + Math.min(natural, parseFloat(panel().style.maxHeight) || Infinity)));
+}
+
+const patch = (lv: LiveViewHarness, html: string) => lv.render(html);
+/** How tall the legend's list and the switcher's panel are shown now, as stubbed. */
+const shownList = () => list().getBoundingClientRect().height;
+const shownPanel = () => panel().getBoundingClientRect().height;
 
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -73,45 +116,125 @@ afterEach(() => {
   resetEnvironment();
 });
 
-describe('a long legend, in the room left in its map (#177)', () => {
-  it('scrolls its list inside the room below it in a top corner, its title above the list', () => {
-    const lv = renderLiveView(MAP + legend('top-left'));
+describe('the controls of a map share its height (#177, #206)', () => {
+  it("keeps the switcher's button in the map under a long legend in one corner: the legend's list takes what is left", () => {
+    const page = MAP + legend('top-right') + switcher('top-right');
+    const lv = renderLiveView(page);
     mapAt();
-    // Under the navigation control and a button: the legend starts at 100, 600 tall, its list 560 of it.
-    at(byId('legend-content'), 100, 700);
-    at(byId('legend-items'), 140, 700);
+    // The legend from 10, its title 40 and its list of 560, then the switcher's button: the corner ends at 700.
+    listAt(50, 560);
+    at(corner('top-right'), 0, () => 140 + shownList());
 
-    lv.render(MAP + legend('top-left'));
+    patch(lv, page);
 
-    // 600 - 100 - 10 = 490 for the legend; 490 - 40 for its title and padding.
-    expect(byId('legend-items').style.maxHeight).toBe('450px');
-    expect(byId('legend-title').contains(byId('legend-items'))).toBe(false);
+    // 600 - 700 - 10 = 110 too much, taken from the list: 560 - 110.
+    expect(list().style.maxHeight).toBe('450px');
   });
 
-  it('scrolls its list inside the room above it in a bottom corner', () => {
-    const lv = renderLiveView(MAP + legend('bottom-left'));
+  it('splits what is left evenly between two scrolling parts of one corner, the one that needs less giving the rest', () => {
+    const page = MAP + legend('top-left') + switcher('top-left');
+    renderLiveView(page);
     mapAt();
-    at(byId('legend-content'), -100, 590);
-    at(byId('legend-items'), -60, 590);
+    listAt(50, 400);
+    panelAt(489, 150);
+    // The legend (10 + 40 + 400), the switcher's button (10 + 29), then its panel of 150: 639.
+    at(corner('top-left'), 0, () => 89 + shownList() + shownPanel());
+    byId('layers-button').click();
 
-    lv.render(MAP + legend('bottom-left'));
+    // 600 - 639 - 10 = 49 too much; 550 - 49 = 501 to share: 250 each, of which the panel needs 150.
+    expect(panel().style.maxHeight).toBe('150px');
+    expect(list().style.maxHeight).toBe('351px');
+  });
 
-    // 590 - 0 - 10 = 580 for the legend; 580 - 40.
-    expect(byId('legend-items').style.maxHeight).toBe('540px');
+  it('gives two scrolling parts that both need more than their share half each', () => {
+    const page = MAP + legend('top-left') + switcher('top-left');
+    renderLiveView(page);
+    mapAt();
+    listAt(50, 400);
+    panelAt(489, 300);
+    at(corner('top-left'), 0, () => 89 + shownList() + shownPanel());
+    byId('layers-button').click();
+
+    // 600 - 789 - 10 = 199 too much; 700 - 199 = 501: 250 each.
+    expect(panel().style.maxHeight).toBe('250px');
+    expect(list().style.maxHeight).toBe('250px');
+  });
+
+  it('stops a legend in a bottom corner where the controls of the top corner of its side end', () => {
+    const page = MAP + legend('bottom-left');
+    const lv = renderLiveView(page);
+    mapAt();
+    // MapLibre's navigation control and a button, top-left: down to 120.
+    at(corner('top-left'), 0, 120);
+    // The legend from the bottom: its list of 560 and its title, up to -50.
+    listAt(-10, 560);
+    at(corner('bottom-left'), () => 600 - 90 - shownList(), 600);
+
+    patch(lv, page);
+
+    // 600 - 120 - 650 - 10 = 180 too much.
+    expect(list().style.maxHeight).toBe('380px');
+  });
+
+  it('leaves the other side of the map out of the share', () => {
+    const page = MAP + legend('top-left');
+    const lv = renderLiveView(page);
+    mapAt();
+    at(corner('top-right'), 0, 590);
+    at(corner('bottom-right'), 10, 600);
+    listAt(50, 400);
+    at(corner('top-left'), 0, () => 50 + shownList());
+
+    patch(lv, page);
+
+    // 600 - 450 - 10 = 140 to spare on the left: the list may grow to 540.
+    expect(list().style.maxHeight).toBe('540px');
+  });
+
+  it('measures the legend again when the switcher next to it opens and closes', () => {
+    const page = MAP + legend('top-right') + switcher('top-right');
+    const lv = renderLiveView(page);
+    mapAt();
+    listAt(50, 400);
+    panelAt(489, 200);
+    at(corner('top-right'), 0, () => 89 + shownList() + shownPanel());
+    patch(lv, page);
+    expect(list().style.maxHeight).toBe('501px');
+
+    byId('layers-button').click();
+    // 600 - 689 - 10 = 99 too much; 600 - 99 = 501: 250 each, of which the panel needs 200.
+    expect(panel().style.maxHeight).toBe('200px');
+    expect(list().style.maxHeight).toBe('301px');
+
+    byId('layers-button').click();
+    expect(list().style.maxHeight).toBe('501px');
+  });
+
+  it('keeps a scrolling part at its minimum when the fixed controls leave less', () => {
+    const page = MAP + legend('top-left');
+    const lv = renderLiveView(page);
+    mapAt();
+    at(corner('top-left'), 0, 1000);
+    listAt(500, 400);
+
+    patch(lv, page);
+
+    expect(list().style.maxHeight).toBe('48px');
   });
 
   it('measures again when the map resizes', () => {
     renderLiveView(MAP + legend('top-left'));
-    at(byId('legend-content'), 100, 700);
-    at(byId('legend-items'), 140, 700);
     mapAt(0, 400);
+    listAt(50, 560);
+    at(corner('top-left'), 0, () => 50 + shownList());
 
     map().emit('resize', { type: 'resize' });
 
-    expect(byId('legend-items').style.maxHeight).toBe('250px');
+    // The corner holds the title (50) and the list: 400 - 50 - 10 = 340 for the list.
+    expect(list().style.maxHeight).toBe('340px');
   });
 
-  it('measures again, on the next frame, when a control of its corner changes size', () => {
+  it('measures again, on the next frame, when a corner of its side changes size', () => {
     const observers: (() => void)[] = [];
     vi.stubGlobal(
       'ResizeObserver',
@@ -127,106 +250,69 @@ describe('a long legend, in the room left in its map (#177)', () => {
     renderLiveView(MAP + legend('top-left'));
     clock.frame(16);
     mapAt();
-    at(byId('legend-content'), 200, 800);
-    at(byId('legend-items'), 240, 800);
+    listAt(50, 560);
+    at(corner('top-left'), 0, 610);
+    at(corner('bottom-left'), 450, 600);
 
-    // The switcher above it opened its panel: the corner grew.
+    // A control came into the bottom-left corner.
+    expect(observers.length).toBeGreaterThan(0);
     observers.forEach((callback) => callback());
-    expect(byId('legend-items').style.maxHeight).not.toBe('350px');
+    expect(list().style.maxHeight).toBe('');
     clock.frame(32);
 
-    expect(byId('legend-items').style.maxHeight).toBe('350px');
+    // 600 - 610 - 150 - 10 = 170 too much.
+    expect(list().style.maxHeight).toBe('390px');
   });
 
-  it('leaves its list alone while the map is not laid out, and while it is collapsed', () => {
-    const lv = renderLiveView(MAP + legend('top-left'));
+  it('leaves the parts alone while the map is not laid out, and a collapsed legend out of the share', () => {
+    const page = MAP + legend('top-left') + switcher('top-left');
+    const lv = renderLiveView(page);
     at(byId('map'), 0, 0);
-    lv.render(MAP + legend('top-left'));
-    expect(byId('legend-items').style.maxHeight).toBe('');
+    patch(lv, page);
+    expect(list().style.maxHeight).toBe('');
 
     mapAt();
-    at(byId('legend-content'), 100, 700);
-    at(byId('legend-items'), 140, 700);
+    listAt(50, 400);
+    panelAt(80, 300);
     document.querySelector<HTMLButtonElement>('[data-legend-toggle]')!.click();
-    expect(byId('legend-items').hidden).toBe(true);
-    expect(byId('legend-items').style.maxHeight).toBe('');
-  });
+    at(corner('top-left'), 0, () => 119 + shownPanel());
+    byId('layers-button').click();
 
-  it('scrolls a focused entry into view', () => {
-    const lv = renderLiveView(MAP + legend('top-left'));
+    // The legend's list is hidden: the panel takes all that is left, 600 - 419 - 10 + 300.
+    expect(list().hidden).toBe(true);
+    expect(panel().style.maxHeight).toBe('471px');
+  });
+});
+
+describe('a focused entry is scrolled into view', () => {
+  it("in the legend's list", () => {
+    const page = MAP + legend('top-left');
+    const lv = renderLiveView(page);
     mapAt();
-    at(byId('legend-content'), 100, 300);
-    at(byId('legend-items'), 140, 290);
-    lv.render(MAP + legend('top-left'));
+    at(corner('top-left'), 0, 300);
+    listAt(140, 150);
+    patch(lv, page);
     at(byId('entry-11'), 310, 330);
 
     byId('entry-11').focus();
 
-    expect(byId('legend-items').scrollTop).toBe(40);
+    // The list shows 140 to 290.
+    expect(list().scrollTop).toBe(40);
   });
-});
 
-describe("the layer switcher's panel, in the room left in its map (#206)", () => {
-  const open = () => byId('layers-button').click();
-
-  it('opens no taller than the room below it in a top corner, and scrolls inside', () => {
+  it("in the switcher's panel, down and back up", () => {
     renderLiveView(MAP + switcher('top-left'));
     mapAt();
-    // Under the navigation control, a button and the legend, its button at 371, the panel from 400.
-    at(byId('layers-panel'), 400, 632);
-
-    open();
-
-    expect(byId('layers-panel').style.maxHeight).toBe('190px');
-  });
-
-  it('opens no taller than the room above it in a bottom corner', () => {
-    renderLiveView(MAP + switcher('bottom-right'));
-    mapAt();
-    at(byId('layers-panel'), 100, 551);
-
-    open();
-
-    expect(byId('layers-panel').style.maxHeight).toBe('541px');
-  });
-
-  it('keeps room for a few options in a map with almost none left', () => {
-    renderLiveView(MAP + switcher('top-left'));
-    mapAt();
-    at(byId('layers-panel'), 580, 812);
-
-    open();
-
-    expect(byId('layers-panel').style.maxHeight).toBe('64px');
-  });
-
-  it('measures again when the map resizes while it is open, and after a LiveView patch', () => {
-    const lv = renderLiveView(MAP + switcher('top-left'));
-    mapAt();
-    at(byId('layers-panel'), 400, 632);
-    open();
-
-    mapAt(0, 500);
-    map().emit('resize', { type: 'resize' });
-    expect(byId('layers-panel').style.maxHeight).toBe('90px');
-
-    mapAt(0, 550);
-    lv.render(MAP + switcher('top-left', 13));
-    expect(byId('layers-panel').style.maxHeight).toBe('140px');
-  });
-
-  it('scrolls an option focused from the keyboard into view, down and back up', () => {
-    renderLiveView(MAP + switcher('top-left'));
-    mapAt();
-    at(byId('layers-panel'), 400, 590);
-    open();
+    at(corner('top-left'), 0, 590);
+    panelAt(400, 190);
+    byId('layers-button').click();
     at(byId('option-11'), 600, 620);
 
     byId('overlay-11').focus();
-    expect(byId('layers-panel').scrollTop).toBe(30);
+    expect(panel().scrollTop).toBe(30);
 
     at(byId('option-0'), 380, 400);
     byId('overlay-0').focus();
-    expect(byId('layers-panel').scrollTop).toBe(10);
+    expect(panel().scrollTop).toBe(10);
   });
 });
