@@ -7,7 +7,9 @@
  * - only core/push.ts calls `pushEvent` or `pushEventTo`;
  * - `request`, its unfiltered sibling for the pushes an application asks for
  *   through the exported `EventDispatcher`, is used by that dispatcher only,
- *   and nothing in the library calls those dispatcher methods.
+ *   and nothing in the library calls those dispatcher methods;
+ * - `pushAnswer`, which pushes an answer the application asked for whatever
+ *   the events list says, is used for the leaves of a cluster only (#178).
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -47,6 +49,10 @@ describe('every push goes through the events list of its component (#45)', () =>
 
   it('only the exported EventDispatcher sends unfiltered requests', () => {
     expect(filesMatching(/\brequest\s*\(/)).toEqual(['maplibrex/core/event-dispatcher.ts', 'maplibrex/core/push.ts']);
+  });
+
+  it('only the leaves of a cluster, which the application asks for, are pushed whatever the events list says (#178)', () => {
+    expect(filesMatching(/\bpushAnswer\s*\(/)).toEqual(['maplibrex/core/layer-clusters.ts', 'maplibrex/core/push.ts']);
   });
 
   it('nothing in the library sends an application push through the dispatcher', () => {

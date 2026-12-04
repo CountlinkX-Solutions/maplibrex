@@ -14,7 +14,9 @@
  *   layer component that takes feature state: `<.geojson_layer>`, and the
  *   layers over a source they name whose paint can read it;
  * - `layer:hover` and `layer:unhover` (#171) are for those of them whose
- *   features MapLibre reports: all but `<.heatmap_layer>`.
+ *   features MapLibre reports: all but `<.heatmap_layer>`;
+ * - `layer:cluster_leaves` (#178) is for a `<.geojson_layer>`, which
+ *   answers it, clustered or not.
  *
  * Each layer records its element under its id while it is mounted
  * (`takePushes`). The records are shared by the copies of the bundle on the
@@ -37,6 +39,10 @@ export const FEATURE_STATE_COMMANDS = ['set_feature_state', 'remove_feature_stat
 export const HOVER = 'layer:hover';
 export const UNHOVER = 'layer:unhover';
 
+/** The command that asks a `<.geojson_layer>` for the leaves of a cluster, and the event that answers it (#178). */
+export const CLUSTER_LEAVES = 'layer:cluster_leaves';
+export const CLUSTER_LEAVES_LOADED = 'layer:cluster_leaves_loaded';
+
 /** The elements of the mounted `<.geojson_layer>`s, with their ids, and whether the page listens. */
 const updates = sharedState('geojsonLayerUpdates', () => ({ listening: false, layers: new Map<Element, string>() }));
 
@@ -46,17 +52,21 @@ const featureStates = sharedState('featureStateLayers', () => ({ listening: fals
 /** The elements of the mounted layers that take hover, with their ids, and whether the page listens. */
 const hovers = sharedState('hoverLayers', () => ({ listening: false, layers: new Map<Element, string>() }));
 
+/** The elements of the mounted layers that answer `layer:cluster_leaves`, with their ids, and whether the page listens. */
+const clusterLeaves = sharedState('clusterLeavesLayers', () => ({ listening: false, layers: new Map<Element, string>() }));
+
 /** Log that `what`, a push or an attribute, for `layerId` is refused, and why. */
 export function refuse(what: string, layerId: string | undefined, reason: string): void {
   const layer = layerId === undefined ? '' : ` for layer "${layerId}"`;
   console.error(`[MaplibreX] ${what}${layer} refused: ${reason}.`);
 }
 
-/** What a layer's element takes: `layer:update_data`, feature state, hover, or several. */
+/** What a layer's element takes: `layer:update_data`, feature state, hover, the leaves of a cluster, or several. */
 export interface TakenPushes {
   updates?: boolean;
   featureState?: boolean;
   hover?: boolean;
+  clusterLeaves?: boolean;
 }
 
 /**
@@ -65,9 +75,12 @@ export interface TakenPushes {
  * leaves those pushes to it.
  */
 export function takePushes(el: Element, layerId: string, taken: TakenPushes): () => void {
-  const registries = [taken.updates && updates, taken.featureState && featureStates, taken.hover && hovers].filter(
-    (registry) => !!registry
-  );
+  const registries = [
+    taken.updates && updates,
+    taken.featureState && featureStates,
+    taken.hover && hovers,
+    taken.clusterLeaves && clusterLeaves
+  ].filter((registry) => !!registry);
   for (const registry of registries) registry.layers.set(el, layerId);
   return () => {
     for (const registry of registries) registry.layers.delete(el);
@@ -112,8 +125,9 @@ function listen(
  * Refuse, with a log line, each `layer:update_data` for a layer that no
  * mounted `<.geojson_layer>` has, each `layer:set_feature_state` and
  * `layer:remove_feature_state` for a layer that no mounted layer taking
- * feature state has, and each `layer:hover` and `layer:unhover` for a layer
- * that no mounted layer taking hover has. Once for the page.
+ * feature state has, each `layer:hover` and `layer:unhover` for a layer
+ * that no mounted layer taking hover has, and each `layer:cluster_leaves`
+ * for a layer that no mounted `<.geojson_layer>` has. Once for the page.
  */
 export function listenForUnmountedLayerUpdates(): void {
   if (typeof window === 'undefined') return;
@@ -128,5 +142,9 @@ export function listenForUnmountedLayerUpdates(): void {
   listen(hovers, [HOVER, UNHOVER], {
     layer: 'layer',
     unknown: 'no layer with that id that takes hover is mounted on the page'
+  });
+  listen(clusterLeaves, [CLUSTER_LEAVES], {
+    layer: '<.geojson_layer>',
+    unknown: 'no <.geojson_layer> with that id is mounted on the page'
   });
 }

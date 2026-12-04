@@ -437,6 +437,48 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
       end
     end
 
+    test "cluster_leaves/2,3 (#178)" do
+      assert {"maplibrex:layer_cluster_leaves", "#places", detail} =
+               dispatched(GeoJSONLayer.cluster_leaves("places", 101))
+
+      assert detail == %{layer_id: "places", cluster_id: 101}
+
+      assert {"maplibrex:layer_cluster_leaves", "#places", detail} =
+               dispatched(
+                 GeoJSONLayer.cluster_leaves("places", 101, limit: 50, offset: 100, ref: "row-7")
+               )
+
+      assert detail == %{
+               layer_id: "places",
+               cluster_id: 101,
+               limit: 50,
+               offset: 100,
+               ref: "row-7"
+             }
+
+      assert {"maplibrex:layer_cluster_leaves", "#places", %{ref: %{page: 2}}} =
+               dispatched(GeoJSONLayer.cluster_leaves("places", 0, ref: %{page: 2}))
+    end
+
+    test "cluster_leaves/2,3 raises for a cluster id or an option it does not take (#178)" do
+      for {cluster_id, options} <- [
+            {"101", []},
+            {-1, []},
+            {1.5, []},
+            {nil, []},
+            {101, [limit: 0]},
+            {101, [limit: -1]},
+            {101, [limit: "10"]},
+            {101, [offset: -1]},
+            {101, [offset: 1.0]},
+            {101, [page: 2]},
+            {101, %{limit: 10}}
+          ] do
+        assert_raise ArgumentError,
+                     fn -> GeoJSONLayer.cluster_leaves("places", cluster_id, options) end
+      end
+    end
+
     test "show/1 and hide/1 set the visibility" do
       assert {"maplibrex:layer_set_layout_property", "#layer-id",
               %{layer_id: "layer-id", property: "visibility", value: "visible"}} =
@@ -598,7 +640,10 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
     end
 
     test "needs cluster" do
-      for attrs <- [[cluster_expand_on_click: true], [cluster: false, cluster_expand_on_click: true]] do
+      for attrs <- [
+            [cluster_expand_on_click: true],
+            [cluster: false, cluster_expand_on_click: true]
+          ] do
         message = assert_raise(ArgumentError, fn -> cluster_config(attrs) end).message
 
         assert message =~ ~s(<.geojson_layer id="places">)
@@ -615,6 +660,27 @@ defmodule MaplibreX.Components.GeoJSONLayerTest do
 
         assert message =~ "cluster_expand_on_click must be true or false", inspect(value)
       end
+    end
+
+    test "the docs describe the leaves of a cluster, asked for and answered" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, docs} =
+        Code.fetch_docs(MaplibreX.Components.GeoJSONLayer)
+
+      assert moduledoc =~ "layer:cluster_leaves"
+      assert moduledoc =~ "layer:cluster_leaves_loaded"
+      assert moduledoc =~ "def handle_event(\"layer:cluster_leaves_loaded\""
+
+      [doc] = for {{:function, :geojson_layer, 1}, _, _, %{"en" => doc}, _} <- docs, do: doc
+      assert doc =~ "`layer:cluster_leaves_loaded`"
+      assert doc =~ "whatever `events` says"
+
+      assert [_ | _] =
+               for({{:function, :cluster_leaves, _}, _, _, %{"en" => _}, _} <- docs, do: :ok)
+    end
+
+    test "layer:cluster_leaves_loaded may be named in events, which change nothing for it" do
+      assert %{"events" => ["layer:cluster_leaves_loaded"]} =
+               cluster_config(cluster: true, events: ["layer:cluster_leaves_loaded"])
     end
 
     test "the docs describe it, and the cluster keys of the click payload" do

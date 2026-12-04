@@ -59,7 +59,7 @@ defmodule MaplibreX.EventsAttrTest do
        type: "circle",
        data: %{"type" => "FeatureCollection", "features" => []}
      },
-     ~w(layer:source_loaded layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave)},
+     ~w(layer:source_loaded layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:cluster_leaves_loaded)},
     {C.VectorTileSource, :vector_tile_source,
      %{id: "s", map_id: "map", url: "https://tiles.example.com/a.json"}, @tile_source},
     {C.RasterTileSource, :raster_tile_source,

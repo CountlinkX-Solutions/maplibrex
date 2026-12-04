@@ -22,6 +22,11 @@
  *   The map's dispatcher uses that to tell its own camera, rendered back by
  *   the LiveView, from a camera the server sets (#49).
  *
+ * `pushAnswer` sends what the application asked for with a push or command
+ * of its own, such as the leaves of a cluster (#178): it asked by sending
+ * it, so no `events` list filters the answer; it is delivered the same way.
+ * Only core/layer-clusters.ts calls it (test/push-gate.test.ts).
+ *
  * `request` is the other way out, for the pushes an application sends itself
  * through the exported `EventDispatcher`: one with a reply callback, or one to
  * a target. Those are not the component's events, so no `events` list filters
@@ -90,6 +95,15 @@ export type PushOutcome = boolean | Promise<unknown>;
  */
 export function push(hook: EventPusher, event: string, payload: Record<string, unknown>): PushOutcome {
   if (!wantsEvent(hook, event)) return false;
+  return deliver(event, () => hook.pushEvent(event, payload));
+}
+
+/**
+ * Push `event` with `payload` from `hook` whatever its component's `events`
+ * list says: the answer to a push or command the application sent (see the
+ * module comment). Dropped quietly, as any push, if it cannot be delivered.
+ */
+export function pushAnswer(hook: EventPusher, event: string, payload: Record<string, unknown>): PushOutcome {
   return deliver(event, () => hook.pushEvent(event, payload));
 }
 
