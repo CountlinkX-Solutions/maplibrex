@@ -466,6 +466,25 @@ describe("the line of a moving marker, written after MapLibre's renders (#185)",
     expect(map.triggerRepaint).not.toHaveBeenCalled();
   });
 
+  it('a marker that jumps while MapLibre works on the line: the map draws the last line, never a write made during metadata', () => {
+    // Not paced: the marker jumps. MapLibre reports the source idle during the `metadata` event of a write,
+    // before `content` marks its tiles to reload; maplibre-gl 6.20.0 does not draw a write sent then (the
+    // mock's `answerWorker`).
+    const truck = mountTruck({});
+    mountTrail();
+    const source = map.getSource(SOURCE_ID);
+    map.holdWorker(SOURCE_ID);
+
+    // A corner at each jump, which the line keeps.
+    for (const position of [[1, 0], [1, 1], [2, 1], [2, 2]] as [number, number][]) send(truck, position, {});
+    while (source.held.length > 0) map.answerWorker(SOURCE_ID);
+
+    const last = [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2]];
+    expectLine(map, last);
+    expect(source.drawn.features.map((feature: any) => feature.geometry.coordinates)).toEqual([last]);
+    expect(source.writtenInMetadata).toBe(0);
+  });
+
   it('listens for the renders of its map while the marker moves, and not once the trail is gone', () => {
     const truck = mountTruck();
     const trail = mountTrail();

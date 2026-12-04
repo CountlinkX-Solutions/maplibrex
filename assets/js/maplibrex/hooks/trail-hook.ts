@@ -218,10 +218,11 @@ export const TrailHook: LiveViewHook = {
           writer.added(added, spec);
         },
         listeners: {
-          sourcedata: () => {
-            // A line that waited for MapLibre to be done with the last goes now.
+          sourcedata: (e) => {
+            // A line that waited for MapLibre to be done with the last goes now; not during `metadata`,
+            // before the last write's tiles are marked to reload (`FeatureWriter.sourceData`).
             try {
-              writer.flush();
+              writer.sourceData(e);
             } catch (error) {
               console.error(`[MaplibreX] Error updating trail source "${sourceId}":`, error);
             }
