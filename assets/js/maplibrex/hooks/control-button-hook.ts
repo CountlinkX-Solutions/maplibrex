@@ -113,6 +113,10 @@ const StandaloneButtonHook = createControlHook<Config, ContentControl>({
       return new ContentControl(button, hook.el);
     }
   }),
+  // LiveView patches the button where it rendered it, which keeps the focus on it (#212).
+  beforeUpdate(_hook, control) {
+    control?.hold();
+  },
   // LiveView renders the button back into the component's element, with
   // only its server-rendered attributes: show it on the map again, with its
   // bindings and active state.
@@ -141,6 +145,10 @@ export const ControlButtonHook: LiveViewHook = {
       return;
     }
     StandaloneButtonHook.mounted.call(this);
+  },
+
+  beforeUpdate(this: ControlButtonHookContext) {
+    if (!this._maplibrex_nested) StandaloneButtonHook.beforeUpdate?.call(this);
   },
 
   updated(this: ControlButtonHookContext) {

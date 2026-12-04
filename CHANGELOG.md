@@ -153,6 +153,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a later event of the source. A layer with `transition`, unless it is
   clustered, and a trail while what it follows moves were not affected:
   their writes wait for a render.
+- A `<.control_button>`, or a focused element inside a `<.control>` or a
+  `<.control_group>`, keeps the keyboard focus when LiveView patches it
+  ([#212]). The focus went to the page: a keyboard or screen reader user
+  who pressed a control on the map that changed with the press (its
+  `tooltip`, `active`, a count in its content) lost their place, and a
+  second press did nothing. LiveView moved the element from the map back
+  into the component for the patch, and the hook put it back after; the
+  hook now brings it home itself before the patch, keeping the focus where
+  the browser can, and gives the focus back, with the text selected in a
+  field, once the element is on the map again. The elements on the map
+  stay as they were, the control's container holding them.
 
 ### Documentation
 
@@ -2743,6 +2754,7 @@ First public release.
 [#194]: https://github.com/CountlinkX-Solutions/maplibrex/issues/194
 [#202]: https://github.com/CountlinkX-Solutions/maplibrex/issues/202
 [#206]: https://github.com/CountlinkX-Solutions/maplibrex/issues/206
+[#212]: https://github.com/CountlinkX-Solutions/maplibrex/issues/212
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.1...HEAD
 [0.7.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.3...v0.7.0

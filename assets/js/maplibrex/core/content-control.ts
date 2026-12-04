@@ -12,9 +12,22 @@
  * (`attach`). When the control leaves the map (the component goes, or the
  * map is removed first), the element goes home too, hidden there, still
  * patched, and shown again on the next map.
+ *
+ * The focus through a patch (#212). Moved home by LiveView in the middle of
+ * its patch, a focused element inside lost the focus to the page, and
+ * LiveView gives it back only to selects and text inputs. So the hook
+ * brings the element home itself, before LiveView compares it (`hold`, in
+ * `beforeUpdate`), noting the focus inside it and its text selection, and
+ * `attach` gives them back once it shows the element again. Both moves keep
+ * the focus where the browser can (`moveBefore`, core/slot-content.ts), so
+ * there it is never lost. The element stays the control container's own
+ * child, as MapLibre's rules and `maplibrex.css` select it: a popup's way
+ * (core/slot-control.ts) would put an element in between.
  */
 
 import type { IControl } from 'maplibre-gl';
+
+import { type Focus, focusOf, move, restoreFocus } from './slot-content';
 
 /**
  * The child of the component's element `el` with id `id`: where the component
@@ -34,6 +47,10 @@ export class ContentControl implements IControl {
   private container?: HTMLElement;
   /** The class names this control added to its container, besides MapLibre's. */
   private classes: string[];
+  /** Set from `hold()` to `attach()`: the element is home for LiveView's patch. */
+  private holding = false;
+  /** The focus inside the element when it was brought home, to give back. */
+  private focus?: Focus;
 
   /**
    * @param content the element to show
@@ -72,10 +89,40 @@ export class ContentControl implements IControl {
     return this.content;
   }
 
-  /** Shows `content` in the control, in place of the current content. */
+  /**
+   * Bring the element home for a LiveView patch of the component's element
+   * (`beforeUpdate`), noting the focus inside it; `attach` shows it again.
+   */
+  hold(): void {
+    const container = this.container;
+    const content = this.content;
+    if (!container || content.parentNode !== container) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && content.contains(active)) this.focus = focusOf(active);
+    this.holding = true;
+    move(this.home, content, null);
+    // A patch runs at once; this shows the element again should `updated` never come.
+    queueMicrotask(() => {
+      if (this.holding) this.attach(this.content);
+    });
+  }
+
+  /**
+   * Shows `content` in the control, in place of the current content, with
+   * the focus `hold` noted inside it, if it is still there.
+   */
   attach(content: HTMLElement): void {
+    this.holding = false;
     this.content = content;
-    this.container?.replaceChildren(content);
+    const focus = this.focus;
+    this.focus = undefined;
+    const container = this.container;
+    if (!container) return;
+    for (const child of Array.from(container.childNodes)) {
+      if (child !== content) child.remove();
+    }
+    if (content.parentNode !== container) move(container, content, null);
+    if (focus && content.contains(focus.el)) restoreFocus(focus);
   }
 
   /** Replace the class names this control added to its container with `classes`. */

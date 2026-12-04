@@ -30,6 +30,10 @@ export const ControlHook = createControlHook<Config, ContentControl>({
       control.setClasses(classNames(next.className));
     }
   }),
+  // LiveView patches the content where it rendered it, which keeps the focus in it (#212).
+  beforeUpdate(_hook, control) {
+    control?.hold();
+  },
   // LiveView renders the content back into the component's element.
   afterUpdate(hook, control, config) {
     const rendered = renderedContent(hook.el, config.id);
