@@ -46,12 +46,20 @@
  *   `visible`; entries no longer there are left out. A new `style` from
  *   the LiveView forgets the base kept. Storage that throws (private mode,
  *   blocked) is left alone, silently.
+ *
+ * The open panel takes no more height than the room left in the map, below
+ * the button in a top corner and above it in a bottom one
+ * (core/control-room.ts), at least `MIN_PANEL_HEIGHT`, and scrolls
+ * inside: measured as it opens, after every patch, when the map resizes and
+ * when a control of the same corner changes size. An entry focused from
+ * the keyboard is scrolled into view.
  */
 
 import type { Map, StyleSpecification } from 'maplibre-gl';
 
 import type { HookContext } from '../types';
 import { renderedChild } from '../core/content-control';
+import { followRoom, reveal, roomIn } from '../core/control-room';
 import { type VisibilityHolder, holdVisibility } from '../core/layer-visibility';
 import type { ManagedControlConfig } from '../core/managed-control';
 import { isEqual } from '../core/managed-item';
@@ -99,6 +107,8 @@ const BASE = 'input[data-layer-switcher-base]';
 const OVERLAY = 'input[data-layer-switcher-overlay]';
 const GROUP = 'input[data-layer-switcher-group]';
 const OPEN = 'maplibrex-layer-switcher-open';
+/** The least height of a panel bounded by the room in the map: three rows. */
+const MIN_PANEL_HEIGHT = 64;
 const BASE_CHANGED = 'layer_switcher:base_changed';
 const OVERLAY_TOGGLED = 'layer_switcher:overlay_toggled';
 
@@ -147,6 +157,8 @@ class Switcher {
   private chosenBase?: string;
   /** The map, while one is registered under the map id. */
   private map?: Map;
+  /** The map's element, while the switcher is on a map: what bounds its panel. */
+  private container?: HTMLElement;
   /** Set while the switcher changes the map's style itself. */
   private changing = false;
   private readonly stopFollowing: () => void;
@@ -165,6 +177,7 @@ class Switcher {
     body.addEventListener('click', (event) => this.clicked(event));
     body.addEventListener('change', (event) => this.changed(event));
     body.addEventListener('keydown', (event) => this.keyed(event as KeyboardEvent));
+    body.addEventListener('focusin', (event) => this.focused(event));
     document.addEventListener('pointerdown', this.onPress, true);
     if (config.remember) this.restore();
     this.stopFollowing = followMap(config.mapId, (map) => this.attach(map));
@@ -207,6 +220,7 @@ class Switcher {
     slot.querySelector(BUTTON)?.setAttribute('aria-expanded', String(this.open));
     const panel = this.panel();
     if (panel) panel.hidden = !this.open;
+    this.measure();
 
     const base = this.shownBase();
     for (const input of slot.querySelectorAll<HTMLInputElement>(BASE)) {
@@ -223,6 +237,34 @@ class Switcher {
       heading.checked = members.length > 0 && on === members.length;
       heading.indeterminate = on > 0 && on < members.length;
     }
+  }
+
+  /** The switcher is on `map`, as `element`: bound its panel's height by the room left there. */
+  follow(map: Map, element: HTMLElement): (mapRemoved: boolean) => void {
+    this.container = map.getContainer();
+    const stop = followRoom(map, element, () => this.measure());
+    this.measure();
+    return () => {
+      stop();
+      this.container = undefined;
+    };
+  }
+
+  /** Bound the open panel's height by the room left in the map. */
+  private measure(): void {
+    const container = this.container;
+    const panel = this.panel();
+    if (!container || !panel || !this.open || !panel.isConnected) return;
+    const room = roomIn(container, panel, (this.config.position ?? '').startsWith('bottom'));
+    panel.style.maxHeight = room === undefined ? '' : `${Math.max(MIN_PANEL_HEIGHT, room)}px`;
+  }
+
+  /** An entry focused, from the keyboard say: scroll the panel to show its row. */
+  private focused(event: Event): void {
+    const panel = this.panel();
+    const target = event.target instanceof Element ? event.target : null;
+    if (!panel || !target || !panel.contains(target)) return;
+    reveal(panel, target.closest('label') ?? target);
   }
 
   dispose(): void {
@@ -418,7 +460,10 @@ export const LayerSwitcherHook = createControlHook<SwitcherConfig, SlotControl>(
     const switcher = new Switcher(hook, hook.el, slot, config);
     hook._maplibrex_switcher = switcher;
     switcher.sync(config);
-    return { create: () => new SlotControl(switcher.content, ['maplibregl-ctrl-group']) };
+    return {
+      create: () => new SlotControl(switcher.content, ['maplibregl-ctrl-group']),
+      listen: (_control, _config, place) => switcher.follow(place.map, place.element)
+    };
   },
   // LiveView patches the switcher where it rendered it.
   beforeUpdate(hook: LayerSwitcherHookContext) {

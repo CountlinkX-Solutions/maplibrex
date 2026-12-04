@@ -36,10 +36,20 @@
  * an item rendered with another `visible` than before (a new statement
  * from the LiveView) gives it to all of its layers. Items are known by
  * their layers.
+ *
+ * A long legend (#177, browser check). Its list takes no more height than
+ * the room left in the map, below the legend in a top corner and above it
+ * in a bottom one (core/control-room.ts), and scrolls inside, its title
+ * above it: measured after every patch, when the map resizes and when a
+ * control of the same corner changes size. An entry focused from the
+ * keyboard is scrolled into view.
  */
+
+import type { Map as MapLibreMap } from 'maplibre-gl';
 
 import type { HookContext } from '../types';
 import { renderedChild } from '../core/content-control';
+import { followRoom, reveal, roomIn } from '../core/control-room';
 import { type VisibilityHolder, holdVisibility } from '../core/layer-visibility';
 import type { ManagedControlConfig } from '../core/managed-control';
 import { push } from '../core/push';
@@ -54,6 +64,9 @@ const TOGGLE = '[data-legend-toggle]';
 const ENTRY = '[data-legend-layers]';
 const COLLAPSED = 'maplibrex-legend-collapsed';
 const TOGGLED = 'legend:layer_toggled';
+const LIST = '.maplibrex-legend-items';
+/** The least height a list bounded by the room in the map takes: two rows. */
+const MIN_LIST_HEIGHT = 48;
 
 /** An item that hides and shows layers, as rendered. */
 interface Entry {
@@ -88,6 +101,9 @@ class Legend {
   private readonly visibility: VisibilityHolder;
   /** The `visible` each item was last rendered with, by its key. */
   private seen = new Map<string, string>();
+  /** The map's element, while the legend is on a map: what bounds its height. */
+  private container?: HTMLElement;
+  private config: ManagedControlConfig;
 
   constructor(
     private readonly hook: HookContext,
@@ -95,11 +111,29 @@ class Legend {
     slot: HTMLElement,
     config: ManagedControlConfig
   ) {
+    this.config = config;
     this.content = new SlotContent(home, slot, SLOT_ELEMENTS);
     this.visibility = holdVisibility(config.mapId, () => this.render());
     // The body holds the legend for as long as the hook lives, whatever
     // LiveView patches inside it.
     this.content.body.addEventListener('click', (event) => this.onClick(event));
+    this.content.body.addEventListener('focusin', (event) => this.onFocus(event));
+  }
+
+  /** The legend is on `map`, as `element`: bound its height by the room left there. */
+  follow(map: MapLibreMap, element: HTMLElement): (mapRemoved: boolean) => void {
+    this.container = map.getContainer();
+    const stop = followRoom(map, element, () => this.measure());
+    this.measure();
+    return () => {
+      stop();
+      this.container = undefined;
+    };
+  }
+
+  /** Take the new config, of a patch. */
+  configure(config: ManagedControlConfig): void {
+    this.config = config;
   }
 
   /**
@@ -140,6 +174,30 @@ class Legend {
       const shown = entry.layers.some((id) => this.visibility.visible(id));
       entry.button.setAttribute('aria-pressed', String(shown));
     }
+    this.measure();
+  }
+
+  /** Bound the list's height by the room left in the map, the title and padding aside. */
+  private measure(): void {
+    const container = this.container;
+    const slot = this.content.slot;
+    const list = slot.querySelector<HTMLElement>(LIST);
+    if (!container || !list || this.collapsed || !slot.isConnected) return;
+    const room = roomIn(container, slot, (this.config.position ?? '').startsWith('bottom'));
+    if (room === undefined) {
+      list.style.maxHeight = '';
+      return;
+    }
+    const aside = slot.getBoundingClientRect().height - list.getBoundingClientRect().height;
+    list.style.maxHeight = `${Math.max(MIN_LIST_HEIGHT, Math.floor(room - aside))}px`;
+  }
+
+  /** An entry focused, from the keyboard say: scroll the list to show it. */
+  private onFocus(event: Event): void {
+    const list = this.content.slot.querySelector<HTMLElement>(LIST);
+    const target = event.target instanceof Element ? event.target : null;
+    if (!list || !target || !list.contains(target)) return;
+    reveal(list, target);
   }
 
   dispose(): void {
@@ -178,14 +236,18 @@ export const LegendHook = createControlHook<ManagedControlConfig, SlotControl>({
     const legend = new Legend(hook, hook.el, slot, config);
     hook._maplibrex_legend = legend;
     legend.sync();
-    return { create: () => new SlotControl(legend.content) };
+    return {
+      create: () => new SlotControl(legend.content),
+      listen: (_control, _config, place) => legend.follow(place.map, place.element)
+    };
   },
   // LiveView patches the legend where it rendered it.
   beforeUpdate(hook: LegendHookContext) {
     hook._maplibrex_legend?.content.hold();
   },
-  afterUpdate(hook: LegendHookContext) {
+  afterUpdate(hook: LegendHookContext, _control, config) {
     const legend = hook._maplibrex_legend;
+    legend?.configure(config);
     legend?.content.release();
     legend?.sync();
   },

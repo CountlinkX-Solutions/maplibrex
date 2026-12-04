@@ -64,7 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change, shown on the map as a popup's slot is, and it looks like
   MapLibre's own controls with `maplibrex.css`. With `collapsible`, the
   title is a button that collapses and opens the legend in the browser,
-  through LiveView patches and on a map rendered again. The docs show how
+  through LiveView patches and on a map rendered again. A long legend
+  takes no more height than the room left in the map, measured on the
+  screen as the map and its corner change, and its list scrolls under its
+  title. The docs show how
   to build a layer's `match` or `step` expression and the legend's entries
   from one palette, so that the two say the same. An invalid entry, shape,
   colour or position raises an `ArgumentError` when the legend renders.
@@ -97,7 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   items, so a legend and a switcher over the same layers stay in step;
   overlays with the same `group` come together under a heading, a
   checkbox that turns the whole group off and on and is mixed while they
-  differ. `remember` keeps the user's choice in the browser's
+  differ. The open panel takes no more height than the room left in the
+  map, and scrolls inside. `remember` keeps the user's choice in the browser's
   `localStorage`, under a key from the switcher's `id`, for the next visit
   (per browser, not per user; without storage it works without
   remembering). Each entry's `key` (its label unless given) names it in

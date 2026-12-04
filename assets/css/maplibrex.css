@@ -299,10 +299,16 @@
   transform: rotate(-90deg);
 }
 
+/*
+ * A long list scrolls: the hook gives it a `max-height`, the room left in
+ * the map below the legend (above it in a bottom corner) less its title.
+ */
 .maplibrex-legend-items {
   margin: 0;
   padding: 0;
   list-style: none;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .maplibrex-legend-item {
@@ -333,9 +339,10 @@
   cursor: pointer;
 }
 
+/* Inside the button: the scrolling list would cut a ring around it. */
 .maplibrex-legend-entry:focus-visible {
   outline: 2px solid #0096ff;
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .maplibrex-legend-entry[aria-pressed="false"] .maplibrex-legend-swatch {
@@ -429,8 +436,10 @@
  * below the button in a top corner and above it in a bottom one, so that
  * it opens away from the edge of the map. Its text is MapLibre's font, in
  * `--maplibrex-layer-switcher-color` (default: #333), set on `:root`, a
- * wrapper or the map element. A long panel scrolls. The panel's `hidden`
- * is the browser's own: nothing here sets its `display`.
+ * wrapper or the map element. A long panel scrolls, in the `max-height`
+ * the hook gives it: the room left in the map (core/control-room.ts),
+ * which CSS cannot know. The panel's `hidden` is the browser's own:
+ * nothing here sets its `display`.
  */
 .maplibrex-layer-switcher {
   display: flex;
@@ -470,7 +479,6 @@
   box-sizing: border-box;
   min-width: 160px;
   max-width: 260px;
-  max-height: 320px;
   overflow-y: auto;
   padding: 6px 10px;
   color: var(--maplibrex-layer-switcher-color, #333);
