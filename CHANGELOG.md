@@ -129,6 +129,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   why, once for each feature followed. A map that follows a marker is
   unchanged: its `follow` is still the marker's id, and its
   `map:follow_ended` still gives `"markerId"`.
+- Clusters of a `<.geojson_layer cluster>` can be acted on ([#178]).
+  `cluster_expand_on_click` opens a cluster on a click: the camera moves to
+  the cluster at the zoom at which MapLibre breaks it apart, in the
+  browser, eased, and a jump under `prefers-reduced-motion: reduce`; a
+  click on a single point does nothing new, and the cursor is unchanged.
+  It needs `cluster`, or raises an `ArgumentError`. The payload of
+  `layer:feature_clicked` gains `"cluster_id"` and `"point_count"` when
+  the feature clicked is a cluster, with `hit_width` too; any other click
+  payload is unchanged. The push `layer:cluster_leaves` (`layer_id`,
+  `cluster_id`, optional `limit`, 10, `offset`, 0, and `ref`, given back),
+  and `GeoJSONLayer.cluster_leaves/2,3` in the browser, ask for the points
+  of a cluster; the layer answers with the event
+  `layer:cluster_leaves_loaded`, pushed whatever `events` says: each point
+  as a GeoJSON Feature with the id MapLibre addresses it by, the same on
+  maplibre-gl 5 and 6, or `"error"`, a short text, when MapLibre cannot
+  answer, such as for a cluster it no longer has after new data. Nothing
+  caps `limit`: a large one sends that many features over the socket. A
+  request the command does not take is refused with an error in the
+  browser console.
 
 ### Changed
 
@@ -2432,6 +2451,7 @@ First public release.
 [#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171
 [#172]: https://github.com/CountlinkX-Solutions/maplibrex/issues/172
 [#173]: https://github.com/CountlinkX-Solutions/maplibrex/issues/173
+[#178]: https://github.com/CountlinkX-Solutions/maplibrex/issues/178
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185

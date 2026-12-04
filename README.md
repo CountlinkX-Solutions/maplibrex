@@ -400,7 +400,9 @@ turning with them. A `geojson_layer`, and the `circle_layer`, `line_layer`,
 `fill_layer`, `symbol_layer`, `fill_extrusion_layer` and `heatmap_layer` over
 the source they name, also set the feature state their `feature_state`
 attribute and their pushes give, such as a selected or alerted feature, and
-set it again after a map style change. A `trail` keeps, in the browser, the last positions of a
+set it again after a map style change. A clustered `geojson_layer` opens a
+cluster on a click with `cluster_expand_on_click`, and tells the LiveView
+which points a cluster holds when it asks. A `trail` keeps, in the browser, the last positions of a
 marker, or of each point of a `geojson_layer`, and draws them as a line that
 grows behind it as it moves, bounded by a number of positions or an age and
 broken where it jumps. All of these
@@ -434,7 +436,8 @@ ordinary `handle_event/3` calls. The map, markers, layers and drawings push thes
 | `map:follow_ended` | `%{"mapId" => id, "markerId" => marker_id, "reason" => reason}`, or for a feature of a layer `%{"mapId" => id, "layerId" => layer_id, "featureId" => feature_id, "reason" => reason}`: the map stopped following the marker or the feature `follow` names, because the user took the map (`"user"`) or a camera command moved its centre (`"command"`) |
 | `marker:clicked` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
 | `marker:drag_start` / `marker:dragging` / `marker:drag_end` | `%{"markerId" => id, "lngLat" => [lng, lat]}` |
-| `layer:feature_clicked` / `layer:feature_mouseenter` / `layer:feature_mouseleave` | `%{"layer_id" => id, "feature" => feature}` (no `feature` on `mouseleave`; `"features"` and `"lngLat"` instead of `"feature"` for `fill_extrusion_layer`) |
+| `layer:feature_clicked` / `layer:feature_mouseenter` / `layer:feature_mouseleave` | `%{"layer_id" => id, "feature" => feature}` (no `feature` on `mouseleave`; `"features"` and `"lngLat"` instead of `"feature"` for `fill_extrusion_layer`); a click on a cluster of a clustered `geojson_layer` adds `"cluster_id"` and `"point_count"` |
+| `layer:cluster_leaves_loaded` | `%{"layer_id" => id, "cluster_id" => cluster_id, "features" => features, "limit" => limit, "offset" => offset}`, with `"ref"` when the request had one, or `"error"` in place of `"features"`: the points of a cluster a LiveView asked a `geojson_layer` for, pushed whatever `events` says |
 | `draw:created` / `draw:updated` / `draw:deleted` | `%{"draw_id" => id, "feature" => feature}`: the shape drawn, edited or deleted, under the id `features` gave it (a UUID for a shape the user drew), a circle with its `"center"` and `"radius"` in metres |
 
 `map:moved` is debounced by 150 ms so continuous panning does not flood the
@@ -572,6 +575,21 @@ name, such as a `<.fill_layer>` over a vector tile source for a choropleth
 with a selected region, take the same attribute and pushes, and set the
 state on their `source_id` and `source_layer`: see "Feature state" in
 `MaplibreX.Components.FillLayer`.
+
+A clustered `<.geojson_layer>` tells the LiveView which points a cluster
+holds: push `layer:cluster_leaves` with the `cluster_id` a click on the
+cluster gave, and the layer answers with the event
+`layer:cluster_leaves_loaded`, whatever its `events` say
+([#178](https://github.com/CountlinkX-Solutions/maplibrex/issues/178)):
+
+```elixir
+def handle_event("layer:feature_clicked", %{"cluster_id" => id}, socket) do
+  {:noreply, push_event(socket, "layer:cluster_leaves", %{layer_id: "places", cluster_id: id, limit: 50})}
+end
+```
+
+`cluster_expand_on_click` opens a cluster on a click, in the browser. See
+"Clusters" in `MaplibreX.Components.GeoJSONLayer`.
 
 ## Tracking a fleet
 
