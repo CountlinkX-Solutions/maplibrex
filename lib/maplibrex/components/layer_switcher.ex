@@ -100,7 +100,8 @@ defmodule MaplibreX.Components.LayerSwitcher do
   choose another), the overlays and
   the group headings checkboxes (Space turns them on and off), each named
   by its label. Escape closes the panel and gives the focus back to the
-  button; a press outside the switcher closes it too.
+  button; a press outside the switcher closes it too, once the press is
+  done, so that it still does what it was aimed at (a legend's entry, say).
 
   ## Translating
 
