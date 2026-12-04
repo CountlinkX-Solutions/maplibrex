@@ -27,7 +27,14 @@ import { MapManager } from '../js/maplibrex/core/map-manager';
 import { MapHook, MarkerHook } from '../js/maplibrex/hooks';
 import { type FrameClock, stubReducedMotion, useFrameClock } from './frame-clock';
 import { type MountedHook, mountHook, resetEnvironment } from './helpers';
-import { type FakeMap, Map as MapLibreMap, Marker, type StyleSpec, useCameraUpdateOf5 } from './mocks/maplibre-gl';
+import {
+  type FakeMap,
+  Map as MapLibreMap,
+  Marker,
+  type StyleSpec,
+  useCameraStopOf5,
+  useCameraUpdateOf5
+} from './mocks/maplibre-gl';
 
 const STYLE: StyleSpec = { version: 8, sources: {}, layers: [] };
 
@@ -403,6 +410,83 @@ describe('the user taking the camera', () => {
     map.userMove({ center: [3, 3] }, { handler: 'dragPan', originalEvent: oneFinger });
     expect(map.center).toEqual([3, 3]);
     expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'user' }]);
+  });
+
+  describe.each([
+    ['maplibre-gl 6, whose camera methods leave the gesture handlers alone', (_map: FakeMap) => {}],
+    [
+      'maplibre-gl 5, whose camera methods reset them (#193)',
+      (map: FakeMap) => {
+        useCameraUpdateOf5(map);
+        useCameraStopOf5(map);
+      }
+    ]
+  ])('fingers on the map while the marker moves, on %s', (_, asMajor) => {
+    /** A map following the truck, which moves on from FAR over a second, the camera on it at 100 ms. */
+    function followMoving(): { m: MountedHook; map: FakeMap } {
+      const { m, map } = mountMap({ follow: 'truck' });
+      asMajor(map);
+      const t = mountTruck({ lngLat: FAR });
+      t.update({ ...truck, lngLat: [1.01, 0] });
+      clock.frame(100);
+      expect(map.center).toEqual(markerLngLat());
+      return { m, map };
+    }
+
+    it('a pinch zooms and rotates, with the marker at the centre on its frames; the camera follows on once the fingers are lifted', () => {
+      const { m, map } = followMoving();
+
+      // MapLibre zooms once the fingers have moved apart far enough: frames
+      // of the marker's move come before that.
+      const fingers = touch(map, 'touchstart', 2);
+      clock.frame(116);
+      clock.frame(132);
+      map.userMove({ zoom: 11, bearing: 10, center: [1.2, 0.2] }, { handler: 'touchZoomRotate', ended: false, originalEvent: fingers });
+      expect([map.zoom, map.bearing]).toEqual([11, 10]);
+      expect(map.center).toEqual(markerLngLat());
+      clock.frame(148);
+      map.userMove({ zoom: 12, bearing: 20, center: [1.2, 0.2] }, { handler: 'touchZoomRotate', originalEvent: fingers });
+      expect([map.zoom, map.bearing]).toEqual([12, 20]);
+      expect(map.center).toEqual(markerLngLat());
+      touch(map, 'touchend', 0);
+
+      clock.framesUntil(1600);
+      expect(map.center).toEqual([1.01, 0]);
+      expect([map.zoom, map.bearing]).toEqual([12, 20]);
+      expect(endings(m)).toEqual([]);
+      expect(clock.pending()).toBe(0);
+    });
+
+    it('fingers resting on the map: the camera leaves them the map, and goes back onto the marker once they are lifted', () => {
+      const { m, map } = followMoving();
+      map.jumpTo.mockClear();
+
+      touch(map, 'touchstart', 2);
+      clock.framesUntil(1000);
+      expect(map.jumpTo).not.toHaveBeenCalled();
+      touch(map, 'touchend', 1);
+      clock.framesUntil(1100);
+      expect(map.jumpTo).not.toHaveBeenCalled();
+
+      touch(map, 'touchend', 0);
+      clock.framesUntil(1700);
+      expect(map.center).toEqual([1.01, 0]);
+      expect(endings(m)).toEqual([]);
+      expect(clock.pending()).toBe(0);
+    });
+
+    it('a drag with one finger ends following', () => {
+      const { m, map } = followMoving();
+
+      const finger = touch(map, 'touchstart', 1);
+      clock.frame(116);
+      map.userMove({ center: [3, 3] }, { handler: 'dragPan', originalEvent: finger });
+      touch(map, 'touchend', 0);
+      clock.framesUntil(1000);
+
+      expect(map.center).toEqual([3, 3]);
+      expect(endings(m)).toEqual([{ mapId: 'map', markerId: 'truck', reason: 'user' }]);
+    });
   });
 
   it('a rotation or a pitch keeps following, with the marker at the centre', () => {

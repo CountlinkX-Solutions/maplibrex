@@ -19,6 +19,7 @@ import {
   ScaleControl,
   type StyleSpec,
   resetMocks,
+  useCameraStopOf5,
   useClustersOf5
 } from './mocks/maplibre-gl';
 import type { FakeProgram, FakeWebGL } from './mocks/webgl';
@@ -2192,6 +2193,98 @@ describe('FakeMap interaction', () => {
     expect(map.getCanvasContainer().className).toContain('maplibregl-canvas-container');
     expect(map.getCanvas().parentElement).toBe(map.getCanvasContainer());
     expect(container.children[1].className).toBe('maplibregl-control-container');
+  });
+});
+
+describe('FakeMap two-finger gestures (#193)', () => {
+  afterEach(resetEnvironment);
+
+  /** A touch event on the map's canvas, with `count` fingers on it. */
+  function touch(map: FakeMap, type: string, count: number): void {
+    const event = new Event(type, { bubbles: true });
+    const canvas = map.getCanvas();
+    Object.defineProperty(event, 'touches', { value: Array.from({ length: count }, () => ({ target: canvas })) });
+    canvas.dispatchEvent(event);
+  }
+
+  /** A pinch step: true when it zoomed the map. */
+  function pinched(map: FakeMap): boolean {
+    const zoom = map.zoom;
+    map.userMove({ zoom: zoom + 1 }, { handler: 'touchZoomRotate' });
+    return map.zoom === zoom + 1;
+  }
+
+  it('a touchZoomRotate gesture moves the map while two fingers are on it, and not without them', () => {
+    const map = new FakeMap();
+    const fired: string[] = [];
+    for (const type of ['movestart', 'move', 'zoom', 'moveend']) map.on(type, () => fired.push(type));
+
+    expect(pinched(map)).toBe(false);
+    touch(map, 'touchstart', 1);
+    expect(pinched(map)).toBe(false);
+    expect(fired).toEqual([]);
+
+    touch(map, 'touchstart', 2);
+    map.userMove({ zoom: 7, bearing: 10 }, { handler: 'touchZoomRotate', ended: false });
+    expect([map.zoom, map.bearing]).toEqual([7, 10]);
+    expect(map.touchZoomRotate.isActive()).toBe(true);
+    map.userMove({ zoom: 8 });
+    expect(map.zoom).toBe(8);
+    expect(fired).toEqual(['movestart', 'move', 'zoom', 'move', 'zoom', 'moveend']);
+
+    touch(map, 'touchend', 1);
+    expect(pinched(map)).toBe(false);
+    touch(map, 'touchstart', 2);
+    touch(map, 'touchcancel', 2);
+    expect(pinched(map)).toBe(false);
+  });
+
+  it('counts only the fingers on the canvas container', () => {
+    const map = new FakeMap();
+    const outside = document.createElement('div');
+    const event = new Event('touchstart', { bubbles: true });
+    Object.defineProperty(event, 'touches', { value: [{ target: map.getCanvas() }, { target: outside }] });
+    map.getCanvas().dispatchEvent(event);
+
+    expect(pinched(map)).toBe(false);
+  });
+
+  it('keeps the two fingers through a camera method, as maplibre-gl 6.20 does', () => {
+    const map = new FakeMap();
+    touch(map, 'touchstart', 2);
+
+    map.jumpTo({ center: [1, 1] });
+    map.easeTo({ zoom: 6 });
+    map.stop();
+
+    expect(pinched(map)).toBe(true);
+  });
+
+  it('with useCameraStopOf5, forgets them on every camera method, as maplibre-gl 5 does, until two fingers are put down again', () => {
+    const map = new FakeMap();
+    useCameraStopOf5(map);
+    map.animateFlights = true;
+    const methods: [string, () => void][] = [
+      ['jumpTo', () => map.jumpTo({ center: [1, 1] })],
+      ['setCenter', () => map.setCenter([2, 2])],
+      ['easeTo', () => map.easeTo({ zoom: 6 })],
+      ['flyTo', () => map.flyTo({ zoom: 6, duration: 1000 })],
+      ['stop', () => map.stop()]
+    ];
+
+    for (const [name, method] of methods) {
+      touch(map, 'touchstart', 2);
+      expect(pinched(map), name).toBe(true);
+      method();
+      expect(pinched(map), name).toBe(false);
+      touch(map, 'touchend', 0);
+    }
+    map.stop();
+
+    touch(map, 'touchstart', 2);
+    map.jumpTo({ center: [1, 1] });
+    touch(map, 'touchstart', 3);
+    expect(pinched(map)).toBe(true);
   });
 });
 
