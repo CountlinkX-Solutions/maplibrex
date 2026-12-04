@@ -2196,15 +2196,31 @@ describe('FakeMap interaction', () => {
   });
 });
 
-describe('FakeMap two-finger gestures (#193)', () => {
-  afterEach(resetEnvironment);
+describe('FakeMap touch zoom and rotation (#193)', () => {
+  let now = 0;
+  beforeEach(() => {
+    now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+  });
+  afterEach(() => {
+    resetEnvironment();
+    vi.restoreAllMocks();
+  });
 
-  /** A touch event on the map's canvas, with `count` fingers on it. */
-  function touch(map: FakeMap, type: string, count: number): void {
+  /** A touch event on the map's canvas, with `count` fingers on it, the first at `at` (client pixels), the others 50 pixels apart. */
+  function touch(map: FakeMap, type: string, count: number, at: [number, number] = [100, 100]): void {
     const event = new Event(type, { bubbles: true });
     const canvas = map.getCanvas();
-    Object.defineProperty(event, 'touches', { value: Array.from({ length: count }, () => ({ target: canvas })) });
+    const touches = Array.from({ length: count }, (_, i) => ({ target: canvas, identifier: i, clientX: at[0] + 50 * i, clientY: at[1] }));
+    Object.defineProperty(event, 'touches', { value: touches });
     canvas.dispatchEvent(event);
+  }
+
+  /** A one-finger tap at `at`, from `now` to 100 ms later. */
+  function tap(map: FakeMap, at: [number, number] = [100, 100]): void {
+    touch(map, 'touchstart', 1, at);
+    now += 100;
+    touch(map, 'touchend', 0, at);
   }
 
   /** A pinch step: true when it zoomed the map. */
@@ -2285,6 +2301,78 @@ describe('FakeMap two-finger gestures (#193)', () => {
     map.jumpTo({ center: [1, 1] });
     touch(map, 'touchstart', 3);
     expect(pinched(map)).toBe(true);
+  });
+
+  it('zooms with the drag of a finger put down soon after a one-finger tap, and near it, until it is lifted', () => {
+    const map = new FakeMap();
+    tap(map);
+    now += 400;
+    touch(map, 'touchstart', 1, [110, 120]);
+
+    map.userMove({ zoom: 6 }, { handler: 'touchZoomRotate', ended: false });
+    touch(map, 'touchmove', 1, [110, 220]);
+    map.userMove({ zoom: 7 });
+    expect(map.zoom).toBe(7);
+
+    touch(map, 'touchend', 0, [110, 220]);
+    expect(pinched(map)).toBe(false);
+  });
+
+  it('takes no finger after a touch that was no tap, or one too late or too far from the tap', () => {
+    const cases: [string, (map: FakeMap) => void, [number, number]][] = [
+      ['a touch held too long', (map) => {
+        touch(map, 'touchstart', 1);
+        now += 501;
+        touch(map, 'touchend', 0);
+      }, [100, 100]],
+      ['a touch that moved', (map) => {
+        touch(map, 'touchstart', 1);
+        touch(map, 'touchmove', 1, [131, 100]);
+        touch(map, 'touchend', 0, [131, 100]);
+      }, [100, 100]],
+      ['two fingers', (map) => {
+        touch(map, 'touchstart', 2);
+        touch(map, 'touchend', 0);
+      }, [100, 100]],
+      ['a tap, then a finger too late', (map) => {
+        tap(map);
+        now += 500;
+      }, [100, 100]],
+      ['a tap, then a finger too far', (map) => tap(map), [130, 100]]
+    ];
+
+    for (const [name, before, at] of cases) {
+      const map = new FakeMap();
+      before(map);
+      touch(map, 'touchstart', 1, at);
+      expect(pinched(map), name).toBe(false);
+    }
+  });
+
+  it('keeps the tap through a camera method, as maplibre-gl 6.20 does, and forgets it with useCameraStopOf5, as maplibre-gl 5 does', () => {
+    const majors: [number, (map: FakeMap) => void][] = [
+      [6, () => {}],
+      [5, useCameraStopOf5]
+    ];
+    for (const [major, asMajor] of majors) {
+      const map = new FakeMap();
+      asMajor(map);
+      tap(map);
+      map.jumpTo({ center: [1, 1] });
+      now += 100;
+      touch(map, 'touchstart', 1);
+
+      expect(pinched(map), `maplibre-gl ${major}`).toBe(major === 6);
+    }
+  });
+
+  it('forgets the tap on a touchcancel', () => {
+    const map = new FakeMap();
+    tap(map);
+    touch(map, 'touchcancel', 0);
+    touch(map, 'touchstart', 1);
+
+    expect(pinched(map)).toBe(false);
   });
 });
 

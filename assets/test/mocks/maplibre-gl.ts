@@ -196,20 +196,65 @@ export class FakeHandler {
 }
 
 /**
- * `map.touchZoomRotate`: MapLibre's two-finger touch handlers, which zoom
- * and rotate the map with the first two fingers put on it
- * (`TwoFingersTouchHandler`, maplibre-gl 5.15.0, 6.5.0 and 6.20.0). They
- * hold those fingers from the `touchstart` that puts the second one on the
- * canvas container until one of them is lifted, a `touchcancel`, or their
- * `reset()`. Holding none, they ignore every `touchmove`: a pinch moves the
- * map no more until two fingers are put down again (see `userMove`).
+ * MapLibre's tap rules (`ui/handler/tap_recognizer.ts`, maplibre-gl 5.15.0,
+ * 6.5.0 and 6.20.0): a tap is a touch lifted within `MAX_TOUCH_TIME`
+ * milliseconds of its first finger, none of its fingers having moved more
+ * than `MAX_DIST` pixels; the touch after it counts with it when it comes
+ * within `MAX_TAP_INTERVAL` milliseconds and `MAX_DIST` pixels.
  */
-export class FakeTwoFingersHandler extends FakeHandler {
-  /** Whether it holds the two fingers its gesture moves the map with. */
+const MAX_TAP_INTERVAL = 500;
+const MAX_TOUCH_TIME = 500;
+const MAX_DIST = 30;
+
+/** Where the first finger of a touch event on the map is, in client pixels. */
+function firstFinger(touches: ArrayLike<Touch>): [number, number] {
+  const touch = touches[0] as Partial<Touch> | undefined;
+  return [touch?.clientX ?? 0, touch?.clientY ?? 0];
+}
+
+const distance = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+/**
+ * `map.touchZoomRotate`: MapLibre's touch zoom and rotation, active while
+ * one of the three handlers behind it is (`TwoFingersTouchZoomRotateHandler`,
+ * maplibre-gl 5.15.0, 6.5.0 and 6.20.0):
+ *
+ * - The two-finger handlers (`TwoFingersTouchHandler`) zoom and rotate the
+ *   map with the first two fingers put on it. They hold those fingers from
+ *   the `touchstart` that puts the second one on the canvas container
+ *   until one of them is lifted, a `touchcancel`, or their reset. Holding
+ *   none, they ignore every `touchmove`: a pinch moves the map no more
+ *   until two fingers are put down again.
+ * - The tap-then-drag handler (`TapDragZoomHandler`) zooms the map with a
+ *   finger dragged right after a one-finger tap (see `MAX_TAP_INTERVAL`).
+ *   It holds the tap from its lift, and the finger put down after it until
+ *   that finger is lifted. Its reset forgets the tap: the next finger is a
+ *   touch like any other, which MapLibre pans the map with.
+ *
+ * A `touchZoomRotate` step of `userMove` moves the map only while it holds
+ * two fingers or the finger after a tap.
+ */
+export class FakeTouchZoomRotateHandler extends FakeHandler {
+  /** Whether the two-finger handlers hold the two fingers their gesture moves the map with. */
   holdsFingers = false;
-  /** `TwoFingersTouchHandler.reset`: it forgets its two fingers. */
+  /** The one-finger touch under way that may be a tap (`SingleTapRecognizer`): when and where it began, and whether it was given up. */
+  tapping?: { start: number; point: [number, number]; aborted: boolean };
+  /** The tap the tap-then-drag handler holds: when it was lifted, and where it was. */
+  tap?: { end: number; point: [number, number] };
+  /** Whether the tap-then-drag handler holds the finger put down after the tap, whose drag zooms the map. */
+  holdsSwipe = false;
+
+  /** `TapDragZoomHandler.reset`: it forgets the tap, and the finger after it. */
+  resetTapDrag(): void {
+    this.tapping = undefined;
+    this.tap = undefined;
+    this.holdsSwipe = false;
+  }
+
+  /** What `HandlerManager.stop` does to them: every one of them is reset. */
   reset(): void {
     this.holdsFingers = false;
+    this.resetTapDrag();
   }
 }
 
@@ -670,7 +715,7 @@ export class FakeMap extends Emitter implements ClusterHost {
   touchPitch = new FakeHandler(true);
   dragRotate = new FakeHandler(true);
   dragPan = new FakeHandler(true);
-  touchZoomRotate = new FakeTwoFingersHandler(true);
+  touchZoomRotate = new FakeTouchZoomRotateHandler(true);
   scrollZoom = new FakeHandler(true);
   keyboard = new FakeHandler(true);
   /** Enabled only when the map is created with the `cooperativeGestures` option. */
@@ -752,7 +797,7 @@ export class FakeMap extends Emitter implements ClusterHost {
     this.canvasContainer.appendChild(this.canvas);
     container.appendChild(this.canvasContainer);
     // MapLibre's handlers hear the touches on the canvas container (`HandlerManager`).
-    for (const type of ['touchstart', 'touchend', 'touchcancel']) this.canvasContainer.addEventListener(type, this.onTouch);
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) this.canvasContainer.addEventListener(type, this.onTouch);
     const controlContainer = this.controlContainer;
     controlContainer.className = 'maplibregl-control-container';
     (['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const).forEach((position) => {
@@ -765,24 +810,68 @@ export class FakeMap extends Emitter implements ClusterHost {
   }
 
   /**
-   * What the two-finger touch handler makes of a touch event on the canvas
+   * What the touch zoom and rotation make of a touch event on the canvas
    * container, counting the fingers on it as MapLibre's `mapTouches` do
-   * (see `FakeTwoFingersHandler`).
+   * (see `FakeTouchZoomRotateHandler`), at `performance.now()`, which
+   * stands for the event's `timeStamp`.
    */
   private readonly onTouch = (event: Event): void => {
-    const touches = Array.from((event as TouchEvent).touches ?? []);
-    const fingers = touches.filter((touch) => this.canvasContainer.contains(touch.target as Node)).length;
-    if (event.type === 'touchstart') {
-      if (fingers >= 2) this.touchZoomRotate.holdsFingers = true;
-    } else if (event.type === 'touchcancel' || fingers < 2) {
-      this.touchZoomRotate.reset();
+    const touches = Array.from((event as TouchEvent).touches ?? []).filter((touch) =>
+      this.canvasContainer.contains(touch.target as Node)
+    );
+    const handler = this.touchZoomRotate;
+    const now = performance.now();
+    if (event.type === 'touchcancel') {
+      handler.reset();
+      return;
     }
+    if (event.type === 'touchstart' && touches.length >= 2) handler.holdsFingers = true;
+    if (event.type === 'touchend' && touches.length < 2) handler.holdsFingers = false;
+    this.tapThenDrag(event.type, touches, now);
   };
+
+  /** `TapDragZoomHandler`, with its `TapRecognizer` for one finger and one tap. */
+  private tapThenDrag(type: string, touches: Touch[], now: number): void {
+    const handler = this.touchZoomRotate;
+    const tapping = handler.tapping;
+    if (type === 'touchstart') {
+      if (handler.holdsSwipe) return;
+      if (!handler.tap) {
+        if (tapping || touches.length > 1) {
+          if (tapping) tapping.aborted = true;
+        } else if (touches.length === 1) {
+          handler.tapping = { start: now, point: firstFinger(touches), aborted: false };
+        }
+        return;
+      }
+      const soonEnough = now - handler.tap.end < MAX_TAP_INTERVAL;
+      const closeEnough = distance(handler.tap.point, firstFinger(touches)) < MAX_DIST;
+      if (!soonEnough || !closeEnough) handler.resetTapDrag();
+      else if (touches.length > 0) handler.holdsSwipe = true;
+    } else if (type === 'touchmove') {
+      if (!handler.tap && tapping && touches.length > 0 && distance(tapping.point, firstFinger(touches)) > MAX_DIST) {
+        tapping.aborted = true;
+      }
+    } else if (type === 'touchend') {
+      if (!handler.tap) {
+        if (!tapping || now - tapping.start > MAX_TOUCH_TIME) {
+          if (tapping) tapping.aborted = true;
+        }
+        if (touches.length === 0) {
+          handler.tapping = undefined;
+          if (tapping && !tapping.aborted) handler.tap = { end: now, point: tapping.point };
+        }
+      } else if (handler.holdsSwipe && touches.length === 0) {
+        handler.resetTapDrag();
+      }
+    }
+  }
 
   /**
    * MapLibre's `HandlerManager.stop`, which every camera method calls on
    * maplibre-gl 5 (see `useCameraStopOf5`): it resets every handler. Only
-   * the two-finger touch handler's reset is modelled: it forgets its fingers.
+   * the touch zoom and rotation's reset is modelled: they forget their
+   * fingers and their tap.
    */
   private stopHandlers(): void {
     if (this.cameraStopsHandlers) this.touchZoomRotate.reset();
@@ -2477,17 +2566,19 @@ export class FakeMap extends Emitter implements ClusterHost {
    * `dragend` with the others, as MapLibre's do. `originalEvent` is the
    * input event the events carry, a `mousemove` unless given.
    *
-   * A `touchZoomRotate` gesture is a pinch or a two-finger rotation: a step
-   * of it moves the map only while that handler holds two fingers on the
-   * map (see `FakeTwoFingersHandler`). Without them the step changes and
-   * fires nothing, as MapLibre ignores the `touchmove`.
+   * A `touchZoomRotate` gesture is a pinch, a two-finger rotation or a
+   * tap-then-drag zoom: a step of it moves the map only while that handler
+   * holds two fingers on the map or the finger put down after a tap (see
+   * `FakeTouchZoomRotateHandler`). Without them the step changes and fires
+   * nothing, as MapLibre ignores the `touchmove`.
    */
   userMove(
     camera: CameraTarget,
     { ended = true, handler, originalEvent = new MouseEvent('mousemove') }: UserMoveOptions = {}
   ): void {
     const making = handler ? this[handler] : this.gestureHandler;
-    if (making === this.touchZoomRotate && !this.touchZoomRotate.holdsFingers) return;
+    const touch = this.touchZoomRotate;
+    if (making === touch && !touch.holdsFingers && !touch.holdsSwipe) return;
     const fire = (type: string) => this.emit(type, { type, originalEvent });
     // MapLibre's handlers stop any camera animation when a gesture moves the map.
     this.endFlight();
@@ -2576,7 +2667,9 @@ export function useCameraUpdateOf5(map: FakeMap): void {
  * handlers: `jumpTo`, and every other, starts with `stop()`, which calls
  * `HandlerManager.stop(false)`, which resets every handler (`Camera.jumpTo`,
  * `Camera._stop`, maplibre-gl 5.15.0 and 6.5.0). A pinch whose two fingers
- * the two-finger touch handler forgets moves the map no more (#193).
+ * the two-finger touch handler forgets moves the map no more, and a finger
+ * put down after a tap the tap-then-drag handler forgets does not zoom
+ * (#193).
  * maplibre-gl 6.20's camera methods leave the handlers alone, as the mock's
  * do by default.
  */
@@ -2689,7 +2782,7 @@ class MapLibreMap extends FakeMap {
     for (const name of INTERACTION_HANDLERS) {
       if (name !== 'touchZoomRotate') this[name] = new FakeHandler(enabled(name));
     }
-    this.touchZoomRotate = new FakeTwoFingersHandler(enabled('touchZoomRotate'));
+    this.touchZoomRotate = new FakeTouchZoomRotateHandler(enabled('touchZoomRotate'));
     this.cooperativeGestures = new FakeHandler(!!options.cooperativeGestures);
     this.getCanvasContainer().classList.toggle('maplibregl-interactive', interactive);
     this.canvas.setAttribute('tabindex', interactive ? '0' : '-1');

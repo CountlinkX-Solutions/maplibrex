@@ -47,6 +47,13 @@
  *   the camera update function keeps the marker at the centre on every
  *   frame their gesture draws, and once the last finger is lifted the
  *   camera glides back onto the marker, which went on meanwhile.
+ * - After a tap, it does not jump either until MapLibre's tap interval has
+ *   passed with no new touch (`TAP_INTERVAL`): MapLibre takes the next
+ *   touch with the tap, as the second of a double tap, which zooms in, or
+ *   as the drag of a tap-then-drag, which zooms, and a jump in between
+ *   would make it forget the tap on maplibre-gl 5 and 6.5; the next finger
+ *   would then pan the map, and end following. A touch that was no tap, a
+ *   pinch or a drag, is followed by the glide at once.
  * - A wheel zoom is busy only while it draws: it draws a frame on every
  *   frame until its last, and MapLibre counts it as active and zooming for
  *   200 milliseconds after that, with no frame to come, then ends it on a
@@ -173,6 +180,21 @@ const TOUCH_EVENTS = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as c
 /** MapLibre's gesture handlers other than the wheel's, by their names on the map. */
 const HANDLERS = ['dragPan', 'boxZoom', 'dragRotate', 'keyboard', 'doubleClickZoom', 'touchZoomRotate', 'touchPitch'] as const;
 
+/**
+ * MapLibre's tap rules (`MAX_TOUCH_TIME`, `MAX_DIST` and `MAX_TAP_INTERVAL`
+ * in `ui/handler/tap_recognizer.ts`, the same in maplibre-gl 5.15.0, 6.5.0
+ * and 6.20.0): a tap is a touch of one or two fingers lifted within
+ * `TAP_TIME` milliseconds of its first, none of them having moved more than
+ * `TAP_DISTANCE` pixels from where it was put down (MapLibre counts them in
+ * the map's pixels, the same as the page's unless the map is scaled with
+ * CSS); MapLibre takes the touch after it with it when it comes within
+ * `TAP_INTERVAL` milliseconds of the lift (`TapRecognizer`,
+ * `TapDragZoomHandler`).
+ */
+const TAP_TIME = 500;
+const TAP_DISTANCE = 30;
+const TAP_INTERVAL = 500;
+
 /** The keys MapLibre's keyboard handler pans the map with, without shift. */
 const PAN_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 
@@ -284,6 +306,14 @@ export class FollowCamera {
   private previous: CameraUpdate | null = null;
   /** How many fingers touch the map: two or more pinch, one drags. */
   private touches = 0;
+  /**
+   * The touch under way, from its first finger on the map to its last
+   * lifted: when it began, where each finger was put down, by identifier,
+   * and whether it may still be a tap.
+   */
+  private touch?: { start: number; downAt: Map<number, [number, number]>; tap: boolean };
+  /** Stops the wait after a tap (see `TAP_INTERVAL`), while there is one: the camera holds still meanwhile. */
+  private afterTap?: () => void;
   /** Whether the map has loaded: until it has, there is nothing to glide over. */
   private loaded: boolean;
   /** The features the console was told cannot be followed, by `[layerId, featureId]` as JSON (#172). */
@@ -354,6 +384,7 @@ export class FollowCamera {
   /** The map is going: no more following, and nothing to tell. */
   destroy(): void {
     this.stopFollowing();
+    this.endWaitAfterTap();
     this.asked = undefined;
     this.detach();
   }
@@ -445,10 +476,11 @@ export class FollowCamera {
 
   /**
    * Whether MapLibre moves the camera now with frames of its own, or may
-   * start to, which a jump would stop: a finger on the map, whose gesture
-   * a jump would end before it moves the map on maplibre-gl 5 and 6.5
-   * (#193); an animation, a gesture under way, or a gesture let go whose
-   * end or inertia MapLibre starts on its next frame. A wheel zoom
+   * start to, which a jump would stop: a finger on the map, or a tap whose
+   * next touch may come, whose gesture a jump would end before it moves the
+   * map on maplibre-gl 5 and 6.5 (#193); an animation, a gesture under way,
+   * or a gesture let go whose end or inertia MapLibre starts on its next
+   * frame. A wheel zoom
    * only while it draws (`wheelDrawing`): after its last frame MapLibre
    * still counts it as active and zooming for 200 milliseconds, then as
    * moving until its next frame fires `zoomend` and `moveend` (maplibre-gl
@@ -458,7 +490,7 @@ export class FollowCamera {
    * and 6.20's jumps leave the gesture handlers alone.
    */
   private cameraBusy(): boolean {
-    if (this.touches > 0) return true;
+    if (this.touches > 0 || this.afterTap) return true;
     if (!this.map.isMoving()) return false;
     if (HANDLERS.some((name) => this.map[name].isActive())) return true;
     const wheel = this.map.scrollZoom;
@@ -544,23 +576,64 @@ export class FollowCamera {
 
   /**
    * Count the fingers on the map, on every touch event, before MapLibre's
-   * handlers hear it. Once the last is lifted, the camera goes back onto
-   * the marker it was held back from, on the next frame: MapLibre has heard
-   * the touch end by then, and a gesture it ends, or lets go with inertia,
-   * keeps the camera busy until its `moveend`.
+   * handlers hear it, and tell a tap from other touches by MapLibre's rules
+   * (see `TAP_TIME`). Once the last finger is lifted, the camera waits for
+   * the touch MapLibre may take with a tap; after any other touch it goes
+   * back onto the marker it was held back from on the next frame: MapLibre
+   * has heard the touch end by then, and a gesture it ends, or lets go with
+   * inertia, keeps the camera busy until its `moveend`.
    */
   private readonly onTouch = (event: Event): void => {
-    const touches = (event as TouchEvent).touches;
     const container = this.map.getCanvasContainer();
+    const fingers = Array.from((event as TouchEvent).touches ?? []).filter((t) => container.contains(t.target as Node));
     const before = this.touches;
-    this.touches = touches ? Array.from(touches).filter((t) => container.contains(t.target as Node)).length : 0;
-    if (before > 0 && this.touches === 0 && this.behind) {
+    this.touches = fingers.length;
+    const now = performance.now();
+    if (before === 0 && fingers.length > 0) {
+      this.endWaitAfterTap();
+      this.touch = { start: now, downAt: new Map(), tap: true };
+    }
+
+    const touch = this.touch;
+    if (touch) {
+      if (event.type === 'touchcancel' || fingers.length > 2) touch.tap = false;
+      for (const finger of fingers) {
+        const down = touch.downAt.get(finger.identifier);
+        if (!down) touch.downAt.set(finger.identifier, [finger.clientX, finger.clientY]);
+        else if (Math.hypot(finger.clientX - down[0], finger.clientY - down[1]) > TAP_DISTANCE) touch.tap = false;
+      }
+    }
+    if (before === 0 || fingers.length > 0) return;
+
+    // The last finger is lifted.
+    this.touch = undefined;
+    if (touch?.tap && now - touch.start <= TAP_TIME) {
+      this.waitAfterTap(now);
+    } else if (this.behind) {
       const stop = onEveryFrame(() => {
         stop();
         whenFrameDrawn(this.apply);
       });
     }
   };
+
+  /**
+   * Hold the camera still from the lift of a tap at `lifted` until
+   * MapLibre's tap interval has passed with no new touch, then put it where
+   * it is to be: back onto the marker, gliding, when it was held back.
+   */
+  private waitAfterTap(lifted: number): void {
+    this.afterTap = onEveryFrame((now) => {
+      if (now - lifted < TAP_INTERVAL) return;
+      this.endWaitAfterTap();
+      whenFrameDrawn(this.apply);
+    });
+  }
+
+  private endWaitAfterTap(): void {
+    this.afterTap?.();
+    this.afterTap = undefined;
+  }
 
   /** A drag of the map, with the mouse or one finger: two are a pinch. */
   private readonly onDragStart = (): void => {

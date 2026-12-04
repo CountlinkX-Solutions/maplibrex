@@ -28,18 +28,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   released. Terra Draw holds the map still during a drag, and the Terra
   Draw started meanwhile took that for the map's own setting: the map could
   no longer be panned with the pointer until the drawing was set up again.
-- With `follow`, a pinch zooms the map and two fingers rotate it again on
-  maplibre-gl 5 while the followed marker or feature moves ([#193]). The
-  camera put itself on the moving point with `jumpTo` on every frame, and
-  on maplibre-gl 5 (and 6.5) `jumpTo` resets MapLibre's gesture handlers:
-  the two-finger handler forgot its fingers before they had moved far
-  enough to zoom, and ignored them after that. While a finger is on the
-  map, the camera no longer jumps: the point stays at the centre on every
-  frame the gesture draws, and the camera glides back onto it once the
-  last finger is lifted. Fingers resting on the map without moving hold
-  the camera still the same way. maplibre-gl 6.20 was not affected; the
-  wheel, a trackpad pinch, the keyboard and a one-finger drag work as
-  before.
+- With `follow`, a pinch zooms the map, two fingers rotate it, and a tap
+  then a drag zooms it again on maplibre-gl 5 while the followed marker or
+  feature moves ([#193]). The camera put itself on the moving point with
+  `jumpTo` on every frame, and on maplibre-gl 5 (and 6.5) `jumpTo` resets
+  MapLibre's gesture handlers: the two-finger handler forgot its fingers
+  before they had moved far enough to zoom, and the tap-then-drag handler
+  forgot the tap, so the drag did nothing. While a finger is on the map,
+  and for half a second after a tap (MapLibre's tap interval, within which
+  a second tap or a drag goes with it), the camera no longer jumps: the
+  point stays at the centre on every frame a gesture draws, and the camera
+  glides back onto it afterwards, at once after a touch that was no tap.
+  Fingers resting on the map, and a single tap, hold the camera still the
+  same way. On maplibre-gl 6.20, where the pinch worked, a double tap no
+  longer ends following, as it did with 0.7.0. The wheel, a trackpad pinch,
+  the keyboard and a one-finger drag work as before.
 
 ## [0.7.0] - 2026-12-03
 

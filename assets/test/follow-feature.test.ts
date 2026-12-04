@@ -215,11 +215,15 @@ const endings = (m: MountedHook) =>
 
 const cameraUpdate = (map: FakeMap) => map._camera?.transformCameraUpdate ?? null;
 
-/** A touch event on the map's canvas, with `count` fingers on it. */
-function touch(map: FakeMap, type: string, count: number): Event {
+/**
+ * A touch event on the map's canvas, with `count` fingers on it: the first
+ * at `at` (client pixels), the others 50 pixels apart.
+ */
+function touch(map: FakeMap, type: string, count: number, at: [number, number] = [100, 100]): Event {
   const event = new Event(type, { bubbles: true });
   const canvas = map.getCanvas();
-  Object.defineProperty(event, 'touches', { value: Array.from({ length: count }, () => ({ target: canvas })) });
+  const touches = Array.from({ length: count }, (_, i) => ({ target: canvas, identifier: i, clientX: at[0] + 50 * i, clientY: at[1] }));
+  Object.defineProperty(event, 'touches', { value: touches });
   canvas.dispatchEvent(event);
   return event;
 }
@@ -558,11 +562,12 @@ describe('ending the follow of a feature', () => {
     const fingers = touch(map, 'touchstart', 2);
     rerenderLayer(layer, [vehicle('v1', [1.5, 0])]);
     settle(map);
+    touch(map, 'touchmove', 2, [60, 100]);
     map.userMove({ zoom: 12, bearing: 10, center: [1.2, 0.2] }, { handler: 'touchZoomRotate', originalEvent: fingers });
     expect([map.zoom, map.bearing]).toEqual([12, 10]);
     expect(map.center).toEqual([1.5, 0]);
 
-    touch(map, 'touchend', 0);
+    touch(map, 'touchend', 0, [60, 100]);
     rerenderLayer(layer, [vehicle('v1', [2, 0])]);
     settle(map);
     expect(map.center).toEqual([2, 0]);
