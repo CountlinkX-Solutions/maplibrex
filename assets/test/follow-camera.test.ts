@@ -124,11 +124,15 @@ const endings = (m: MountedHook) =>
 const markerLngLat = () => Marker.instances[Marker.instances.length - 1].lngLat;
 const cameraUpdate = (map: FakeMap) => map._camera?.transformCameraUpdate ?? null;
 
-/** A touch event on the map's canvas, with `count` fingers on it. */
-function touch(map: FakeMap, type: string, count: number): Event {
+/**
+ * A touch event on the map's canvas, with `count` fingers on it: the first
+ * at `at` (client pixels), the others 50 pixels apart.
+ */
+function touch(map: FakeMap, type: string, count: number, at: [number, number] = [100, 100]): Event {
   const event = new Event(type, { bubbles: true });
   const canvas = map.getCanvas();
-  Object.defineProperty(event, 'touches', { value: Array.from({ length: count }, () => ({ target: canvas })) });
+  const touches = Array.from({ length: count }, (_, i) => ({ target: canvas, identifier: i, clientX: at[0] + 50 * i, clientY: at[1] }));
+  Object.defineProperty(event, 'touches', { value: touches });
   canvas.dispatchEvent(event);
   return event;
 }
@@ -441,6 +445,7 @@ describe('the user taking the camera', () => {
       const fingers = touch(map, 'touchstart', 2);
       clock.frame(116);
       clock.frame(132);
+      touch(map, 'touchmove', 2, [60, 100]);
       map.userMove({ zoom: 11, bearing: 10, center: [1.2, 0.2] }, { handler: 'touchZoomRotate', ended: false, originalEvent: fingers });
       expect([map.zoom, map.bearing]).toEqual([11, 10]);
       expect(map.center).toEqual(markerLngLat());
@@ -448,8 +453,12 @@ describe('the user taking the camera', () => {
       map.userMove({ zoom: 12, bearing: 20, center: [1.2, 0.2] }, { handler: 'touchZoomRotate', originalEvent: fingers });
       expect([map.zoom, map.bearing]).toEqual([12, 20]);
       expect(map.center).toEqual(markerLngLat());
-      touch(map, 'touchend', 0);
+      touch(map, 'touchend', 0, [60, 100]);
 
+      // A pinch is no tap: the camera goes back onto the marker at once.
+      map.jumpTo.mockClear();
+      clock.framesUntil(196);
+      expect(map.jumpTo).toHaveBeenCalled();
       clock.framesUntil(1600);
       expect(map.center).toEqual([1.01, 0]);
       expect([map.zoom, map.bearing]).toEqual([12, 20]);
@@ -475,13 +484,64 @@ describe('the user taking the camera', () => {
       expect(clock.pending()).toBe(0);
     });
 
+    it('a tap then a drag of the next finger zooms, with the marker at the centre: the camera holds still from the tap on', () => {
+      const { m, map } = followMoving();
+      map.jumpTo.mockClear();
+
+      touch(map, 'touchstart', 1);
+      clock.frame(116);
+      touch(map, 'touchend', 0);
+      // The marker moves on before the next finger comes, within MapLibre's
+      // tap interval and near the tap.
+      clock.framesUntil(300);
+      const finger = touch(map, 'touchstart', 1, [105, 110]);
+      clock.frame(316);
+      touch(map, 'touchmove', 1, [105, 160]);
+      map.userMove({ zoom: 11 }, { handler: 'touchZoomRotate', ended: false, originalEvent: finger });
+      expect(map.zoom).toBe(11);
+      expect(map.center).toEqual(markerLngLat());
+      clock.frame(332);
+      touch(map, 'touchmove', 1, [105, 210]);
+      map.userMove({ zoom: 12 }, { handler: 'touchZoomRotate', originalEvent: finger });
+      expect(map.center).toEqual(markerLngLat());
+      expect(map.jumpTo).not.toHaveBeenCalled();
+      touch(map, 'touchend', 0, [105, 210]);
+
+      clock.framesUntil(1600);
+      expect(map.center).toEqual([1.01, 0]);
+      expect(map.zoom).toBe(12);
+      expect(endings(m)).toEqual([]);
+      expect(clock.pending()).toBe(0);
+    });
+
+    it('a tap, or a double tap, holds the camera still for MapLibre’s tap interval after it; then the camera glides back onto the marker', () => {
+      const { m, map } = followMoving();
+      map.jumpTo.mockClear();
+
+      touch(map, 'touchstart', 1);
+      clock.frame(116);
+      touch(map, 'touchend', 0);
+      clock.framesUntil(300);
+      touch(map, 'touchstart', 1, [110, 100]);
+      clock.frame(316);
+      touch(map, 'touchend', 0, [110, 100]);
+      clock.framesUntil(812);
+      expect(map.jumpTo).not.toHaveBeenCalled();
+
+      clock.framesUntil(1600);
+      expect(map.center).toEqual([1.01, 0]);
+      expect(endings(m)).toEqual([]);
+      expect(clock.pending()).toBe(0);
+    });
+
     it('a drag with one finger ends following', () => {
       const { m, map } = followMoving();
 
       const finger = touch(map, 'touchstart', 1);
       clock.frame(116);
+      touch(map, 'touchmove', 1, [100, 160]);
       map.userMove({ center: [3, 3] }, { handler: 'dragPan', originalEvent: finger });
-      touch(map, 'touchend', 0);
+      touch(map, 'touchend', 0, [100, 160]);
       clock.framesUntil(1000);
 
       expect(map.center).toEqual([3, 3]);

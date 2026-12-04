@@ -357,8 +357,10 @@ defmodule MaplibreX.Components.Map do
   * The user zooming (the mouse wheel, a pinch, a double-click, the zoom
     keys or buttons), rotating or tilting the map keeps following: the
     marker stays at the centre while they do, so a zoom is about the marker.
-    While fingers rest on the map, the camera waits for them: a pinch puts
-    the marker back at the centre, and so does lifting them.
+    The camera holds still while a finger is on the map, and for half a
+    second after a tap, in case a second tap or a drag follows to zoom: a
+    zoom puts the marker back at the centre at once, and the camera glides
+    back onto it afterwards.
   * The user dragging the map, with the mouse or one finger, panning it with
     the arrow keys, zooming to a box (shift and drag), or the geolocate
     control moving it takes the map back: following ends, and the map
