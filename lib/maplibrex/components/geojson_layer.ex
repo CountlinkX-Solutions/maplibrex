@@ -631,7 +631,11 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   * every property is a CSS custom property on the marker's root element,
     `--cluster-<property, underscores as dashes>`: a number as it is, such
     as `--cluster-point-count: 40`, a string as a quoted CSS string,
-    `true` and `false` as `1` and `0`.
+    `true` and `false` as `1` and `0`. The marker's root element is the
+    library's own, `.maplibrex-cluster`, which holds the copy of the
+    template: the template's elements inherit the properties, so a
+    stylesheet reads them anywhere in the template, and a script reads
+    them with `getComputedStyle`, not from the template's own `style`.
 
   So CSS alone can draw a pie of the share in alarm:
 
@@ -648,6 +652,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   The layer itself no longer draws the clusters while it has the slot: it
   leaves them out with its filter, and keeps the single points as `paint`,
   `layout` and `filter` say. Without the slot, it draws the clusters again.
+  Only the layer's own drawing leaves them out: another layer on its
+  source, such as a `<.symbol_layer>` of counts on `"<id>-source"`, still
+  draws on the clusters, and is the application's to filter or to remove
+  while the clusters are HTML.
 
   The markers follow the clusters. The browser asks MapLibre for the
   clusters at most once a frame, after the map moves and after the
