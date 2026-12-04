@@ -87,8 +87,9 @@ defmodule MaplibreX.Components.LayerSwitcher do
 
   The button is a `<button>` with `aria-expanded`, named by `label`
   (`"Layers"` unless given) and with it as its tooltip; Enter and Space open
-  and close the panel. The bases are radio buttons of one group (Tab
-  reaches the one chosen, the arrow keys choose another), the overlays and
+  and close the panel. The bases are radio buttons of one group, named by
+  its heading, `base_label` (Tab reaches the one chosen, the arrow keys
+  choose another), the overlays and
   the group headings checkboxes (Space turns them on and off), each named
   by its label. Escape closes the panel and gives the focus back to the
   button; a press outside the switcher closes it too.
@@ -96,7 +97,10 @@ defmodule MaplibreX.Components.LayerSwitcher do
   ## Translating
 
   Every text the switcher shows is the application's: `label` for the
-  button, and each entry's `label`. Give each entry a `key`, which names it
+  button, `base_label` for the heading of the bases, and each entry's
+  `label` and `group`. Only `label` and `base_label` have defaults, in
+  English (`"Layers"`, `"Base map"`): give them in the user's language,
+  with `gettext` say. Give each entry a `key`, which names it
   in the events and in what `remember` keeps (its label unless given), so
   that a label translated, or changed, does not change them.
 
@@ -137,6 +141,9 @@ defmodule MaplibreX.Components.LayerSwitcher do
     value moves the switcher to that corner.
   * `label` - The accessible name and tooltip of the button. Defaults to
     `"Layers"`.
+  * `base_label` - The heading of the bases, which names their group of
+    radio buttons, as the heading of a group of overlays names it.
+    Defaults to `"Base map"`.
   * `open` - Whether the panel starts open. Defaults to `false`.
   * `remember` - Whether to keep the user's choice in the browser and give
     it back on the next visit (see "Remembering the choice" above).
@@ -168,13 +175,14 @@ defmodule MaplibreX.Components.LayerSwitcher do
   Anything else raises an `ArgumentError` when the switcher renders: an
   entry without a `label`, a base without a `style`, an overlay without
   `layers`, a `visible` that is not a boolean, an empty `group` or `key`,
-  two bases or two overlays with the same key, an empty `label` for the
-  button, or a `position` that is not a corner.
+  two bases or two overlays with the same key, an empty `label` or
+  `base_label`, or a `position` that is not a corner.
   """
   attr :id, :string, required: true
   attr :map_id, :string, required: true
   attr :position, :string, default: "top-right"
   attr :label, :string, default: "Layers"
+  attr :base_label, :string, default: "Base map"
   attr :open, :boolean, default: false
   attr :remember, :boolean, default: false
   attr :events, :any, default: [], doc: "a list of event names, or `:all`"
@@ -197,6 +205,7 @@ defmodule MaplibreX.Components.LayerSwitcher do
   def layer_switcher(assigns) do
     position!(assigns)
     button_label!(assigns)
+    base_label!(assigns)
     bases = assigns.base |> Enum.map(&base!(&1, assigns)) |> unique!("bases", assigns)
     overlays = assigns.overlay |> Enum.map(&overlay!(&1, assigns)) |> unique!("overlays", assigns)
 
@@ -252,6 +261,7 @@ defmodule MaplibreX.Components.LayerSwitcher do
         </button>
         <div id={"#{@id}-panel"} class="maplibrex-layer-switcher-panel" hidden={!@open?}>
           <fieldset :if={@bases != []} class="maplibrex-layer-switcher-bases">
+            <legend class="maplibrex-layer-switcher-heading"><%= @base_label %></legend>
             <label :for={base <- @bases} class="maplibrex-layer-switcher-option">
               <input
                 type="radio"
@@ -346,6 +356,16 @@ defmodule MaplibreX.Components.LayerSwitcher do
     fail!(
       assigns,
       "label must be a non-empty string, the name of the button, got: #{inspect(assigns[:label])}"
+    )
+  end
+
+  defp base_label!(%{base_label: label}) when is_binary(label) and label != "", do: :ok
+
+  defp base_label!(assigns) do
+    fail!(
+      assigns,
+      "base_label must be a non-empty string, the heading of the bases, " <>
+        "got: #{inspect(assigns[:base_label])}"
     )
   end
 

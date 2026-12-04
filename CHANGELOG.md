@@ -86,7 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`"Layers"` unless given), that opens a panel (`open` for its starting
   state; Escape and a press outside close it). `:base` entries are styles
   of the map (`style`: a URL or a style map), one at a time, radio
-  buttons: choosing one changes the map's style as `map:set_style` does,
+  buttons under a heading, `base_label` (`"Base map"` unless given):
+  choosing one changes the map's style as `map:set_style` does,
   which the library's layers, sources and state come through, and the
   base checked at first is the one whose style the map was given. The
   user's base stands while the LiveView gives `<.map>` the same `style`; a
