@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `<.draw>` pushes `draw:started` when the user places the first point of
+  a polygon, a line, a rectangle or a circle, and `draw:cancelled` when
+  that shape is given up before it is finished: Escape, a new `mode`, the
+  drawing set up again by a new `modes` or a map style change, or the
+  component removed ([#176]). Both carry
+  `%{"draw_id" => id, "mode" => mode}`, and each `draw:started` is
+  followed by exactly one `draw:created` or `draw:cancelled`, so a form
+  beside the map can open as a shape is begun and close as it is finished
+  or given up. A point, finished by the click that places it, pushes no
+  `draw:started`, and editing a shape in the select mode pushes neither.
+  The two are pushed only when `events` names them: `events={:all}` leaves
+  them out, so an application written for 0.7.0 sees no change.
+
 ### Fixed
 
 - In the select mode of `<.draw>`, the first drag after `mode` changed
@@ -2488,6 +2503,7 @@ First public release.
 [#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171
 [#172]: https://github.com/CountlinkX-Solutions/maplibrex/issues/172
 [#173]: https://github.com/CountlinkX-Solutions/maplibrex/issues/173
+[#176]: https://github.com/CountlinkX-Solutions/maplibrex/issues/176
 [#178]: https://github.com/CountlinkX-Solutions/maplibrex/issues/178
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181

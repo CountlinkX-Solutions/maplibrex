@@ -57,13 +57,18 @@ defmodule MaplibreX do
     * `layer:cluster_leaves_loaded` - the points of a cluster of a
       `<.geojson_layer>`, which the LiveView asked for with
       `layer:cluster_leaves`: pushed whatever `events` says
+    * `draw:created`, `draw:updated`, `draw:deleted` - a shape of a
+      `<.draw>` drawn, edited or deleted
+    * `draw:started`, `draw:cancelled` - a shape of a `<.draw>` begun, at
+      its first point, or given up before it was finished: pushed only when
+      `events` names them, not with `events={:all}`
 
   A component pushes only the events its `events` attribute names, such as
   `events={["map:moved"]}` above, and none without it, so a LiveView needs a
   `handle_event/3` clause only for the events it asks for
   ([#45](https://github.com/CountlinkX-Solutions/maplibrex/issues/45)).
   `events={:all}` pushes every event the component emits, as components did
-  before 0.4.0; a LiveView that uses it needs a clause for each of them, or it
+  before 0.4.0, but `draw:started` and `draw:cancelled`; a LiveView that uses it needs a clause for each of them, or it
   crashes on the first one it has none for. A name the component does not
   push raises an `ArgumentError` when it renders. Each component's docs list
   the events it can push.
