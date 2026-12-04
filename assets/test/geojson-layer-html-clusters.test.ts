@@ -121,6 +121,8 @@ beforeEach(() => {
   time = 0;
   consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   map = registerMap('map');
+  // The clusters of the tests, about -3.7 to -3.0, in the view: a cluster gets a marker only near it.
+  map.jumpTo({ center: [-3.4, 40.4] });
 });
 
 afterEach(() => {
@@ -409,6 +411,7 @@ describe('the markers follow the clusters (#194)', () => {
     MapManager.unregister('map', map as never);
     map.remove();
     const next = registerMap('map');
+    next.jumpTo({ center: [-3.4, 40.4] });
     cluster(101, -3.6, 3, {}, next);
     sourceLoaded(next);
 
@@ -477,15 +480,16 @@ describe('a click on an HTML cluster (#194)', () => {
     expect(markerOf(101)!.element.getAttribute('aria-label')).toBe('40 vehicles');
   });
 
-  it('on maplibre-gl 5, which names and makes a button of any marker it adds, is still no button without cluster_expand_on_click', () => {
+  it('on maplibre-gl 5, which names and makes a button of any marker it adds, is an image with its own name without cluster_expand_on_click', () => {
     useMarkersOf5(map);
     mountLayer();
     cluster(101, -3.6, 3);
     sourceLoaded();
     const element = markerOf(101)!.element;
 
-    expect(element.hasAttribute('role')).toBe(false);
-    expect(element.hasAttribute('aria-label')).toBe(false);
+    expect(element.getAttribute('role')).toBe('img');
+    expect(element.getAttribute('aria-label')).toBe('3 vehicles');
+    expect(element.hasAttribute('tabindex')).toBe(false);
   });
 
   it('on maplibre-gl 5, with cluster_expand_on_click, keeps its own name', () => {
@@ -497,17 +501,97 @@ describe('a click on an HTML cluster (#194)', () => {
     expect(markerOf(101)!.element.getAttribute('aria-label')).toBe('3 vehicles');
   });
 
-  it('without cluster_expand_on_click, is no button and is not in the tab order', () => {
-    const m = mountLayer();
+  it('without cluster_expand_on_click, is no button and is not in the tab order: an image, named as a button would be', () => {
+    const m = mountLayer('<div class="cluster"><span data-cluster-text="point_count"></span></div>');
     cluster(101, -3.6, 3);
     sourceLoaded();
     const element = markerOf(101)!.element;
 
+    // An image's content is presentational: its name is what a screen reader reads, not "3".
     expect(element.hasAttribute('tabindex')).toBe(false);
-    expect(element.hasAttribute('role')).toBe(false);
+    expect(element.getAttribute('role')).toBe('img');
+    expect(element.getAttribute('aria-label')).toBe('Cluster of 3 points');
 
-    rerender(m, TEMPLATE, { clusterExpandOnClick: true });
+    rerender(m, '<div class="cluster"><span data-cluster-text="point_count"></span></div>', { clusterExpandOnClick: true });
     expect(element.tabIndex).toBe(0);
+    expect(element.getAttribute('role')).toBe('button');
+    expect(element.getAttribute('aria-label')).toBe('Cluster of 3 points');
+  });
+
+  it('opened from the keyboard, gives the focus to the map, whose arrow keys then move it, not to the page', async () => {
+    mountLayer(TEMPLATE, { clusterExpandOnClick: true });
+    cluster(101, -3.6, 3);
+    sourceLoaded();
+    const element = markerOf(101)!.element;
+    element.focus();
+    expect(document.activeElement).toBe(element);
+
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    // The cluster broke apart at the new zoom: MapLibre shows others.
+    map.getSource(SOURCE_ID).clusters.delete(101);
+    cluster(102, -3.65, 2);
+    map.emit('moveend', { type: 'moveend' });
+    frame();
+
+    expect(markerOf(101)).toBeUndefined();
+    expect(document.activeElement).toBe(map.getCanvas());
+  });
+
+  it('leaves the focus where it is when the marker that goes did not have it', () => {
+    mountLayer(TEMPLATE, { clusterExpandOnClick: true });
+    cluster(101, -3.6, 3);
+    cluster(102, -3.2, 3);
+    sourceLoaded();
+    const input = document.body.appendChild(document.createElement('input'));
+    input.focus();
+
+    map.getSource(SOURCE_ID).clusters.delete(101);
+    map.emit('moveend', { type: 'moveend' });
+    frame();
+
+    expect(markerOf(101)).toBeUndefined();
+    expect(document.activeElement).toBe(input);
+  });
+});
+
+describe('markers only near the view (#194)', () => {
+  // At zoom 10 a degree of longitude is about 1,456 pixels; the canvas is 800 wide, its centre at -3.6.
+  const DEGREE_AT_10 = (512 * 2 ** 10) / 360;
+  /** The longitude `pixels` to the right of the canvas's right edge. */
+  const pastRightEdge = (pixels: number) => -3.6 + (400 + pixels) / DEGREE_AT_10;
+
+  beforeEach(() => {
+    map.jumpTo({ center: [-3.6, 40.4], zoom: 10 });
+  });
+
+  it('shows the clusters in the view and up to 100 pixels around it, and none further', () => {
+    mountLayer();
+    cluster(101, -3.6, 3);
+    cluster(102, pastRightEdge(80), 3);
+    cluster(103, pastRightEdge(120), 3);
+
+    sourceLoaded();
+
+    expect(markerOf(101)).toBeDefined();
+    expect(markerOf(102)).toBeDefined();
+    expect(markerOf(103)).toBeUndefined();
+  });
+
+  it('as the map pans, a cluster coming within the margin gets its marker, and one leaving it loses it', () => {
+    mountLayer();
+    cluster(101, -3.6, 3);
+    cluster(103, pastRightEdge(120), 3);
+    sourceLoaded();
+
+    map.jumpTo({ center: [-3.6 + 60 / DEGREE_AT_10, 40.4] });
+    frame();
+    expect(markerOf(103)).toBeDefined();
+
+    map.jumpTo({ center: [-3.6 + 1000 / DEGREE_AT_10, 40.4] });
+    frame();
+    expect(markerOf(101)).toBeUndefined();
+    expect(markerOf(103)).toBeDefined();
   });
 });
 

@@ -27,10 +27,15 @@
  * `layer:feature_clicked` when its `events` ask for it, and opens the
  * cluster with `clusterExpandOnClick`. The feature is the cluster as
  * GeoJSON (`type`, `id`, `geometry`, `properties`), and `lngLat` and
- * `point` are the cluster's position. With `expand`, the root element is a
- * button: in the tab order (`tabindex="0"`, `role="button"`), opened with
- * Enter or Space, and named by the `aria-label` of the template's root
- * element, filled, or `Cluster of <point_count> points`.
+ * `point` are the cluster's position. The root element is named by the
+ * `aria-label` of the template's root element, filled, or `Cluster of
+ * <point_count> points`. With `expand`, it is a button: in the tab order
+ * (`tabindex="0"`, `role="button"`), opened with Enter or Space. Without,
+ * it is an image (`role="img"`), whose name a screen reader reads rather
+ * than its content's text. When a marker that has the focus goes (opened,
+ * the cluster broke apart), the map's canvas takes the focus, so that the
+ * arrow keys move the map and the next Tab goes on from it, rather than
+ * the page's body.
  *
  * Keeping in step. The markers are worked out again (`update`) at most once
  * a frame (core/frame-loop.ts), after any of the map's `move`, its
@@ -45,7 +50,17 @@
  * is filled again only when its properties changed, and moved only when
  * its position did; one gone loses its marker; one new gets one. So a frame
  * in which nothing changed costs the query and a lookup per cluster, and no
- * DOM work. Nothing is asked while the source is not on the map, its style
+ * DOM work.
+ *
+ * Only near the view. MapLibre moves every marker on every frame the camera
+ * moves, and the browser restyles it: that is what HTML clusters cost while
+ * the map moves, per marker. The loaded tiles reach past the view, far at a
+ * zoom between two tile levels, so a cluster gets a marker only while its
+ * position is in the canvas or within VIEW_MARGIN pixels of it: the half
+ * width of a marker of up to 64 pixels across, plus the two frames a new
+ * marker may take to appear (one to hear of the move, one to be updated),
+ * at up to about 1,000 pixels a second, so that a marker does not pop in at
+ * the edge during a pan. Nothing is asked while the source is not on the map, its style
  * is changing or its tiles are loading (`isSourceLoaded`): the markers stay
  * as they are until it has loaded, which its `sourcedata` says.
  *
@@ -100,8 +115,11 @@ interface Shown {
   variables: string[];
 }
 
-/** The default accessible name of a cluster that is a button. */
+/** The default accessible name of a cluster. */
 const defaultLabel = (properties: Record<string, unknown>) => `Cluster of ${String(properties.point_count)} points`;
+
+/** How far past the canvas, in pixels, a cluster still gets a marker (see the module comment). */
+export const VIEW_MARGIN = 100;
 
 /**
  * `filter` with the clusters left out, for a layer whose clusters are drawn
@@ -266,16 +284,20 @@ export class HtmlClusters {
     const { sourceId } = this.options;
     if (!map || !this.template || isStyleChanging(map) || !map.getSource(sourceId) || !map.isSourceLoaded(sourceId)) return;
 
+    const canvas = map.getCanvas();
+    const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+    const near = ([lng, lat]: [number, number]) => {
+      const { x, y } = map.project([lng, lat]);
+      return x >= -VIEW_MARGIN && x <= width + VIEW_MARGIN && y >= -VIEW_MARGIN && y <= height + VIEW_MARGIN;
+    };
     const clusters = new globalThis.Map<number, ClusterFeature>();
     for (const feature of map.querySourceFeatures(sourceId)) {
       const cluster = clusterFeatureOf(feature);
-      if (cluster && !clusters.has(cluster.id)) clusters.set(cluster.id, cluster);
+      if (cluster && !clusters.has(cluster.id) && near(cluster.geometry.coordinates)) clusters.set(cluster.id, cluster);
     }
 
     for (const [id, shown] of this.shown) {
-      if (clusters.has(id)) continue;
-      shown.marker.remove();
-      this.shown.delete(id);
+      if (!clusters.has(id)) this.remove(shown);
     }
     for (const [id, feature] of clusters) {
       const shown = this.shown.get(id);
@@ -314,7 +336,8 @@ export class HtmlClusters {
     this.shown.set(id, shown);
     marker.setLngLat(feature.geometry.coordinates).addTo(map);
     // After `addTo`: maplibre-gl 5 gives any marker it adds `role="button"` and `aria-label="Map marker"`
-    // when it has none (6 gives them to its default pin alone); a cluster is a button only with `expand`.
+    // when it has none (6 gives them to its default pin alone); a cluster is a button only with `expand`,
+    // and keeps its own name.
     this.applySettings(shown);
   }
 
@@ -354,10 +377,10 @@ export class HtmlClusters {
     }
     for (const variable of shown.variables) if (!variables.includes(variable)) element.style.removeProperty(variable);
     shown.variables = variables;
-    if (this.settings.expand) element.setAttribute('aria-label', this.labelOf(shown));
+    element.setAttribute('aria-label', this.labelOf(shown));
   }
 
-  /** The accessible name of the cluster of `shown`, as a button (see the module comment). */
+  /** The accessible name of the cluster of `shown` (see the module comment). */
   private labelOf(shown: Shown): string {
     const label = this.template?.content.firstElementChild?.getAttribute('aria-label');
     const { properties } = shown.feature;
@@ -369,19 +392,28 @@ export class HtmlClusters {
     const { expand, cursor } = this.settings;
     if (expand) {
       element.tabIndex = 0;
-      element.setAttribute('role', 'button');
-      element.setAttribute('aria-label', this.labelOf(shown));
     } else {
       element.removeAttribute('tabindex');
-      element.removeAttribute('role');
-      element.removeAttribute('aria-label');
     }
+    element.setAttribute('role', expand ? 'button' : 'img');
+    element.setAttribute('aria-label', this.labelOf(shown));
     element.style.cursor = cursor ?? '';
+  }
+
+  /**
+   * Take the marker of `shown` off the map. If it had the focus, the map's
+   * canvas takes it (see the module comment), not the page's body.
+   */
+  private remove(shown: Shown): void {
+    const focused = shown.element.contains(document.activeElement);
+    shown.marker.remove();
+    this.shown.delete(shown.feature.id);
+    const canvas = this.map?.getCanvas();
+    if (focused && canvas?.isConnected) canvas.focus({ preventScroll: true });
   }
 
   /** Take every marker off the map. */
   private clear(): void {
-    for (const shown of this.shown.values()) shown.marker.remove();
-    this.shown.clear();
+    for (const shown of [...this.shown.values()]) this.remove(shown);
   }
 }
