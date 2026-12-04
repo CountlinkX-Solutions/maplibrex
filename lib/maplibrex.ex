@@ -54,6 +54,9 @@ defmodule MaplibreX do
     * `map:error` - MapLibre reported an error
     * `marker:clicked`, `marker:drag_start`, `marker:dragging`, `marker:drag_end`
     * `layer:feature_clicked`, `layer:feature_mouseenter`, `layer:feature_mouseleave`
+    * `layer:cluster_leaves_loaded` - the points of a cluster of a
+      `<.geojson_layer>`, which the LiveView asked for with
+      `layer:cluster_leaves`: pushed whatever `events` says
 
   A component pushes only the events its `events` attribute names, such as
   `events={["map:moved"]}` above, and none without it, so a LiveView needs a
@@ -110,9 +113,13 @@ defmodule MaplibreX do
     * hover, the feature state `hover` in the browser with no round trip:
       the layer's `hover` attribute lights the feature under the pointer,
       and `hover/2` and `unhover/1` (`layer:hover`, `layer:unhover`) one
-      feature from outside the map.
+      feature from outside the map;
+    * clusters: the layer's `cluster_expand_on_click` attribute opens a
+      cluster on a click, in the browser, and `cluster_leaves/2,3`
+      (`layer:cluster_leaves`) asks for the points of a cluster, which
+      the layer answers with the event `layer:cluster_leaves_loaded`.
 
-  See "JavaScript Commands", "Feature state" and "Hover" in
+  See "JavaScript Commands", "Feature state", "Hover" and "Clusters" in
   `MaplibreX.Components.GeoJSONLayer`.
 
   The layers over a source they name whose paint can read feature state,
