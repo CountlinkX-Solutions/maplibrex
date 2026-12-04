@@ -606,9 +606,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
       />
 
   The layer's own source is `"<id>-source"`, and the source of its label
-  points `"<id>-labels"`: `"zones-labels"` above. That second name is part
-  of the component's interface: a symbol layer can name it, and it stays
-  the same from one release to the next. The symbol layer can come before
+  points `"<id>-labels"`: `"zones-labels"` above. Both names are part of
+  the component's interface (see "Other layers on its source"): a symbol
+  layer can name them, and they stay the same from one release to the
+  next. The symbol layer can come before
   or after the `<.geojson_layer>`, and both come back after a map style
   change and on a map rendered again under its id.
 
@@ -646,6 +647,59 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   data that moves 10 of them some 10 to 20 ms. Each polygon's search is
   bounded: one with very many vertices, such as a detailed coastline, gets
   a coarser search, and still a point well inside it.
+
+  ## Other layers on its source
+
+  The layer's source is `"<id>-source"`: `"fleet-source"` for a layer with
+  `id="fleet"`. That name is part of the component's interface, as the
+  name of its source of label points is (see "Label points"): the other
+  layer components can draw the source by naming it in `source_id`, and the
+  name stays the same from one release to the next. Here a symbol layer
+  writes each vehicle's id under its circle:
+
+      <.geojson_layer
+        id="fleet"
+        map_id="map"
+        type="circle"
+        data={@fleet}
+        promote_id="vehicle_id"
+        transition={5_000}
+      />
+
+      <.symbol_layer
+        id="fleet-ids"
+        map_id="map"
+        source_id="fleet-source"
+        layout={%{
+          "text-field" => ["to-string", ["get", "vehicle_id"]],
+          "text-anchor" => "top",
+          "text-offset" => [0, 0.8]
+        }}
+      />
+
+  * The other layer draws what the source holds, which is what this layer
+    draws. With `transition`, that is each moving point where it is drawn,
+    frame by frame, and the property `transition_heading` names as it
+    turns: the ids above move with their circles. With `cluster`, it is the
+    clusters, with their `"point_count"`, in place of the points inside
+    them: a `filter` such as `["!", ["has", "point_count"]]` keeps the
+    clusters out of the other layer.
+  * Feature state belongs to the source: each layer's paint reads the state
+    either of them sets, `hover` included, and each layer takes off only
+    what it set (see "Feature state").
+  * A change the source takes in place (new data, `cluster` turned on, a
+    new `cluster_radius` or `cluster_max_zoom`) leaves the other layer as
+    it is. One that replaces the source (a new `promote_id` or
+    `generate_id`, `cluster` turned off, new `cluster_properties`) takes
+    every layer on the source off the map, the other layer included, and
+    puts them back as they were, each in its place among the layers. After
+    a map style change, each component puts its own layer back.
+  * The other layer can come before or after the `<.geojson_layer>` in the
+    template: it waits for the source.
+
+  The [Tracking a fleet](fleet-tracking.md) guide has a complete LiveView
+  with such a layer, what it does with `hover` and `hit_width`, and how
+  MapLibre chooses between the labels of two layers that overlap.
   """
 
   use Phoenix.Component
@@ -761,7 +815,9 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   ## Updates
 
   The component owns a GeoJSON source, `"<id>-source"`, and the layer drawing
-  it. Both follow every attribute. New `data`, turning `cluster` on, and new
+  it; other layer components can draw that source too, by its name (see
+  "Other layers on its source" in the module docs). Both follow every
+  attribute. New `data`, turning `cluster` on, and new
   `cluster_radius` or `cluster_max_zoom` values are applied to the source in
   place; any other source change, a new `generate_id` or `promote_id` among
   them, replaces the source under the layer. A
