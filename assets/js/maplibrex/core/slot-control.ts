@@ -14,8 +14,9 @@
  * middle of a patch, does not do.
  *
  * The container is a `maplibregl-ctrl`, which MapLibre's stylesheet places
- * in its corner, and not a `maplibregl-ctrl-group`, whose rules size every
- * button in it as a 29-pixel icon: the slot styles itself.
+ * in its corner. The legend's is not a `maplibregl-ctrl-group`, whose rules
+ * size every button in it as a 29-pixel icon: the slot styles itself. The
+ * layer switcher's is, for its one button (`classes`).
  */
 
 import type { IControl } from 'maplibre-gl';
@@ -26,11 +27,19 @@ export class SlotControl implements IControl {
   /** The control's container, while it is on a map. */
   private container?: HTMLElement;
 
-  constructor(private readonly content: SlotContent) {}
+  /**
+   * @param content the slot, and where it is shown
+   * @param classes class names for the container, besides `maplibregl-ctrl`
+   */
+  constructor(
+    private readonly content: SlotContent,
+    private readonly classes: readonly string[] = []
+  ) {}
 
   onAdd(): HTMLElement {
     const container = document.createElement('div');
     container.className = 'maplibregl-ctrl';
+    container.classList.add(...this.classes);
     container.appendChild(this.content.body);
     this.container = container;
     return container;

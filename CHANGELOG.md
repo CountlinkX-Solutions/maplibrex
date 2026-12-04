@@ -81,6 +81,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it. Two legends over the same layers stay in step. With
   `events={["legend:layer_toggled"]}`, a press pushes
   `%{"legend_id" => id, "layers" => layers, "visible" => visible}`.
+- `<.layer_switcher>`, a control that lets the user choose what the map
+  shows ([#206]): a button with a layers icon, named by `label`
+  (`"Layers"` unless given), that opens a panel (`open` for its starting
+  state; Escape and a press outside close it). `:base` entries are styles
+  of the map (`style`: a URL or a style map), one at a time, radio
+  buttons: choosing one changes the map's style as `map:set_style` does,
+  which the library's layers, sources and state come through, and the
+  base checked at first is the one whose style the map was given. The
+  user's base stands while the LiveView gives `<.map>` the same `style`; a
+  new `style` from the LiveView wins, and the switcher shows its base, or
+  none. `:overlay` entries are checkboxes that hide and show their
+  `layers`, through the same browser record of visibility as the legend's
+  items, so a legend and a switcher over the same layers stay in step;
+  overlays with the same `group` come together under a heading, a
+  checkbox that turns the whole group off and on and is mixed while they
+  differ. `remember` keeps the user's choice in the browser's
+  `localStorage`, under a key from the switcher's `id`, for the next visit
+  (per browser, not per user; without storage it works without
+  remembering). Each entry's `key` (its label unless given) names it in
+  the events, `layer_switcher:base_changed` and
+  `layer_switcher:overlay_toggled`, pushed when `events` names them, and
+  in what is remembered, so that translated labels do not change it. The
+  panel is used from the keyboard: radio buttons and checkboxes, each
+  named by its label.
 
 ### Changed
 
@@ -2706,6 +2730,7 @@ First public release.
 [#193]: https://github.com/CountlinkX-Solutions/maplibrex/issues/193
 [#194]: https://github.com/CountlinkX-Solutions/maplibrex/issues/194
 [#202]: https://github.com/CountlinkX-Solutions/maplibrex/issues/202
+[#206]: https://github.com/CountlinkX-Solutions/maplibrex/issues/206
 [Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.1...HEAD
 [0.7.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.3...v0.7.0

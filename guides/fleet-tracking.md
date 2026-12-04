@@ -1115,6 +1115,32 @@ a point-in-polygon test, from a geometry library, or from PostGIS
 (`ST_Contains`) when the geofences are in PostgreSQL. An alert raised there
 reaches the map as the vehicle's `alert`, with its next position.
 
+## A legend, and layers the user turns off
+
+`<.legend>` says what the colours of the fleet mean: build its items and
+the layer's `match` expression from one palette, as "Keeping the legend
+and the layers in step" in `MaplibreX.Components.Legend` shows.
+`<.layer_switcher>` lets the user change the base map and turn
+layers off, in the browser, with nothing sent to the server, and
+`remember` gives the choice back on the next visit:
+
+```heex
+<.legend id="legend" map_id="map" position="bottom-left" title="Status">
+  <:item :for={{_value, color, label} <- @statuses} color={color} shape={:circle} label={label} />
+</.legend>
+<.layer_switcher id="layers" map_id="map" remember>
+  <:base label="Streets" style="https://example.com/streets.json" />
+  <:base label="Satellite" style="https://example.com/satellite.json" />
+  <:overlay label="Geofences" layers={["geofences"]} />
+  <:overlay label="Trails" layers={["truck-trail"]} visible={false} />
+</.layer_switcher>
+```
+
+A layer the user turned off stays off as positions arrive and the layers
+are rendered again, and after a base change, until the LiveView gives it
+another `visibility` itself. See "Hiding and showing layers" in
+`MaplibreX.Components.Legend` and `MaplibreX.Components.LayerSwitcher`.
+
 ## At each size of fleet
 
 * **Tens of vehicles, up to a few hundred.** Markers, with content, a

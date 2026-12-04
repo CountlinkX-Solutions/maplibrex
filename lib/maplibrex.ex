@@ -65,6 +65,9 @@ defmodule MaplibreX do
       mode, or asks for it
     * `legend:layer_toggled` - the user pressed an item of a `<.legend>`
       that hides and shows layers
+    * `layer_switcher:base_changed`, `layer_switcher:overlay_toggled` - the
+      user chose a base, or turned an overlay on or off, in a
+      `<.layer_switcher>`
 
   A component pushes only the events its `events` attribute names, such as
   `events={["map:moved"]}` above, and none without it, so a LiveView needs a
