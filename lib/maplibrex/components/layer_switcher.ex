@@ -92,7 +92,10 @@ defmodule MaplibreX.Components.LayerSwitcher do
   kept there). It is written when the user chooses something. An entry
   that no longer exists is left out. With `localStorage` unavailable (a
   private window, storage blocked), the switcher works without
-  remembering, and says nothing. What is given back pushes no event.
+  remembering, and says nothing. What is given back pushes no event. A
+  base the LiveView's own `style` replaces (see above) is no longer the
+  user's choice, so it is no longer kept: the next visit starts on the
+  style the LiveView gives.
 
   ## Keyboard and screen readers
 
