@@ -171,7 +171,8 @@ on its development server: Phoenix 1.8.17, LiveView 1.2.15, Plug 1.20.4,
 Bandit 1.15.0 and pmtiles 4.5.0, with maplibre-gl 6.20.0 and then
 5.24.1. The archives were the two of pmtiles.io above, and a copy of the
 Florence one in `priv/static`. The demo imports `maplibrex` through an npm
-link rather than the `NODE_PATH` of the README; both resolve the bundle's
+link rather than the `NODE_PATH` of the README (see
+[Installing as an npm package](npm-package.md)); both resolve the bundle's
 `maplibre-gl` to the application's `assets/node_modules`. On both versions
 of maplibre-gl:
 

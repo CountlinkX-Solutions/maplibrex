@@ -107,6 +107,7 @@ defmodule MaplibreX.MixProject do
         "README.md",
         "guides/fleet-tracking.md",
         "guides/javascript-api.md",
+        "guides/npm-package.md",
         "guides/pmtiles.md",
         "CHANGELOG.md",
         "CONTRIBUTING.md",
