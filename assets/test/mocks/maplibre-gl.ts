@@ -51,6 +51,9 @@
  *   handler it names active while it lasts, and a drag fires MapLibre's
  *   `dragstart`, `drag` and `dragend`. `project` puts a position on the
  *   800 by 600 pixel canvas, in Web Mercator at the map's zoom.
+ * - A GeoJSON source answers its cluster methods with a promise, from the
+ *   clusters a test defines (`defineCluster`), as maplibre-gl 6.5.0 does,
+ *   or 5.15.0 with `useClustersOf5`, refusals and `null` included (#178).
  *
  * `styleLog` lists the style calls made on the map, with a mark where a style
  * that `setStyle` asked for is in place, so a test can tell which calls were
@@ -372,7 +375,148 @@ function applyGeoJSONDiff(sourceId: string, data: any, diff: GeoJSONDiff, promot
   return { type: 'FeatureCollection', features: [...features.values()] };
 }
 
-function createSource(id: string, specification: Record<string, any>): Record<string, any> {
+/**
+ * A cluster of a clustered GeoJSON source, as a test defines it
+ * (`FakeMap.defineCluster`): the mock clusters nothing itself (#178).
+ */
+export interface FakeCluster {
+  /** Where the cluster is drawn: the coordinates of its Point. */
+  position: [number, number];
+  /** The zoom at which it breaks apart, as `getClusterExpansionZoom` gives it. */
+  expansionZoom: number;
+  /** Its points, as indexes of the features of the source's data, in the order `getClusterLeaves` gives them. */
+  leaves: number[];
+  /** Its children on the next zoom: indexes of the data's features, or other clusters defined on the source. */
+  children?: (number | { cluster: number })[];
+}
+
+/** What a GeoJSON source's cluster methods need of its map. */
+interface ClusterHost {
+  /** The major version of maplibre-gl whose answers to give; see `useClustersOf5`. */
+  clusterMajor: 5 | 6;
+  /** The source of the worker for the id `id`: the one on the map with that id, if any. */
+  workerSource(id: string): Record<string, any> | undefined;
+}
+
+/** `point_count_abbreviated`, as MapLibre gives it (supercluster 8.0.1, @maplibre/geojson-vt 6.1.1). */
+const abbreviated = (count: number): number | string =>
+  count >= 10000 ? `${Math.round(count / 1000)}k` : count >= 1000 ? `${Math.round(count / 100) / 10}k` : count;
+
+/** The feature MapLibre gives for the cluster `clusterId` of `source`: `getClusterJSON` of supercluster, `getClusterGeoJSON` of geojson-vt. */
+function clusterFeatureOf(source: Record<string, any>, clusterId: number): any {
+  const cluster: FakeCluster | undefined = source.clusters?.get(clusterId);
+  if (!cluster) throw new Error(`The source "${source.id}" has no cluster ${clusterId}: defineCluster first`);
+  const count = cluster.leaves.length;
+  return {
+    type: 'Feature',
+    id: clusterId,
+    properties: { cluster: true, cluster_id: clusterId, point_count: count, point_count_abbreviated: abbreviated(count) },
+    geometry: { type: 'Point', coordinates: [...cluster.position] }
+  };
+}
+
+/** The features of a GeoJSON source's data; none for a URL. */
+function dataFeatures(data: any): any[] {
+  if (data?.type === 'FeatureCollection' && Array.isArray(data.features)) return data.features;
+  return data?.type === 'Feature' ? [data] : [];
+}
+
+/**
+ * The point `index` of the data of `source` as its cluster index gives it
+ * back: on maplibre-gl 5, the feature as the data has it (supercluster keeps
+ * the features it is given); on 6, remade by @maplibre/geojson-vt 6.1.1
+ * (`featureToGeoJSON`, `src/deconvert.ts`) from what it keeps, a Point
+ * through its projection and back without the altitude, the properties, and
+ * the id it took for the feature (`getFeatureId`, `src/convert.ts`): the
+ * `promoteId` property, the place in the data with `generateId`, or the
+ * feature's own.
+ */
+function leafOf(source: Record<string, any>, index: number, major: 5 | 6): any {
+  const feature = dataFeatures(source.data)[index];
+  if (major === 5) return clone(feature);
+  const [lng, lat] = feature.geometry.coordinates;
+  const sin = Math.sin((lat * Math.PI) / 180);
+  const y = 0.5 - (0.25 * Math.log((1 + sin) / (1 - sin))) / Math.PI;
+  const x = lng / 360 + 0.5;
+  const leaf: Record<string, unknown> = {
+    type: 'Feature',
+    geometry: {
+      type: 'Point',
+      coordinates: [(x - 0.5) * 360, (360 * Math.atan(Math.exp(((180 - y * 360) * Math.PI) / 180))) / Math.PI - 90]
+    },
+    properties: clone(feature.properties)
+  };
+  const id = source.promoteId ? feature.properties?.[source.promoteId] : source.generateId ? index : feature.id;
+  if (id != null) leaf.id = id;
+  return leaf;
+}
+
+/**
+ * The cluster methods of the GeoJSON source `id`, answered as MapLibre's
+ * worker answers them, with a promise (maplibre-gl 6.5.0 and 5.15.0
+ * `src/source/geojson_source.ts`): from the worker's source of that id,
+ * the one on the map with it, which a source object removed asks too (a new
+ * one added under its id answers it), and which, when there is none, has no
+ * index to ask (a `TypeError`). The answer is worked out when asked; a
+ * change made before the promise settles does not change it.
+ *
+ * - On a source that does not cluster: `null` on 6, whose index answers
+ *   that way; a `TypeError` on 5, whose index has no cluster methods.
+ * - For an id with no cluster defined (new data and new cluster options
+ *   cluster the points again): on 6 the expansion zoom is the id's zoom
+ *   part, `(clusterId - points) % 32`, never an error, and the leaves and
+ *   children are refused with `No cluster with the specified id: <id>`; on
+ *   5 each is refused with `No cluster with the specified id.`.
+ * - `limit` and `offset` are taken as `limit || 10` and `offset || 0`.
+ */
+function clusterMethods(id: string, host: ClusterHost | undefined): Record<string, (...args: any[]) => Promise<unknown>> {
+  type Answer = (worker: Record<string, any>, major: 5 | 6, clusterId: number, limit?: number, offset?: number) => unknown;
+  const ask = (method: string, answer: Answer) =>
+    vi.fn(
+      (clusterId: number, limit?: number, offset?: number) =>
+        new Promise((resolve, reject) => {
+          try {
+            const major = host?.clusterMajor ?? 6;
+            const worker = host?.workerSource(id);
+            if (!worker) throw new TypeError(`Cannot read properties of undefined (reading '${method}')`);
+            if (worker.cluster !== true) {
+              if (major === 6) return resolve(null);
+              throw new TypeError(`this._geoJSONIndex.${method} is not a function`);
+            }
+            resolve(answer(worker, major, clusterId, limit, offset));
+          } catch (error) {
+            reject(error);
+          }
+        })
+    );
+  const clusterOf = (worker: Record<string, any>, clusterId: number, major: 5 | 6): FakeCluster => {
+    const cluster: FakeCluster | undefined = worker.clusters.get(clusterId);
+    if (cluster) return cluster;
+    throw new Error(major === 6 ? `No cluster with the specified id: ${clusterId}` : 'No cluster with the specified id.');
+  };
+  const points = (worker: Record<string, any>) =>
+    dataFeatures(worker.data).filter((feature) => feature?.geometry?.type === 'Point').length;
+
+  return {
+    getClusterExpansionZoom: ask('getClusterExpansionZoom', (worker, major, clusterId) => {
+      if (major === 6 && !worker.clusters.has(clusterId)) return (clusterId - points(worker)) % 32;
+      return clusterOf(worker, clusterId, major).expansionZoom;
+    }),
+    getClusterLeaves: ask('getClusterLeaves', (worker, major, clusterId, limit, offset) => {
+      const from = offset || 0;
+      return clusterOf(worker, clusterId, major)
+        .leaves.slice(from, from + (limit || 10))
+        .map((index) => leafOf(worker, index, major));
+    }),
+    getClusterChildren: ask('getClusterChildren', (worker, major, clusterId) =>
+      (clusterOf(worker, clusterId, major).children ?? []).map((child) =>
+        typeof child === 'number' ? leafOf(worker, child, major) : clusterFeatureOf(worker, child.cluster)
+      )
+    )
+  };
+}
+
+function createSource(id: string, specification: Record<string, any>, host?: ClusterHost): Record<string, any> {
   const spec = { ...specification };
   const source: Record<string, any> = { ...spec, id, serialize: () => clone(spec) };
   const update = (changes: Record<string, unknown>) => {
@@ -386,19 +530,25 @@ function createSource(id: string, specification: Record<string, any>): Record<st
       // `loaded()`. The mock's worker is never busy unless a test says so.
       source.workerBusy = false;
       source.loaded = vi.fn(() => !source.workerBusy);
+      // The clusters a test defines (`FakeMap.defineCluster`); new data and new cluster options cluster again.
+      source.clusters = new Map<number, FakeCluster>();
       // These return a promise in MapLibre 6.5.0.
       source.setData = vi.fn((data: unknown) => {
         update({ data });
+        source.clusters.clear();
         return Promise.resolve();
       });
       source.updateData = vi.fn((diff: GeoJSONDiff) => {
         update({ data: applyGeoJSONDiff(id, spec.data, diff, spec.promoteId) });
+        source.clusters.clear();
         return Promise.resolve();
       });
       source.setClusterOptions = vi.fn((options: Record<string, unknown>) => {
         update(options);
+        source.clusters.clear();
         return Promise.resolve();
       });
+      Object.assign(source, clusterMethods(id, host));
       break;
     case 'vector':
     case 'raster':
@@ -468,7 +618,7 @@ function pixelsOf(image: any): FakeStyleImage['data'] {
   return { width, height, data };
 }
 
-export class FakeMap extends Emitter {
+export class FakeMap extends Emitter implements ClusterHost {
   sources = new Map<string, any>();
   layers = new Map<string, any>();
   zoom = 5;
@@ -760,7 +910,7 @@ export class FakeMap extends Emitter {
         `The type property must be defined, but only the following properties were given: ${Object.keys(spec ?? {}).join(', ')}.`
       );
     }
-    this.sources.set(id, createSource(id, spec));
+    this.sources.set(id, createSource(id, spec, this));
     if (notify) this.emitSourceData(id, this.sources.get(id));
   }
 
@@ -1089,7 +1239,7 @@ export class FakeMap extends Emitter {
     this.stylesheet = { version: 8, ...rest };
 
     this.sources.clear();
-    Object.entries(sources).forEach(([id, spec]) => this.sources.set(id, createSource(id, spec)));
+    Object.entries(sources).forEach(([id, spec]) => this.sources.set(id, createSource(id, spec, this)));
 
     this.layers.clear();
     this.layerOrder = [];
@@ -1448,7 +1598,8 @@ export class FakeMap extends Emitter {
    * `feature`, of layer `layerId`, with the id a query of maplibre-gl 5 and
    * 6 reports for it on a GeoJSON source without `generateId`: the property
    * `promoteId` names (`FeatureIndex.getId`, `src/data/feature_index.ts`, a
-   * boolean as a number); without it the feature's "id" as the tile holds
+   * boolean as a number), or for a cluster, which has none, its
+   * `cluster_id` (the same lines of 6.5.0 and 5.15.0); without it the feature's "id" as the tile holds
    * it, a string through `parseInt` (@maplibre/vt-pbf `FeatureWrapper`), so
    * that one that is not a number is `NaN`, which the tile writes as 0 (pbf
    * `writeVarint`, `+val || 0`), and a number that is `NaN` no id at all.
@@ -1459,6 +1610,8 @@ export class FakeMap extends Emitter {
     if (source?.type !== 'geojson' || source.generateId === true) return feature;
     if (typeof source.promoteId === 'string') {
       const id = feature.properties?.[source.promoteId];
+      // A cluster has no such property: its id is its cluster_id (#178).
+      if (id === undefined && feature.properties?.cluster) return { ...feature, id: Number(feature.properties.cluster_id) };
       return { ...feature, id: typeof id === 'boolean' ? Number(id) : id };
     }
     if (typeof feature.id === 'string') {
@@ -1478,6 +1631,35 @@ export class FakeMap extends Emitter {
    */
   drawFeatures(layerId: string, features: any[] | ((point: any) => any[])): void {
     this.featuresDrawn.set(layerId, typeof features === 'function' ? features : () => features);
+  }
+
+  /** Whose answers the cluster methods of the map's GeoJSON sources give: maplibre-gl 6's, or 5's with `useClustersOf5` (#178). */
+  clusterMajor: 5 | 6 = 6;
+
+  /** The source of MapLibre's worker for the id `id`: the one on the map under that id, which its cluster methods ask. */
+  workerSource(id: string): Record<string, any> | undefined {
+    return this.sources.get(id);
+  }
+
+  /**
+   * Test-only: give the clustered GeoJSON source `sourceId` the cluster
+   * `clusterId`, which its cluster methods answer for until its data or
+   * cluster options change (#178). The mock clusters nothing itself.
+   */
+  defineCluster(sourceId: string, clusterId: number, cluster: FakeCluster): void {
+    const source = this.sources.get(sourceId);
+    if (source?.type !== 'geojson') throw new Error(`No GeoJSON source "${sourceId}" to define a cluster on`);
+    source.clusters.set(clusterId, cluster);
+  }
+
+  /**
+   * Test-only: the cluster `clusterId` of the source `sourceId` as a query
+   * reports it, for `drawFeatures`: a Point feature whose id is its
+   * `cluster_id`, with `cluster`, `cluster_id`, `point_count` and
+   * `point_count_abbreviated` (#178).
+   */
+  clusterFeature(sourceId: string, clusterId: number): any {
+    return clusterFeatureOf(this.sources.get(sourceId) ?? { id: sourceId }, clusterId);
   }
   /** Asks for a frame; the mock draws none: `renderFrame()` draws one. */
   triggerRepaint = vi.fn();
@@ -2314,6 +2496,14 @@ export function useCameraUpdateOf5(map: FakeMap): void {
   delete map.setTransformCameraUpdate;
   delete map._camera;
   map.transformCameraUpdate = null;
+}
+
+/**
+ * Give `map` maplibre-gl 5's answers to the cluster methods of its GeoJSON
+ * sources (supercluster 8.0.1), in place of 6's (#178; see `clusterMethods`).
+ */
+export function useClustersOf5(map: FakeMap): void {
+  map.clusterMajor = 5;
 }
 
 /** The size of a map's canvas, in pixels, as `project` and the canvas's `clientWidth` and `clientHeight` give it. */
