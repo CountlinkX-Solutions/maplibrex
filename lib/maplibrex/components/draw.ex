@@ -624,7 +624,8 @@ defmodule MaplibreX.Components.Draw do
   * `draw:created` - The user finished drawing a shape
   * `draw:updated` - The user edited a shape, once the edit ends
   * `draw:deleted` - The user deleted a shape
-  * `draw:started` - The user placed the first point of a new shape
+  * `draw:started` - The user placed the first point of a new polygon,
+    line, rectangle or circle (a point has none)
   * `draw:cancelled` - A shape under way was given up, and is no shape
   * `draw:mode_changed` - A button of the toolbar set the mode, or asks the
     LiveView for it
