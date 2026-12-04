@@ -491,6 +491,102 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   `"point_count"`, when the feature clicked is a cluster, and only then.
   Its `"feature"` is the cluster, whose `"id"` is its cluster id too, with
   `promote_id` as well. The payload of a click on a point is as it was.
+
+  ### The points of a cluster
+
+  A LiveView asks for the points a cluster holds, its leaves, with the
+  push `layer:cluster_leaves`, and the layer answers with the event
+  `layer:cluster_leaves_loaded`. This LiveView opens the clusters on a
+  click, and lists the places of the cluster clicked, or the place:
+
+      def mount(_params, _session, socket) do
+        {:ok, assign(socket, places: Places.feature_collection(), listed: [])}
+      end
+
+      def render(assigns) do
+        ~H\"\"\"
+        <.map id="map" />
+        <.geojson_layer
+          id="places"
+          map_id="map"
+          type="circle"
+          data={@places}
+          promote_id="place_id"
+          cluster
+          cluster_expand_on_click
+          events={["layer:feature_clicked"]}
+          cursor="pointer"
+          paint={%{"circle-radius" => ["case", ["has", "point_count"], 18, 6]}}
+        />
+        <ul>
+          <li :for={place <- @listed}>{place["properties"]["name"]}</li>
+        </ul>
+        \"\"\"
+      end
+
+      def handle_event("layer:feature_clicked", %{"cluster_id" => id}, socket) do
+        {:noreply,
+         push_event(socket, "layer:cluster_leaves", %{layer_id: "places", cluster_id: id, limit: 50})}
+      end
+
+      def handle_event("layer:feature_clicked", %{"feature" => place}, socket) do
+        {:noreply, assign(socket, listed: [place])}
+      end
+
+      def handle_event("layer:cluster_leaves_loaded", %{"features" => places}, socket) do
+        {:noreply, assign(socket, listed: places)}
+      end
+
+      def handle_event("layer:cluster_leaves_loaded", %{"error" => _cluster_gone}, socket) do
+        {:noreply, socket}
+      end
+
+  `layer:cluster_leaves` takes:
+
+  * `layer_id` - the layer's `id`.
+  * `cluster_id` - the cluster's id, a non-negative integer, as
+    `layer:feature_clicked` gives it.
+  * `limit` - how many points, a positive integer; `10` when left out.
+    Nothing caps it: a large `limit` sends that many features over the
+    socket. MapLibre gives them in the order of its index, so `limit` and
+    `offset` page through a large cluster.
+  * `offset` - how many points to skip first, a non-negative integer; `0`
+    when left out.
+  * `ref` - any value, given back in the answer, to tell which request it
+    answers. Optional.
+
+  `cluster_leaves/2,3` does the same from the browser, such as from a
+  `phx-click`.
+
+  The answer, `layer:cluster_leaves_loaded`, is pushed to the LiveView
+  whether or not `events` names it: the LiveView asked for it. It carries
+  `"layer_id"` (and `"layerId"`), `"cluster_id"`, `"limit"`, `"offset"`,
+  `"ref"` when the request had one, and `"features"`: each point as a
+  GeoJSON Feature, with `"type"`, `"geometry"`, `"properties"` and its
+  `"id"`, the one feature state and `follow` take (the `promote_id`
+  property, or the feature's `"id"`), and no `"id"` with `generate_id`,
+  whose ids follow the order of the data. On maplibre-gl 6 the
+  coordinates come from MapLibre's index, which keeps them projected: they
+  can differ from the data's in the last decimal places, and lose an
+  altitude.
+
+  When MapLibre cannot answer, the answer has `"error"`, a short text, and
+  no `"features"`: `"no cluster with that id"`, `"the layer is not
+  clustered"`, `"the layer is not on the map"` (the map is not there yet,
+  or its style is changing), or `"the layer's source changed before
+  MapLibre answered"` (a map style change, or a source replaced). A
+  layer removed before MapLibre answers sends nothing. A request the
+  command does not take (another key, a `cluster_id`, `limit` or `offset`
+  that is not such an integer) is refused with an error in the browser
+  console and no answer, and so is one for a layer that no
+  `<.geojson_layer>` on the page has.
+
+  A cluster id names a cluster of the data and options the layer had when
+  the cluster was drawn. A zoom keeps it; new `data`, a
+  `layer:update_data` push, and a new `cluster_radius` or
+  `cluster_max_zoom` cluster the points again, after which the id names
+  another cluster or none. Ask for the leaves of a cluster when it is
+  clicked, rather than keeping its id.
   """
 
   use Phoenix.Component
@@ -502,7 +598,9 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   @valid_types ~w(fill line circle symbol heatmap fill-extrusion)
 
   # The events this component can push; `events` takes these names (#45).
-  @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:source_loaded)
+  # `layer:cluster_leaves_loaded` (#178) is pushed whatever `events` says:
+  # it answers `layer:cluster_leaves`, which the LiveView sends itself.
+  @events ~w(layer:feature_clicked layer:feature_mouseenter layer:feature_mouseleave layer:source_loaded layer:cluster_leaves_loaded)
 
   @doc false
   def __events__, do: @events
@@ -586,6 +684,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   * `layer:source_loaded` - Fired once, with `sourceId`, the first time the
     layer's own source has loaded (not again on a map rendered again with
     the same id)
+  * `layer:cluster_leaves_loaded` - The points of a cluster the LiveView
+    asked for (see "Clusters" in the module docs), pushed to it
+    whatever `events` says, as the answer to its own request; naming it
+    in `events` changes nothing
 
   Every event identifies the layer with `"layer_id"`, the same key the other
   layer components use. `"layerId"` carries the same value and is kept for
@@ -639,14 +741,17 @@ defmodule MaplibreX.Components.GeoJSONLayer do
       MaplibreX.Components.GeoJSONLayer.hover("layer-id", "V-21")
       MaplibreX.Components.GeoJSONLayer.unhover("layer-id")
 
+      # Ask for the points of a cluster, answered with layer:cluster_leaves_loaded
+      MaplibreX.Components.GeoJSONLayer.cluster_leaves("layer-id", 101, limit: 50)
+
   Each one dispatches a DOM event to the layer's element, which its hook
   handles: `maplibrex:layer_set_paint_property`,
   `maplibrex:layer_set_layout_property`, `maplibrex:layer_set_filter`,
   `maplibrex:layer_set_data`, `maplibrex:layer_set_feature_state`,
-  `maplibrex:layer_remove_feature_state`, `maplibrex:layer_hover` or
-  `maplibrex:layer_unhover`, with the payload of the server command of the
-  same name below as its `detail`. Your own JavaScript can dispatch them
-  too.
+  `maplibrex:layer_remove_feature_state`, `maplibrex:layer_hover`,
+  `maplibrex:layer_unhover` or `maplibrex:layer_cluster_leaves`, with the
+  payload of the server command of the same name below as its `detail`.
+  Your own JavaScript can dispatch them too.
 
   From the server, push the same commands with `Phoenix.LiveView.push_event/3`:
   `layer:set_paint_property` (`layer_id`, `property`, `value`),
@@ -654,7 +759,10 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   `filter`), `layer:set_data` (`layer_id`, `data`),
   `layer:set_feature_state` (`layer_id`, `states`),
   `layer:remove_feature_state` (`layer_id`, `ids`, `key`), `layer:hover`
-  (`layer_id`, `feature_id`) and `layer:unhover` (`layer_id`). One more is
+  (`layer_id`, `feature_id`), `layer:unhover` (`layer_id`) and
+  `layer:cluster_leaves` (`layer_id`, `cluster_id`, `limit`, `offset`,
+  `ref`), which the layer answers with an event (see "Clusters" in the
+  module docs). One more is
   pushed from the server only: `layer:update_data` (`layer_id`, `add`,
   `update`, `remove`), for part of the data (see "Updating part of the
   data").
@@ -1028,6 +1136,61 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   @spec hide(String.t()) :: JS.t()
   def hide(layer_id) do
     set_layout_property(layer_id, "visibility", "none")
+  end
+
+  @doc """
+  Asks for the points of the cluster `cluster_id` of a clustered layer, in
+  the browser; the layer answers with the event
+  `layer:cluster_leaves_loaded`, pushed to the LiveView whatever the
+  layer's `events` say (see "Clusters" in the module docs). It does what
+  the server push `layer:cluster_leaves` does.
+
+  Options:
+
+  * `limit` - How many points, a positive integer. Defaults to `10`.
+    Nothing caps it: the answer carries that many features over the
+    socket
+  * `offset` - How many points to skip first, for pages of a large
+    cluster, a non-negative integer. Defaults to `0`
+  * `ref` - Any value, given back as `"ref"` in the answer, to tell
+    which request it answers
+
+  A cluster id that is not a non-negative integer, and any other option or
+  value, raise an `ArgumentError`.
+
+  ## Examples
+
+      <button phx-click={MaplibreX.Components.GeoJSONLayer.cluster_leaves("places", 101, limit: 50)}>
+        List the places
+      </button>
+  """
+  @spec cluster_leaves(String.t(), non_neg_integer(), keyword()) :: JS.t()
+  def cluster_leaves(layer_id, cluster_id, options \\ [])
+
+  def cluster_leaves(layer_id, cluster_id, options)
+      when is_integer(cluster_id) and cluster_id >= 0 and is_list(options) do
+    payload = Enum.reduce(options, %{cluster_id: cluster_id}, &leaves_option!/2)
+    command(layer_id, "cluster_leaves", payload)
+  end
+
+  def cluster_leaves(_layer_id, cluster_id, options) do
+    raise ArgumentError,
+          "cluster_leaves/3 takes the id of a cluster, a non-negative integer, and a keyword " <>
+            "list of options, got: #{inspect(cluster_id)} and #{inspect(options)}"
+  end
+
+  defp leaves_option!({:limit, limit}, payload) when is_integer(limit) and limit > 0,
+    do: Map.put(payload, :limit, limit)
+
+  defp leaves_option!({:offset, offset}, payload) when is_integer(offset) and offset >= 0,
+    do: Map.put(payload, :offset, offset)
+
+  defp leaves_option!({:ref, ref}, payload), do: Map.put(payload, :ref, ref)
+
+  defp leaves_option!(option, _payload) do
+    raise ArgumentError,
+          "cluster_leaves/3 takes limit: a positive integer, offset: a non-negative integer, " <>
+            "and ref: any value, got: #{inspect(option)}"
   end
 
   # The DOM event the layer's hook takes for `name`, dispatched to its

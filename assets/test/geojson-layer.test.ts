@@ -890,6 +890,7 @@ describe('JS commands, in the browser (#22)', () => {
     const m = mountLayer();
 
     expect(commands(add).map(([type]) => type).sort()).toEqual([
+      'maplibrex:layer_cluster_leaves',
       'maplibrex:layer_hover',
       'maplibrex:layer_remove_feature_state',
       'maplibrex:layer_set_data',

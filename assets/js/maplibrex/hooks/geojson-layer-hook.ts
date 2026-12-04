@@ -94,6 +94,14 @@
  * click, hover and leave events, its cursor and its hover. Without it,
  * MapLibre's own layer listeners, as before.
  *
+ * Clusters (#178; core/layer-clusters.ts). A click on a cluster adds its
+ * `cluster_id` and `point_count` to `layer:feature_clicked`. With
+ * `clusterExpandOnClick` in `data-config`, on a clustered layer, the click
+ * listener is on the map for that alone too, and a click on a cluster
+ * moves the camera to where it breaks apart. The command `cluster_leaves`,
+ * a push and a DOM event as the others, asks MapLibre for the points of a
+ * cluster, answered with `layer:cluster_leaves_loaded`.
+ *
  * Events pushed to the server, all with both `layer_id` and `layerId`
  * (through `push`, core/push.ts: only those the component's `events` list
  * names, or all with `"all"`):
@@ -101,6 +109,8 @@
  *   `layer:feature_mouseleave`;
  * - `layer:source_loaded` (also with `sourceId`), once, the first time the
  *   layer's own source reports that it has loaded (#20).
+ * And, whatever the `events` list says, as the application asked for it
+ * (`pushAnswer`): `layer:cluster_leaves_loaded`.
  *
  * The click and hover listeners are on the map only while the component
  * asks for their events, and the cursor over the features is the one its
@@ -124,8 +134,14 @@ import { FeatureStateTable, needsPromoteId } from '../core/feature-state-table';
 import { type FeatureStateRules, LayerFeatureState } from '../core/layer-feature-state';
 import { LayerHover } from '../core/layer-hover';
 import { LayerPointer, type PointerWants, hitWidthOf } from '../core/layer-pointer';
-import { type ClusterSource, clusterKeys, expandCluster } from '../core/layer-clusters';
-import { FEATURE_STATE_COMMANDS, UPDATE_DATA, listenForUnmountedLayerUpdates, refuse, takePushes } from '../core/layer-pushes';
+import { type ClusterSource, askLeaves, clusterKeys, expandCluster } from '../core/layer-clusters';
+import {
+  FEATURE_STATE_COMMANDS,
+  UPDATE_DATA,
+  listenForUnmountedLayerUpdates,
+  refuse,
+  takePushes
+} from '../core/layer-pushes';
 import { PointTransitions, type TransitionOptions, positionOf } from '../core/point-transitions';
 import { type PublishedPoints, publishPoints } from '../core/point-positions';
 import { sourceSettled } from '../core/render-pacing';
@@ -566,7 +582,23 @@ export const GeoJSONLayerHook: LiveViewHook = {
           source.update(desiredSource(state.config, state.data, commanded));
         }],
         ['set_feature_state', (payload) => state.featureStates.set(payload)],
-        ['remove_feature_state', (payload) => state.featureStates.remove(payload)]
+        ['remove_feature_state', (payload) => state.featureStates.remove(payload)],
+        // The leaves of a cluster, answered with `layer:cluster_leaves_loaded` (#178).
+        [
+          'cluster_leaves',
+          (payload) =>
+            askLeaves(
+              {
+                layerId,
+                hook,
+                clustered: () => state.config.source.cluster === true,
+                source: () => source.ownSource() as ClusterSource | undefined,
+                mounted: () => hook._maplibrex_geojson_layer === state,
+                ids: () => ({ promoteId: state.config.source.promoteId, generateId: state.config.source.generateId })
+              },
+              payload
+            )
+        ]
       ];
 
       for (const [name, apply] of commands) {
@@ -603,12 +635,14 @@ export const GeoJSONLayerHook: LiveViewHook = {
         updateData(payload);
       });
       listenForUnmountedLayerUpdates();
-      state.stopTaking = takePushes(this.el, layerId, { updates: true, featureState: true });
+      state.stopTaking = takePushes(this.el, layerId, { updates: true, featureState: true, clusterLeaves: true });
       // Dispatched to this element, so meant for this layer whatever their `layer_id`. The
-      // feature state commands, which refuse keys they do not take, leave out what LiveView's
-      // JS.dispatch adds to the detail, `dispatcher` and `done`, and call `done` (#170).
+      // feature state commands and `cluster_leaves`, which refuse keys they do not take, leave
+      // out what LiveView's JS.dispatch adds to the detail, `dispatcher` and `done`, and call
+      // `done` (#170, #178).
+      const strict = [...FEATURE_STATE_COMMANDS, 'cluster_leaves'];
       const fromDispatch = (name: string, apply: (payload: any) => void) =>
-        FEATURE_STATE_COMMANDS.includes(name) ? dispatchedCommand(apply) : apply;
+        strict.includes(name) ? dispatchedCommand(apply) : apply;
       state.stopCommands = listenForCommands(
         this.el,
         Object.fromEntries(commands.map(([name, apply]) => [`maplibrex:layer_${name}`, fromDispatch(name, apply)]))

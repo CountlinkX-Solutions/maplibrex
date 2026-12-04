@@ -49,7 +49,7 @@ vi.mock('../js/maplibrex/utils/deckgl-layer-factory', () => ({
 }));
 
 import { MapManager } from '../js/maplibrex/core/map-manager';
-import { push } from '../js/maplibrex/core/push';
+import { push, pushAnswer } from '../js/maplibrex/core/push';
 import {
   BackgroundLayerHook,
   CircleLayerHook,
@@ -696,6 +696,42 @@ describe('push says what became of the push (#49)', () => {
     await expect(replied).resolves.toEqual({ id: 42 });
     await expect(unanswered).resolves.toBeUndefined();
     await expect(failed).resolves.toBeUndefined();
+  });
+});
+
+describe('pushAnswer sends an answer the application asked for, whatever the events list says (#178)', () => {
+  const hook = (pushEvent: (...args: any[]) => unknown, config?: Record<string, unknown>) => {
+    const el = document.createElement('div');
+    if (config) el.dataset.config = JSON.stringify(config);
+    return { el, pushEvent: pushEvent as any };
+  };
+
+  it('sends it for an empty events list, a list without it, and no config at all', () => {
+    const pushEvent = vi.fn();
+
+    pushAnswer(hook(pushEvent, { events: [] }), 'layer:cluster_leaves_loaded', { a: 1 });
+    pushAnswer(hook(pushEvent, { events: ['layer:feature_clicked'] }), 'layer:cluster_leaves_loaded', { a: 2 });
+    pushAnswer(hook(pushEvent), 'layer:cluster_leaves_loaded', { a: 3 });
+
+    expect(pushEvent.mock.calls).toEqual([
+      ['layer:cluster_leaves_loaded', { a: 1 }],
+      ['layer:cluster_leaves_loaded', { a: 2 }],
+      ['layer:cluster_leaves_loaded', { a: 3 }]
+    ]);
+  });
+
+  it('drops one that cannot be delivered quietly', async () => {
+    const thrown = pushAnswer(
+      hook(() => {
+        throw new Error('view gone');
+      }),
+      'layer:cluster_leaves_loaded',
+      {}
+    );
+    const rejected = pushAnswer(hook(() => Promise.reject(new Error('push timeout'))), 'layer:cluster_leaves_loaded', {});
+
+    expect(thrown).toBe(false);
+    await expect(rejected).resolves.toBeUndefined();
   });
 });
 
