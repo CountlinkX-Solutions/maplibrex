@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the shape stayed; after a drag of the whole shape, a drag elsewhere on
   the map moved the shape. When the select mode comes back after such a
   drag, Terra Draw is now started again, with the shapes as they are.
+- In `<.draw>`, a shape of `features` being dragged when the drawing is
+  set up again, by a map style change or a new `modes`, shows as
+  `features` hold it then ([#164]). A change the LiveView made to that
+  shape during the drag was left out: the shape came back as it was before
+  the drag, and stayed so until `features` changed again. The drag is
+  still given up, and pushes nothing.
 
 ## [0.7.0] - 2026-12-03
 
@@ -2470,6 +2476,7 @@ First public release.
 [#157]: https://github.com/CountlinkX-Solutions/maplibrex/issues/157
 [#161]: https://github.com/CountlinkX-Solutions/maplibrex/issues/161
 [#163]: https://github.com/CountlinkX-Solutions/maplibrex/issues/163
+[#164]: https://github.com/CountlinkX-Solutions/maplibrex/issues/164
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
 [#170]: https://github.com/CountlinkX-Solutions/maplibrex/issues/170
 [#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171

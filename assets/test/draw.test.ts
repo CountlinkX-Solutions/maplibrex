@@ -1016,6 +1016,46 @@ describe('<.draw> features, the shapes the LiveView gives (#121)', () => {
     });
   });
 
+  // Terra Draw started again gives the drag up: the shape shows as features hold it then.
+  describe('being dragged when Terra Draw starts again (#164)', () => {
+    it.each([
+      ['a style change', (_mounted: MountedHook, map: FakeMap) => {
+        changeStyle(map as never, DARK_URL);
+        map.respondToStyleRequest(DARK);
+      }],
+      ['a change of modes', (mounted: MountedHook) => mounted.update(drawConfig({ mode: 'select', modes: ['polygon', 'select'] }))]
+    ])('after %s, shows the shape features gave during the drag, and pushes nothing', async (_what, restart) => {
+      const map = registerMap();
+      const mounted = await mountDraw({ mode: 'select' }, { features: [fence(42), fence(43, 5)] });
+
+      terraDraw().drag(42, square(1));
+      giveFeatures(mounted, [fence(42, 7), fence(43, 5)], { mode: 'select' });
+      restart(mounted, map);
+      await flush();
+
+      expect(FakeTerraDraw.instances).toHaveLength(2);
+      expect(held()).toEqual({ '42': fence(42, 7), '43': fence(43, 5) });
+      expect(mounted.hook.pushEvent).not.toHaveBeenCalled();
+    });
+
+    it('shows a shape the user drew as last pushed, and leaves out one features took out during the drag', async () => {
+      const map = registerMap();
+      const mounted = await mountDraw({ mode: 'polygon' }, { features: [fence(42)] });
+      terraDraw().finishDrawing(drawnPolygon('drawn'));
+      mounted.update(drawConfig({ mode: 'select' }));
+
+      terraDraw().drag(42, square(1));
+      terraDraw().drag('drawn', square(3));
+      giveFeatures(mounted, [], { mode: 'select' });
+      changeStyle(map as never, DARK_URL);
+      map.respondToStyleRequest(DARK);
+      await flush();
+
+      expect(held()).toEqual({ drawn: polygonShape('drawn') });
+      expect(pushes(mounted).map(([event]) => event)).toEqual(['draw:created']);
+    });
+  });
+
   describe('edited again before the LiveView has answered (#157)', () => {
     it('stays as the user left it, never taken off and put back, which would deselect it', async () => {
       registerMap();
