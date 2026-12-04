@@ -117,6 +117,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   order, `text-allow-overlap`, `symbol-sort-key`, `symbol-z-order` and
   `text-optional` decides between the labels of two layers, and keeps the
   vehicles' ids over zone names drawn from `label_points`.
+- A new guide, Installing as an npm package ([#168]), installs MaplibreX's
+  JavaScript from `assets/node_modules`, as `"maplibrex":
+  "file:../deps/maplibrex"`, instead of through `NODE_PATH`, and builds
+  `app.js` as ES modules with code splitting, so that deck.gl and Terra
+  Draw are loaded only on the pages that use them. It gives the esbuild
+  profile flag by flag (`--format=esm`, `--splitting`,
+  `--preserve-symlinks`, `--external:@deck.gl/*`), what each is for and
+  the error each one's absence gives; the `type="module"` script tag; the
+  `"*": ["../deps/*"]` catch-all of the generated `tsconfig.json`, which
+  sends `import "maplibrex"` to `deps/maplibrex` whatever the link points
+  at, and how to tell it is in effect (`mix esbuild my_app --analyze`);
+  when to prefer this setup over the README's; and how `maplibrex/draw`
+  and Terra Draw fit in it. Its steps were followed in a freshly
+  generated application with maplibre-gl 6.20.0 and 5.24.1. The README
+  links to it from its installation steps.
 
 ## [0.7.1] - 2026-12-04
 
@@ -2650,6 +2665,7 @@ First public release.
 [#163]: https://github.com/CountlinkX-Solutions/maplibrex/issues/163
 [#164]: https://github.com/CountlinkX-Solutions/maplibrex/issues/164
 [#167]: https://github.com/CountlinkX-Solutions/maplibrex/issues/167
+[#168]: https://github.com/CountlinkX-Solutions/maplibrex/issues/168
 [#170]: https://github.com/CountlinkX-Solutions/maplibrex/issues/170
 [#171]: https://github.com/CountlinkX-Solutions/maplibrex/issues/171
 [#172]: https://github.com/CountlinkX-Solutions/maplibrex/issues/172
