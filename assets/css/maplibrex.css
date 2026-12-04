@@ -586,24 +586,30 @@
 /*
  * Clusters drawn as HTML (#194). A cluster marker that opens with the
  * keyboard (`cluster_expand_on_click`) shows MapLibre's focus colour as a
- * ring around the template's root element, the cluster as the application
- * draws it: an outline follows `border-radius`, so a round cluster gets a
- * round ring. The marker's own element, a box around that content, shows
- * no ring of its own, whatever the page gives `:focus-visible`.
+ * ring, whatever the page gives `:focus-visible`:
+ *
+ * - when the template's top level is one element (the hook marks the
+ *   marker `maplibrex-cluster-single-root`), around that element, the
+ *   cluster as the application draws it: an outline follows
+ *   `border-radius`, so a round cluster gets a round ring, and the
+ *   marker's own box, a square around it, shows none;
+ * - otherwise (bare text, text and elements, several elements), around
+ *   the marker's own box, which holds them all.
+ *
  * `--maplibrex-cluster-focus-color` (default: MapLibre's #0096ff) and
  * `--maplibrex-cluster-focus-offset` (default: 2px), set on `:root`, the
- * map element or the template's root element, adjust it; the shape is the
- * root element's.
+ * map element or the template's root element, adjust it.
  */
-.maplibrex-cluster:focus-visible {
-  outline: none;
-}
-
-.maplibrex-cluster:focus-visible > * {
+.maplibrex-cluster:focus-visible,
+.maplibrex-cluster-single-root:focus-visible > * {
   outline-width: 2px;
   outline-style: solid;
   outline-color: var(--maplibrex-cluster-focus-color, #0096ff);
   outline-offset: var(--maplibrex-cluster-focus-offset, 2px);
+}
+
+.maplibrex-cluster-single-root:focus-visible {
+  outline-style: none;
 }
 
 /* Accessibility */

@@ -555,6 +555,47 @@ describe('a click on an HTML cluster (#194)', () => {
   });
 });
 
+describe("the marker says whether the template's top level is one element, for its focus ring (#194)", () => {
+  const SINGLE = 'maplibrex-cluster-single-root';
+
+  it.each([
+    ['one element', '<div class="cluster"><span data-cluster-text="point_count"></span></div>', true],
+    ['one element in whitespace, as HEEx renders a slot', '\n  <div class="cluster"></div>\n', true],
+    ['bare text', 'Cluster', false],
+    ['text and an element', 'points: <b data-cluster-text="point_count_abbreviated"></b>', false],
+    ['two elements', '<b data-cluster-text="point_count"></b><i data-cluster-text="alarm"></i>', false]
+  ])('%s', (_what, template, single) => {
+    mountLayer(template, { clusterExpandOnClick: true });
+    cluster(101, -3.6, 3);
+    sourceLoaded();
+
+    expect(markerOf(101)!.element.classList.contains(SINGLE)).toBe(single);
+  });
+
+  it("takes its name from the root element's aria-label only when that element is the whole top level", () => {
+    mountLayer('points: <b aria-label="{point_count} vehicles" data-cluster-text="point_count"></b>', { clusterExpandOnClick: true });
+    cluster(101, -3.6, 3);
+    sourceLoaded();
+
+    expect(markerOf(101)!.element.getAttribute('aria-label')).toBe('Cluster of 3 points');
+  });
+
+  it('follows a patched template on the markers shown', () => {
+    const m = mountLayer(TEMPLATE, { clusterExpandOnClick: true });
+    cluster(101, -3.6, 3);
+    sourceLoaded();
+    const element = markerOf(101)!.element;
+    expect(element.classList.contains(SINGLE)).toBe(true);
+
+    rerender(m, 'points: <b data-cluster-text="point_count_abbreviated"></b>', { clusterExpandOnClick: true });
+    expect(element.classList.contains(SINGLE)).toBe(false);
+
+    rerender(m, TEMPLATE, { clusterExpandOnClick: true });
+    expect(element.classList.contains(SINGLE)).toBe(true);
+    expect(element.classList.contains('maplibrex-cluster')).toBe(true);
+  });
+});
+
 describe('markers only near the view (#194)', () => {
   // At zoom 10 a degree of longitude is about 1,456 pixels; the canvas is 800 wide, its centre at -3.6.
   const DEGREE_AT_10 = (512 * 2 ** 10) / 360;
