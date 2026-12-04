@@ -38,7 +38,10 @@
  * The feature lit is asked again there when a camera move ends (`moveend`),
  * and, while one is lit and the map is not moving, when the layer's source
  * has new data (`sourcedata`): the feature may have left the data, or
- * moved. While the map moves the pointer's last place may be stale, as a
+ * moved. Only once the source has settled, and after the camera that
+ * follows a point of the layer has moved onto it in that same event (see
+ * `sourceData`): a pointer resting on a followed point keeps it lit. While
+ * the map moves the pointer's last place may be stale, as a
  * drag fires no `mousemove` (and MapLibre's `drag` events give no place on
  * the map), so `moveend` settles it, after the `mouseup` that ends a drag.
  *
@@ -104,6 +107,7 @@ import { FeatureStateTable, type FeatureStates, type StateTarget, otherKeys, sho
 import type { LayerFeatureState } from './layer-feature-state';
 import { featuresUnderPointer } from './layer-pointer';
 import { HOVER, UNHOVER, refuse, takePushes } from './layer-pushes';
+import { sourceSettled } from './render-pacing';
 import { type MapDetach, followMap } from './map-manager';
 import { afterStyleChange, beforeStyleChanges, isStyleChanging } from './style-change';
 import { isStyleReady, whenStyleReady } from './style-ready';
@@ -245,6 +249,8 @@ export class LayerHover {
   private heard: string | number | null = null;
   /** Cancels the wait to tell the page, until the map takes the writes of what it would hear. */
   private telling?: () => void;
+  /** A question to MapLibre, after a `sourcedata`, waits for the microtask that asks it (see `sourceData`). */
+  private asking = false;
   /** The time stamp of the last touch on the map. */
   private touched = Number.NEGATIVE_INFINITY;
   /** How many pixels around what the layer draws reach the pointer (#173); none: exactly. */
@@ -373,13 +379,8 @@ export class LayerHover {
       }],
       ['touchstart', (event) => this.touch(map, event)],
       ['touchend', (event) => this.touch(map, event)],
-      // The feature lit may have left the data, or moved from under the pointer. Not while the
-      // map moves: a drag fires no `mousemove`, so the pointer's last place is where it began,
-      // and `moveend` asks again once the map is still.
-      ['sourcedata', (event) => {
-        if (this.pointer.feature === undefined || map.isMoving()) return;
-        if (event?.sourceId === this.pointer.table.target.source) this.update(map, false);
-      }],
+      // The feature lit may have left the data, or moved from under the pointer (see `sourceData`).
+      ['sourcedata', (event) => this.sourceData(map, event)],
       ['moveend', () => this.update(map, false)],
       ['idle', () => this.settle(map)]
     ];
@@ -387,6 +388,43 @@ export class LayerHover {
     this.detachPointer = () => {
       for (const [type, listener] of listeners) map.off(type as never, listener);
     };
+  }
+
+  /**
+   * The layer's source has new data, and a feature is lit: once the source
+   * has settled, ask again where the pointer is, after the other listeners
+   * of this event and the camera move they make. Not while the map moves: a
+   * drag fires no `mousemove`, so the pointer's last place is where it
+   * began, and `moveend` asks again once the map is still.
+   *
+   * Not before the source has settled (`sourceSettled`): its tiles may hold
+   * a write the screen does not show yet, and a camera following a point of
+   * the layer (core/follow-camera.ts) moves onto it only in the
+   * `sourcedata` that finds the source settled, through the listener of the
+   * layer that owns the source. Asked from a tile that already holds the
+   * new place, before that, a pointer resting on the followed point would
+   * find nothing under it. Nor in this event's listener: that camera's may
+   * come after it. A microtask comes after all of them. MapLibre calls the
+   * listeners of an event one after the other, synchronously
+   * (`Evented.fire`, maplibre-gl 6.5.0 `src/util/evented.ts` 163-189); the
+   * camera moves with `jumpTo`, which fires `moveend` before it returns
+   * (`Camera.jumpTo`, `src/ui/camera.ts` 637-708; 5.15.0 922), at once, or
+   * at the end of the frame of the library's frame loop it is called in
+   * (`whenFrameDrawn`, core/frame-loop.ts), which is a task of its own:
+   * either way before the microtasks queued meanwhile run.
+   */
+  private sourceData(map: Map, event: any): void {
+    const source = this.pointer.table.target.source;
+    if (this.pointer.feature === undefined || event?.sourceId !== source || map.isMoving()) return;
+    if (this.asking || !sourceSettled(map, source)) return;
+    this.asking = true;
+    const attached = this.detachPointer;
+    queueMicrotask(() => {
+      this.asking = false;
+      // The pointer's listeners taken off meanwhile, or the map set moving by what heard the event.
+      if (this.detachPointer !== attached || !attached || map.isMoving()) return;
+      this.update(map, false);
+    });
   }
 
   /** Take the pointer's listeners off the map, and end its hover. */
