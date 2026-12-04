@@ -376,6 +376,9 @@ describe('maplibrex.css: the legend of <.legend> (#177)', () => {
       '<li class="maplibrex-legend-item"><span class="maplibrex-legend-swatch" aria-hidden="true">' +
       '<span id="line" class="maplibrex-legend-shape maplibrex-legend-shape-line" style="background-color: #22c55e"></span></span>' +
       '<span class="maplibrex-legend-label">On route</span></li>' +
+      '<li class="maplibrex-legend-item"><button type="button" id="entry" class="maplibrex-legend-entry" aria-pressed="true" data-legend-layers="[]">' +
+      '<span id="entry-swatch" class="maplibrex-legend-swatch" aria-hidden="true"><span class="maplibrex-legend-shape maplibrex-legend-shape-square"></span></span>' +
+      '<span id="entry-label" class="maplibrex-legend-label">Zones</span></button></li>' +
       '<li class="maplibrex-legend-item"><span id="custom" class="maplibrex-legend-swatch maplibrex-legend-swatch-custom" aria-hidden="true">' +
       '<img id="icon" src="/truck.png" alt=""></span><span class="maplibrex-legend-label">Vehicle</span></li>' +
       '<li id="gradient" class="maplibrex-legend-gradient"><span class="maplibrex-legend-label">Speed</span>' +
@@ -470,6 +473,37 @@ describe('maplibrex.css: the legend of <.legend> (#177)', () => {
 
     expect(css('chevron', 'transform')).toBe('rotate(-90deg)');
     expect(css('chevron', 'transition', ['(prefers-reduced-motion:reduce)'])).toBe('none');
+  });
+
+  it("makes an item that hides and shows layers a row like the others, as wide as the legend, a button by its cursor alone", () => {
+    expect(css('entry', 'display')).toBe('flex');
+    expect(css('entry', 'align-items')).toBe('center');
+    expect(css('entry', 'gap')).toBe(css('item', 'gap'));
+    expect(css('entry', 'width')).toBe('100%');
+    expect(css('entry', 'font')).toBe('inherit');
+    expect(css('entry', 'color')).toBe('inherit');
+    expect(css('entry', 'background')).toBe('none');
+    expect(css('entry', 'border')).toBe('0');
+    expect(css('entry', 'text-align')).toBe('left');
+    expect(css('entry', 'cursor')).toBe('pointer');
+  });
+
+  it('dims an item whose layers are hidden: its swatch most, its label so that it stays readable', () => {
+    expect(css('entry-swatch', 'opacity')).toBeUndefined();
+    expect(css('entry-label', 'opacity')).toBeUndefined();
+
+    document.getElementById('entry')!.setAttribute('aria-pressed', 'false');
+
+    expect(css('entry-swatch', 'opacity')).toBe('0.35');
+    expect(css('entry-label', 'opacity')).toBe('0.75');
+  });
+
+  it('shows a focus ring on an item that hides and shows layers, from the keyboard', () => {
+    expect(css('entry', 'outline')).toBeUndefined();
+
+    document.getElementById('entry')!.focus();
+
+    expect(css('entry', 'outline')).toBe('2px solid #0096ff');
   });
 
   it('has a border with forced colours, which drop its ring', () => {

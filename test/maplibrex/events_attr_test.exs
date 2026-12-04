@@ -72,7 +72,8 @@ defmodule MaplibreX.EventsAttrTest do
     {C.VideoSource, :video_source,
      %{id: "s", map_id: "map", urls: ["https://video.example.com/a.mp4"], coordinates: @corners},
      @media_source},
-    {C.Image, :image, %{id: "truck", map_id: "map", url: "/images/truck.png"}, ~w(image:error)}
+    {C.Image, :image, %{id: "truck", map_id: "map", url: "/images/truck.png"}, ~w(image:error)},
+    {C.Legend, :legend, %{id: "legend", map_id: "map"}, ~w(legend:layer_toggled)}
   ]
 
   # The `data-config` of the first element in `html`, decoded.

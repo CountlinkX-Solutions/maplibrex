@@ -241,7 +241,8 @@
  *   --maplibrex-legend-background  default: #fff
  *   --maplibrex-legend-color       the text; default: #333
  *
- * Each swatch takes the same width, so that the labels line up. Swatches
+ * Each swatch takes the same width, so that the labels line up; an item
+ * that hides and shows layers is dimmed while they are hidden. Swatches
  * and gradients keep their colours with forced colours, where they are what
  * the legend says.
  */
@@ -308,6 +309,41 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/*
+ * An item that hides and shows layers (`layers`): a button as wide as the
+ * legend, laid out as the other items, its `aria-pressed` saying whether
+ * its layers are shown; dimmed while they are hidden, its label less than
+ * its swatch, so that it stays readable.
+ */
+.maplibrex-legend-entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.maplibrex-legend-entry:focus-visible {
+  outline: 2px solid #0096ff;
+  outline-offset: 1px;
+}
+
+.maplibrex-legend-entry[aria-pressed="false"] .maplibrex-legend-swatch {
+  opacity: 0.35;
+}
+
+.maplibrex-legend-entry[aria-pressed="false"] .maplibrex-legend-label {
+  opacity: 0.75;
 }
 
 .maplibrex-legend-swatch {
