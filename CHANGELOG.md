@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
+The features of a layer answer the pointer and the LiveView. A layer
+component sets feature state from an assign or a push, so that a selected
+row or an alert marks its feature without sending the feature again; `hover`
+lights the feature under the pointer with no round trip; `hit_width` gives
+thin lines a target a finger can reach; `follow` keeps a feature of a
+`<.geojson_layer>` at the centre as it does a marker; and a cluster opens
+on a click and gives its points. An application written for 0.6.3 needs no
+changes.
+
 ### Added
 
 - `<.geojson_layer>` sets feature state, which its paint properties read
@@ -2457,7 +2468,8 @@ First public release.
 [#180]: https://github.com/CountlinkX-Solutions/maplibrex/issues/180
 [#181]: https://github.com/CountlinkX-Solutions/maplibrex/issues/181
 [#185]: https://github.com/CountlinkX-Solutions/maplibrex/issues/185
-[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/CountlinkX-Solutions/maplibrex/compare/v0.6.0...v0.6.1
