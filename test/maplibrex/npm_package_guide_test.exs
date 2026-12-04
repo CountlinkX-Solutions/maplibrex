@@ -79,6 +79,7 @@ defmodule MaplibreX.NpmPackageGuideTest do
     assert @guide =~ ~s(Could not resolve "maplibre-gl")
     assert @guide =~ ~s(Could not resolve "@deck.gl/core")
     assert @guide =~ "Cannot use import statement outside a module"
+    assert @guide =~ "Cannot use 'import.meta' outside a module"
   end
 
   test "names the tsconfig.json catch-all and how to tell it is in effect" do
