@@ -36,7 +36,9 @@
  *   next drag (#163, `setMode`).
  *
  * A shape the user is drawing when Terra Draw starts again is not finished,
- * and is lost; a selected shape comes back unselected.
+ * and is lost; a selected shape comes back unselected. A drag under way is
+ * given up, and pushes nothing: the shape comes back as it was before the
+ * drag, and a shape of `features` as they hold it then (#164, `stop`).
  *
  * `mode` is set on the running Terra Draw as it changes, without starting it
  * again. `id` and `mapId` are read at mount.
@@ -580,11 +582,18 @@ class Drawing {
    * Stop the running Terra Draw, if any, and give its cursor back. `lost`:
    * its map, or the style its sources and layers were on, is gone, so it
    * cannot take them off.
+   *
+   * An edit under way is given up with it, and pushes nothing: the shape is
+   * held as it was before the edit, which a Terra Draw started again shows.
+   * A shape of `features`, kept from them while it was edited, follows them
+   * again, as they are now: a change the LiveView made during the drag is
+   * the one shown (#164).
    */
   private stop(lost: boolean): void {
     const session = this.session;
     if (!session) return;
     this.session = undefined;
+    const givenUp = [...this.editing, ...session.inserted];
     this.editing.clear();
     releaseCursor(session);
 
@@ -594,6 +603,7 @@ class Drawing {
       if (lost) logger.debug(`[MaplibreX] Drawing "${this.config.id}" stopped without its sources:`, error);
       else console.error(`[MaplibreX] Error stopping <.draw id="${this.config.id}">:`, error);
     }
+    this.reconcile(givenUp);
   }
 
   /** Terra Draw's `finish`: the user finished drawing the shape `id`, or an edit of it. */

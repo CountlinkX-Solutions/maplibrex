@@ -456,6 +456,44 @@ describe('<.draw> with Terra Draw (#121)', () => {
       ]);
       expect(Object.keys(drawn(map, 'point'))).toEqual(['42']);
     });
+
+    describe('one being dragged when Terra Draw starts again (#164)', () => {
+      // A square from (100, 100) to (300, 300) on the canvas, and the LiveView's own version of it, 100 pixels to the right.
+      const square = {
+        type: 'Feature',
+        id: 7,
+        geometry: { type: 'Polygon', coordinates: [[[0.1, -0.1], [0.3, -0.1], [0.3, -0.3], [0.1, -0.3], [0.1, -0.1]]] },
+        properties: {}
+      };
+      const stored = {
+        ...square,
+        geometry: { type: 'Polygon', coordinates: [[[0.2, -0.1], [0.4, -0.1], [0.4, -0.3], [0.2, -0.3], [0.2, -0.1]]] }
+      };
+      const config = (extra: Record<string, unknown> = {}) => ({ id: 'geo', mapId: 'map', mode: 'select', modes: ALL_MODES, events: 'all', ...extra });
+
+      it.each([
+        ['a style change', (_mounted: MountedHook, map: FakeMap) => {
+          changeStyle(map as never, 'https://tiles.example.com/dark.json');
+          map.respondToStyleRequest({ version: 8, sources: {}, layers: [{ id: 'water', type: 'background' }] });
+        }],
+        ['a change of modes', (mounted: MountedHook) => mounted.update(config({ modes: ['polygon', 'select'] }))]
+      ])('after %s, shows it as features gave it during the drag, and pushes nothing', async (_what, restart) => {
+        const map = mapForDrawing();
+        const mounted = await mountDraw(config(), [square]);
+        click(map, 200, 200);
+        pointer(map, 'pointerdown', 100, 100);
+        for (const dy of [10, 20, 30]) pointer(map, 'pointermove', 100, 100 - dy);
+
+        mounted.update(config(), (el) => el.setAttribute('data-features', JSON.stringify([stored])));
+        restart(mounted, map);
+        pointer(map, 'pointerup', 100, 70);
+        await settle();
+
+        expect(drawn(map, 'polygon')['7'].geometry).toEqual(stored.geometry);
+        expect(pushes(mounted)).toEqual([]);
+        expect(error).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe('styles', () => {

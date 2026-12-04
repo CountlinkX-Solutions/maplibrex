@@ -206,7 +206,9 @@ defmodule MaplibreX.Components.Draw do
   the event in `events`, it goes back at once: the user cannot change a
   shape of `features` the LiveView does not take. (LiveView 1.0 does not
   say when it has answered: there, an edit stays until `features`
-  changes.)
+  changes.) A drag under way when the drawing is set up again, by a new
+  `modes` or a map style change, is given up without an event, and the
+  shape shows as `features` hold it then.
 
   With `mode={nil}`, every shape is shown, and none can be drawn or edited:
 
