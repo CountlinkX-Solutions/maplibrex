@@ -10,8 +10,10 @@
  *   it breaks apart (`getClusterExpansionZoom`), with `easeTo`, which
  *   MapLibre makes a jump under reduced motion.
  *
- * The mock answers the cluster methods as maplibre-gl 6.5.0 does, or 5.15.0
- * with `useClustersOf5` (see mocks/maplibre-gl.ts).
+ * The mock answers the cluster methods as maplibre-gl 6.5.0 does, with
+ * @maplibre/geojson-vt, which 5.24.1 clusters with too, or, with
+ * `useClustersOf5`, as older 5 releases such as 5.15.0 do, with supercluster
+ * (see mocks/maplibre-gl.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changeStyle } from '../js/maplibrex/core/style-change';
@@ -214,9 +216,9 @@ describe('cluster_expand_on_click (#178)', () => {
     ['maplibre-gl 5', true]
   ])('on %s, a cluster MapLibre no longer has moves nothing, and nothing throws', async (_major, of5) => {
     const { map, cluster } = setUp({ ...EXPAND, events: [] }, {}, of5);
-    // New data clusters the points again, and MapLibre has no cluster 101 any more: on 6 it
-    // answers a zoom worked out from the id all the same, and refuses its children; on 5 it
-    // refuses both.
+    // New data clusters the points again, and MapLibre has no cluster 101 any more: geojson-vt
+    // answers a zoom worked out from the id all the same, and refuses its children; supercluster,
+    // in older 5 releases, refuses both.
     map.getSource('places-source').setData(DATA);
 
     clickOn(map, cluster);

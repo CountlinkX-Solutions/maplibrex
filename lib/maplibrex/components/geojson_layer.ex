@@ -565,10 +565,9 @@ defmodule MaplibreX.Components.GeoJSONLayer do
   GeoJSON Feature, with `"type"`, `"geometry"`, `"properties"` and its
   `"id"`, the one feature state and `follow` take (the `promote_id`
   property, or the feature's `"id"`), and no `"id"` with `generate_id`,
-  whose ids follow the order of the data. On maplibre-gl 6 the
-  coordinates come from MapLibre's index, which keeps them projected: they
-  can differ from the data's in the last decimal places, and lose an
-  altitude.
+  whose ids follow the order of the data. The coordinates come from
+  MapLibre's clustering index, which keeps them projected: they can differ
+  from the data's in the last decimal places, and lose an altitude.
 
   When MapLibre cannot answer, the answer has `"error"`, a short text, and
   no `"features"`: `"no cluster with that id"`, `"the layer is not

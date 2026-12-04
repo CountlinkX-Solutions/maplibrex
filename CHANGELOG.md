@@ -142,8 +142,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `GeoJSONLayer.cluster_leaves/2,3` in the browser, ask for the points
   of a cluster; the layer answers with the event
   `layer:cluster_leaves_loaded`, pushed whatever `events` says: each point
-  as a GeoJSON Feature with the id MapLibre addresses it by, the same on
-  maplibre-gl 5 and 6, or `"error"`, a short text, when MapLibre cannot
+  as a GeoJSON Feature with the id MapLibre addresses it by, whichever
+  maplibre-gl release answers, its coordinates as MapLibre's clustering
+  index keeps them (they can differ from the data's in the last decimal
+  places), or `"error"`, a short text, when MapLibre cannot
   answer, such as for a cluster it no longer has after new data. Nothing
   caps `limit`: a large one sends that many features over the socket. A
   request the command does not take is refused with an error in the
